@@ -1,0 +1,25 @@
+# Secretos: cualquier variante de .env, excepto la plantilla
+.env
+.env.*
+!.env.example
+
+# Configuración local/personal de Claude Code
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editores y sistema operativo
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Logs
+*.log
