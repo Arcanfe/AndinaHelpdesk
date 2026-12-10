@@ -73,4 +73,15 @@ def _datos_de_ejemplo() -> list[Pedido]:
             metodo_pago="Tarjeta de crédito",
             direccion_envio="Av. 6N #15-40, Cali",
         ),
+        Pedido(
+            numero="PED-0005",
+            cliente=carlos,
+            fecha=date(2026, 11, 20),
+            estado=EstadoPedido.ENTREGADO,
+            items=(ItemPedido("Silla ergonómica", 1, Decimal("1500000")),),
+            metodo_pago="Tarjeta de crédito",
+            direccion_envio="Calle 50 #45-12, Medellín",
+            numero_guia="GUIA-445566",
+            fecha_entrega_estimada=date(2026, 11, 25),
+        ),
     ]

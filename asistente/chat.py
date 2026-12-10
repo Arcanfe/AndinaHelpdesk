@@ -26,10 +26,15 @@ Ayudas a los agentes de soporte a consultar los pedidos que los clientes le han 
 
 
 class AsistenteHelpdesk:
-    def __init__(self, al_usar_herramienta: Callable[[str, dict], None] | None = None):
+    def __init__(
+        self,
+        al_usar_herramienta: Callable[[str, dict], None] | None = None,
+        al_bloquear_regla: Callable[[str, str], None] | None = None,
+    ):
         self._cliente = anthropic.Anthropic(api_key=config.requerir_api_key())
         self._historial: list[dict[str, Any]] = []
         self._al_usar_herramienta = al_usar_herramienta
+        self._al_bloquear_regla = al_bloquear_regla
 
     def reiniciar(self) -> None:
         self._historial = []
@@ -74,6 +79,12 @@ class AsistenteHelpdesk:
             try:
                 contenido = herramientas.ejecutar(bloque.name, bloque.input)
                 resultados.append({"type": "tool_result", "tool_use_id": bloque.id, "content": contenido})
+            except herramientas.ReglaBloqueada as e:
+                if self._al_bloquear_regla:
+                    self._al_bloquear_regla(bloque.name, str(e))
+                resultados.append(
+                    {"type": "tool_result", "tool_use_id": bloque.id, "content": f"Bloqueado: {e}", "is_error": True}
+                )
             except (herramientas.ErrorHerramienta, TypeError, ValueError) as e:
                 resultados.append(
                     {"type": "tool_result", "tool_use_id": bloque.id, "content": f"Error: {e}", "is_error": True}

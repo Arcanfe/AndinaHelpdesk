@@ -16,9 +16,15 @@ def mostrar_herramienta(nombre: str, entrada: dict) -> None:
     print(f"  [herramienta] {nombre}({json.dumps(entrada, ensure_ascii=False)})")
 
 
+def mostrar_bloqueo(nombre: str, motivo: str) -> None:
+    print(f"  [regla] BLOQUEADO {nombre}: {motivo}")
+
+
 def main() -> None:
     try:
-        asistente = AsistenteHelpdesk(al_usar_herramienta=mostrar_herramienta)
+        asistente = AsistenteHelpdesk(
+            al_usar_herramienta=mostrar_herramienta, al_bloquear_regla=mostrar_bloqueo
+        )
     except RuntimeError as e:
         print(e)
         sys.exit(1)

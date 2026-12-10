@@ -40,6 +40,18 @@ main.py           # Demo manual sin IA
 - Errores esperados (pedido inexistente, fecha mal escrita) se lanzan como `ErrorHerramienta` y se le devuelven a Claude con `is_error`.
 - Bucle de herramientas manual con `client.messages.create`; el historial guarda `response.content` completo.
 - El prompt de sistema está en `asistente/chat.py` (`SISTEMA`): no inventar datos, responder en español, montos en COP.
+- **Reglas de negocio siempre en código, nunca solo en el prompt.** Se lanzan como `ReglaBloqueada`
+  (subclase de `ErrorHerramienta`); el asistente avisa a la interfaz con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
+
+## Reembolsos (`procesar_reembolso(numero, monto, motivo)`)
+
+Reglas (en `_validar_reglas_reembolso`, `asistente/herramientas.py`), en este orden:
+1. Solo pedidos en estado `entregado`.
+2. El monto no puede superar el total del pedido, **contando reembolsos previos** del mismo pedido.
+3. Más de 800.000 COP (`LIMITE_REEMBOLSO_SIN_SUPERVISOR`) → bloqueado: requiere aprobación de un supervisor.
+
+Además se valida: pedido existente, monto > 0 y motivo no vacío. Los reembolsos se guardan en
+`herramientas.REEMBOLSOS` (en memoria; se pierden al cerrar). Registrar un reembolso **no** cambia el estado del pedido.
 
 ## Convenciones
 
@@ -61,7 +73,8 @@ main.py           # Demo manual sin IA
 |------|---------|--------|
 | 1 | Consulta de pedidos (datos en memoria) y espacio para la llave de Claude | ✅ Hecha |
 | 2 | Chat en terminal con Claude (Haiku) que usa las funciones de pedidos como herramientas | ✅ Hecha |
-| 3+ | Por definir con el usuario (candidatas: casos/tickets, base de datos, interfaz web) | ⏳ |
+| 3 | Herramienta `procesar_reembolso` con reglas de negocio en código | ✅ Hecha |
+| 4+ | Por definir con el usuario (candidatas: casos/tickets, aprobación de supervisor, base de datos, interfaz web) | ⏳ |
 
 ## Decisiones tomadas
 
@@ -79,3 +92,5 @@ main.py           # Demo manual sin IA
 - ¿Cómo se usará el sistema en producción: API web, interfaz web, consola? (para pruebas: chat en terminal)
 - ¿Qué debe hacer Claude con los casos: resumir, clasificar, sugerir respuesta al cliente, proponer acciones?
 - ¿Moneda y país de operación? (los datos de ejemplo asumen pesos colombianos)
+- Reembolsos: ¿Claude debe confirmar con el agente antes de ejecutarlo? ¿Un reembolso total cambia el pedido a `devuelto`?
+  ¿Cómo se aprueba uno que requiere supervisor (hoy solo se bloquea)?

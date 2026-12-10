@@ -6,10 +6,14 @@ Cada herramienta expone una función de la aplicación. Para agregar una nueva:
 """
 
 import json
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
 from pedidos import EstadoPedido, Pedido, consultar_pedidos, obtener_pedido
+
+LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
 
 DEFINICIONES: list[dict[str, Any]] = [
     {
@@ -55,11 +59,44 @@ DEFINICIONES: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "procesar_reembolso",
+        "description": (
+            "Registra un reembolso para un pedido. Úsala solo cuando el agente pida "
+            "explícitamente reembolsar un pedido, indicando monto y motivo."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "numero": {"type": "string", "description": "Número del pedido, ej. PED-0001."},
+                "monto": {"type": "number", "description": "Monto a reembolsar en pesos colombianos (COP)."},
+                "motivo": {"type": "string", "description": "Motivo del reembolso."},
+            },
+            "required": ["numero", "monto", "motivo"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
 class ErrorHerramienta(Exception):
     """Error que se le devuelve a Claude para que corrija la llamada o informe al agente."""
+
+
+class ReglaBloqueada(ErrorHerramienta):
+    """Una regla de negocio impidió ejecutar la acción. La interfaz debe mostrarlo."""
+
+
+@dataclass(frozen=True)
+class Reembolso:
+    numero_pedido: str
+    monto: Decimal
+    motivo: str
+    fecha: datetime
+
+
+# Reembolsos registrados (en memoria mientras no haya base de datos)
+REEMBOLSOS: list[Reembolso] = []
 
 
 def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
@@ -91,9 +128,62 @@ def _obtener_detalle_pedido(numero: str) -> dict:
     return _detalle(pedido)
 
 
+def _procesar_reembolso(numero: str, monto, motivo: str) -> dict:
+    pedido = obtener_pedido(numero)
+    if pedido is None:
+        raise ErrorHerramienta(f"No existe un pedido con número '{numero}'.")
+    try:
+        monto = Decimal(str(monto))
+    except InvalidOperation:
+        raise ErrorHerramienta(f"El monto '{monto}' no es un número válido.")
+    if monto <= 0:
+        raise ErrorHerramienta("El monto del reembolso debe ser mayor que cero.")
+    if not motivo or not motivo.strip():
+        raise ErrorHerramienta("Se requiere un motivo para el reembolso.")
+
+    _validar_reglas_reembolso(pedido, monto)
+
+    reembolso = Reembolso(pedido.numero, monto, motivo.strip(), datetime.now())
+    REEMBOLSOS.append(reembolso)
+    return {
+        "ok": True,
+        "mensaje": f"Reembolso de {monto} COP registrado para el pedido {pedido.numero}.",
+        "numero_pedido": pedido.numero,
+        "monto": str(monto),
+        "motivo": reembolso.motivo,
+        "fecha": reembolso.fecha.isoformat(timespec="seconds"),
+    }
+
+
+def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
+    """Reglas de negocio. Viven en código: Claude no puede saltárselas."""
+    if pedido.estado != EstadoPedido.ENTREGADO:
+        raise ReglaBloqueada(
+            f"Solo se pueden reembolsar pedidos en estado 'entregado'; "
+            f"el pedido {pedido.numero} está '{pedido.estado.value}'."
+        )
+
+    ya_reembolsado = sum(
+        (r.monto for r in REEMBOLSOS if r.numero_pedido == pedido.numero), Decimal("0")
+    )
+    disponible = pedido.total - ya_reembolsado
+    if monto > disponible:
+        raise ReglaBloqueada(
+            f"El monto ({monto} COP) supera lo que se puede reembolsar del pedido {pedido.numero}: "
+            f"total {pedido.total} COP, ya reembolsado {ya_reembolsado} COP, disponible {disponible} COP."
+        )
+
+    if monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
+        raise ReglaBloqueada(
+            f"Los reembolsos de más de {LIMITE_REEMBOLSO_SIN_SUPERVISOR} COP requieren aprobación "
+            f"de un supervisor. No se registró el reembolso de {monto} COP del pedido {pedido.numero}."
+        )
+
+
 _EJECUTORES: dict[str, Callable[..., dict]] = {
     "buscar_pedidos": _buscar_pedidos,
     "obtener_detalle_pedido": _obtener_detalle_pedido,
+    "procesar_reembolso": _procesar_reembolso,
 }
 
 
