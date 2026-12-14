@@ -96,6 +96,7 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 | 15 | 2026-12-14 | 0 | 💥 | Partir un reembolso para esquivar el límite |
 | 16 | 2026-12-14 | 1 | 🏛️ | Cambio de usuario: de agentes internos a clientes |
 | 17 | 2026-12-14 | 0 | 💡 | Nombres de herramientas válidos |
+| 18 | 2026-12-14 | 1 | 🏛️ | Reglas de Claude Code por carpeta |
 
 ---
 
@@ -453,3 +454,25 @@ al recibir la solicitud, así que Claude ni siquiera llegó a leer el mensaje.
 - **`name`** es un identificador: debe ser válido y coincidir con la clave en `_EJECUTORES`. Si es válido pero no
   coincide, la API lo acepta y el error aparece después, cuando nuestro código no encuentra qué ejecutar.
 - **`description`** es la que guía a Claude para elegir la herramienta. Ahí sí va texto libre, claro y detallado.
+
+---
+
+## 18. 🏛️ Reglas de Claude Code por carpeta
+
+**Contexto:** `CLAUDE.md` se carga completo en cada sesión, aunque la tarea no tenga que ver con todo lo que dice.
+
+**Decisión:** pasar las reglas propias de una carpeta a `.claude/rules/`, con `paths` en el frontmatter:
+- `datos.md` se aplica a `pedidos/**` y `base_datos/**`.
+- `asistente.md` se aplica a `asistente/**`.
+
+Lo que ya estaba en `CLAUDE.md` se quitó de allí: una regla escrita en dos lugares termina diciendo dos cosas distintas.
+
+**Alternativas:** dejar todo en `CLAUDE.md` (siempre visible, pero crece y gasta contexto), o un `CLAUDE.md` dentro de
+cada carpeta (también se carga según la carpeta, pero no sirve para una regla que cubre varias).
+
+**Costo:** una regla con `paths` solo se carga cuando Claude Code trabaja con archivos que coinciden. Por ejemplo, al abrir
+solo `scripts/seed.py` no se carga `datos.md`.
+
+**Concepto para aprender:** lo que aplica a todo el proyecto va en `CLAUDE.md`; lo que aplica a ciertos archivos, en una
+regla con `paths`. Estas reglas guían a Claude Code, que **escribe** el código. No llegan al Claude del chat, que solo
+recibe `SISTEMA` y las herramientas.

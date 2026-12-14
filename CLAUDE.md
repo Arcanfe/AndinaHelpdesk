@@ -24,6 +24,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 ## Estructura
 
 ```
+.claude/rules/    # Reglas para Claude Code que se cargan según la carpeta
 pedidos/
   modelos.py      # Cliente, Pedido, ItemPedido, EstadoPedido
   repositorio.py  # RepositorioPedidos (interfaz) + implementación en memoria con datos de ejemplo
@@ -47,13 +48,11 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 ## Chat y herramientas de Claude
 
 - Claude (vía API) decide qué herramienta usar según lo que escribe el cliente; la app ejecuta la función y le devuelve el resultado en JSON.
-- **Cada función nueva que deba poder usarse desde el chat** se registra en `asistente/herramientas.py`:
-  definición en `DEFINICIONES` (nombre, descripción, `input_schema`) + ejecutor en `_EJECUTORES`.
-- Errores esperados (pedido inexistente, fecha mal escrita) se lanzan como `ErrorHerramienta` y se le devuelven a Claude con `is_error`.
+- Los errores de las herramientas se le devuelven a Claude con `is_error`.
 - Bucle de herramientas manual con `client.messages.create`; el historial guarda `response.content` completo.
 - El prompt de sistema está en `asistente/chat.py` (`SISTEMA`): no inventar datos, responder en español, montos en COP.
-- **Reglas de negocio siempre en código, nunca solo en el prompt.** Se lanzan como `ReglaBloqueada`
-  (subclase de `ErrorHerramienta`); el asistente avisa a la interfaz con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
+- Cuando una regla bloquea una operación (`ReglaBloqueada`, subclase de `ErrorHerramienta`), el asistente avisa a la interfaz
+  con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
 
 ## Reembolsos (`procesar_reembolso(numero, monto, motivo)`)
 
@@ -67,12 +66,13 @@ Los reembolsos se guardan en la tabla `reembolsos` mediante `RepositorioReembols
 
 ## Convenciones
 
-- **Patrón repositorio:** la lógica (`servicio.py`) nunca accede a los datos directamente; usa un `RepositorioPedidos`.
-  El chat usa los repositorios SQL, que se eligen en `asistente/herramientas.py` (`_repo_pedidos`, `_repo_reembolsos`)
+- Las reglas por carpeta están en `.claude/rules/`: `datos.md` (`pedidos/`, `base_datos/`) y `asistente.md` (`asistente/`).
+  Se cargan solas al trabajar con esos archivos; no repetirlas aquí.
+- El chat usa los repositorios SQL, que se eligen en `asistente/herramientas.py` (`_repo_pedidos`, `_repo_reembolsos`)
   y se pasan al servicio con `repositorio=`.
 - **Base de datos:** abrir siempre con `base_datos.conectar()`, que activa las claves foráneas y cierra la conexión.
-  Valores siempre con parámetros `?`, nunca armando el SQL con texto. El dinero se guarda como `INTEGER` en pesos enteros.
-- Modelos como `@dataclass(frozen=True)`. Dinero siempre en `Decimal`, nunca `float`.
+  Valores siempre con parámetros `?`, nunca armando el SQL con texto.
+- Modelos como `@dataclass(frozen=True)`.
 - Los pedidos se identifican ante el cliente por `numero` (ej. `PED-0001`).
 - Búsqueda por `texto`: busca en número de pedido, nombre, email y teléfono.
 - **Identidad del cliente:** las herramientas usan el `cliente_id` de la sesión verificada, **nunca** uno enviado por Claude.
