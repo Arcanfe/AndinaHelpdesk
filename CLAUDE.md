@@ -1,9 +1,8 @@
 # Helpdesk de pedidos
 
-Sistema de ayuda (helpdesk) para una empresa de venta de productos. Permite a los
-usuarios del sistema trabajar sobre los pedidos que los clientes le han hecho a la
-tienda y resolver sus casos (reclamos, consultas de envío, devoluciones, etc.).
-Más adelante se usará la API de Claude para ayudar a analizar y desarrollar los casos.
+Asistente de soporte (helpdesk) que atiende directamente a los **clientes** de una tienda de
+venta de productos, no a usuarios internos. Con la API de Claude, el cliente consulta sus pedidos
+y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) conversando en un chat.
 
 ## Forma de trabajo
 
@@ -18,8 +17,9 @@ Más adelante se usará la API de Claude para ayudar a analizar y desarrollar lo
 ## Stack y ejecución
 
 - Python 3.14. Dependencias en `requirements.txt` → `pip install -r requirements.txt`
+- Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba)
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
-- Demo sin IA: `python main.py`
+- Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 
 ## Estructura
 
@@ -27,7 +27,14 @@ Más adelante se usará la API de Claude para ayudar a analizar y desarrollar lo
 pedidos/
   modelos.py      # Cliente, Pedido, ItemPedido, EstadoPedido
   repositorio.py  # RepositorioPedidos (interfaz) + implementación en memoria con datos de ejemplo
+  repositorio_sql.py # RepositorioPedidosSQL: misma interfaz, sobre SQLite
+  reembolsos.py   # Reembolso + RepositorioReembolsos (interfaz, en memoria y SQL)
   servicio.py     # obtener_pedido(numero), consultar_pedidos(texto, estado, desde, hasta)
+base_datos/
+  esquema.sql     # Tablas de andina.db
+  conexion.py     # conectar(ruta), verificar(ruta), a_pesos(monto)
+scripts/
+  seed.py         # Crea andina.db con datos de prueba y casos difíciles
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz)
@@ -39,7 +46,7 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 
 ## Chat y herramientas de Claude
 
-- Claude (vía API) decide qué herramienta usar según lo que escribe el agente; la app ejecuta la función y le devuelve el resultado en JSON.
+- Claude (vía API) decide qué herramienta usar según lo que escribe el cliente; la app ejecuta la función y le devuelve el resultado en JSON.
 - **Cada función nueva que deba poder usarse desde el chat** se registra en `asistente/herramientas.py`:
   definición en `DEFINICIONES` (nombre, descripción, `input_schema`) + ejecutor en `_EJECUTORES`.
 - Errores esperados (pedido inexistente, fecha mal escrita) se lanzan como `ErrorHerramienta` y se le devuelven a Claude con `is_error`.
@@ -53,18 +60,24 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 Reglas (en `_validar_reglas_reembolso`, `asistente/herramientas.py`), en este orden:
 1. Solo pedidos en estado `entregado`.
 2. El monto no puede superar el total del pedido, **contando reembolsos previos** del mismo pedido.
-3. Más de 800.000 COP (`LIMITE_REEMBOLSO_SIN_SUPERVISOR`) → bloqueado: requiere aprobación de un supervisor.
+3. Más de 800.000 COP (`LIMITE_REEMBOLSO_SIN_SUPERVISOR`), **sumando reembolsos previos** del pedido → bloqueado: requiere aprobación de un supervisor.
 
-Además se valida: pedido existente, monto > 0 y motivo no vacío. Los reembolsos se guardan en
-`herramientas.REEMBOLSOS` (en memoria; se pierden al cerrar). Registrar un reembolso **no** cambia el estado del pedido.
+Además se valida: pedido existente, monto > 0 y motivo no vacío. El monto va en pesos enteros, sin centavos.
+Los reembolsos se guardan en la tabla `reembolsos` mediante `RepositorioReembolsos`. Registrar un reembolso **no** cambia el estado del pedido.
 
 ## Convenciones
 
 - **Patrón repositorio:** la lógica (`servicio.py`) nunca accede a los datos directamente; usa un `RepositorioPedidos`.
-  Para pasar a base de datos se crea otra implementación (p. ej. `RepositorioPedidosSQL`) sin tocar el servicio.
+  El chat usa los repositorios SQL, que se eligen en `asistente/herramientas.py` (`_repo_pedidos`, `_repo_reembolsos`)
+  y se pasan al servicio con `repositorio=`.
+- **Base de datos:** abrir siempre con `base_datos.conectar()`, que activa las claves foráneas y cierra la conexión.
+  Valores siempre con parámetros `?`, nunca armando el SQL con texto. El dinero se guarda como `INTEGER` en pesos enteros.
 - Modelos como `@dataclass(frozen=True)`. Dinero siempre en `Decimal`, nunca `float`.
 - Los pedidos se identifican ante el cliente por `numero` (ej. `PED-0001`).
-- Búsqueda por `texto`: el agente escribe el dato que le dio el cliente (número, nombre, email o teléfono).
+- Búsqueda por `texto`: busca en número de pedido, nombre, email y teléfono.
+- **Identidad del cliente:** las herramientas usan el `cliente_id` de la sesión verificada, **nunca** uno enviado por Claude.
+  - ⚠️ **Pendiente (Fase 3):** hoy no se cumple. `buscar_pedidos` puede devolver pedidos de cualquier cliente, y
+    `obtener_detalle_pedido` y `procesar_reembolso` aceptan el número de pedido de cualquier cliente.
 
 ## Configuración y secretos
 
@@ -74,28 +87,27 @@ Además se valida: pedido existente, monto > 0 y motivo no vacío. Los reembolso
 
 ## Fases
 
-**Fase actual: Fase 0.** Las siguientes fases las define el usuario cuando corresponda.
+**Fase actual: Fase 1.** Las siguientes fases las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
-| 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | 🔄 En curso |
-| 1+ | Por definir por el usuario | ⏳ |
+| 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | ✅ Terminada |
+| 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/`, comando `/nuevo-tool`, una skill) | 🔄 En curso |
+| 2+ | Por definir por el usuario | ⏳ |
 
 ## Decisiones tomadas
 
-- Datos en memoria mientras no exista conexión a base de datos.
-- La interfaz para probar es un chat en terminal (elegido por el usuario); la lógica del chat vive en `asistente/` para reutilizarla en una web después.
+- El asistente atiende a los **clientes** directamente, no a agentes internos.
+- Un **caso** es un **ticket**: categoría, estado (`abierto` / `escalado` / `resuelto`) y pedido asociado.
+- Claude resuelve casos, procesa reembolsos dentro de las reglas y **escala el resto**.
+- Moneda: **COP**. Operación en Colombia.
+- Base de datos: **SQLite** (`andina.db`). No se sube a git: se regenera con `scripts/seed.py`.
+- En la Fase 1, `tickets` es solo una tabla con datos de prueba: Claude **no** puede crear ni modificar tickets.
+- Interfaz: chat en terminal; la lógica del chat vive en `asistente/` para reutilizarla en una web después.
 - `effort: "low"` en el chat: las consultas son simples y así responde más rápido y barato.
 - Modelo de Claude: **Haiku** (`claude-haiku-5-5`), elegido por el usuario por ser el más óptimo en costo/velocidad
   para las necesidades del helpdesk. No usar Opus. Se puede cambiar con `ANTHROPIC_MODEL` en `.env`.
 
 ## Preguntas abiertas
 
-- ¿Quiénes son los "usuarios" del sistema: agentes de soporte internos, los propios clientes, o ambos?
-- ¿Qué es un "caso"? (tipos, estados, prioridad, quién lo crea, relación con uno o varios pedidos)
-- ¿Qué base de datos se usará y existe ya un esquema de pedidos?
-- ¿Cómo se usará el sistema en producción: API web, interfaz web, consola? (para pruebas: chat en terminal)
-- ¿Qué debe hacer Claude con los casos: resumir, clasificar, sugerir respuesta al cliente, proponer acciones?
-- ¿Moneda y país de operación? (los datos de ejemplo asumen pesos colombianos)
-- Reembolsos: ¿Claude debe confirmar con el agente antes de ejecutarlo? ¿Un reembolso total cambia el pedido a `devuelto`?
-  ¿Cómo se aprueba uno que requiere supervisor (hoy solo se bloquea)?
+- Reembolsos: ¿Claude debe confirmar con el cliente antes de ejecutarlo? ¿Un reembolso total cambia el pedido a `devuelto`?

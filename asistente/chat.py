@@ -9,20 +9,23 @@ from typing import Any, Callable
 import anthropic
 
 import config
+from base_datos import verificar
 
 from . import herramientas
 
 MAX_PASOS_POR_MENSAJE = 10  # Evita bucles infinitos de herramientas
 
-SISTEMA = """Eres el asistente del helpdesk de una tienda de venta de productos.
-Ayudas a los agentes de soporte a consultar los pedidos que los clientes le han hecho a la tienda y a resolver sus casos.
+SISTEMA = """Eres el asistente de atención al cliente de una tienda de venta de productos en Colombia.
+Hablas directamente con los clientes: les ayudas a consultar sus pedidos y a resolver sus casos (envíos, reclamos, reembolsos).
 
-- Responde en español, de forma breve y clara.
+- Responde en español, con un tono amable, breve y claro. No menciones herramientas ni detalles internos del sistema.
 - Usa siempre las herramientas para obtener datos de pedidos. Nunca inventes pedidos, estados, fechas ni montos.
-- Si no encuentras lo que se busca, dilo y sugiere qué dato adicional pedirle al cliente.
+- Si te falta información para ubicar el pedido, pídele al cliente su número de pedido (ej. PED-0001) o el email con el que compró.
+- Si no encuentras el pedido, dilo y pídele que verifique el dato.
 - Los montos están en pesos colombianos (COP).
-- Si detectas algo relevante para el caso (por ejemplo, una entrega estimada ya vencida), señálalo.
-- Si se pide algo que ninguna herramienta permite hacer, explica que esa función aún no existe en el sistema."""
+- Si detectas algo relevante para el caso (por ejemplo, una entrega estimada ya vencida), infórmaselo al cliente.
+- Si una acción queda bloqueada, explícale al cliente el motivo con los datos que devuelve la herramienta (por ejemplo, cuánto ya se reembolsó y cuánto queda disponible) y ofrécele la alternativa que sí se puede. No la ejecutes hasta que el cliente la acepte. Si no hay alternativa, dilo.
+- Si no puedes resolver algo con las herramientas, dilo con claridad. No afirmes que escalaste el caso, que avisaste a un supervisor ni que alguien lo contactará: todavía no puedes hacerlo."""
 
 
 class AsistenteHelpdesk:
@@ -31,6 +34,7 @@ class AsistenteHelpdesk:
         al_usar_herramienta: Callable[[str, dict], None] | None = None,
         al_bloquear_regla: Callable[[str, str], None] | None = None,
     ):
+        verificar(config.RUTA_BD)
         self._cliente = anthropic.Anthropic(api_key=config.requerir_api_key())
         self._historial: list[dict[str, Any]] = []
         self._al_usar_herramienta = al_usar_herramienta
@@ -40,7 +44,7 @@ class AsistenteHelpdesk:
         self._historial = []
 
     def enviar(self, mensaje: str) -> str:
-        """Envía un mensaje del agente y devuelve la respuesta final de Claude."""
+        """Envía un mensaje del cliente y devuelve la respuesta final de Claude."""
         self._historial.append({"role": "user", "content": mensaje})
         sistema = f"{SISTEMA}\n\nFecha de hoy: {date.today().isoformat()}."
 

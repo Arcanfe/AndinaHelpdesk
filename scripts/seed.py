@@ -1,0 +1,154 @@
+"""Crea andina.db y la llena con datos de prueba.
+
+Uso:  python scripts/seed.py
+
+ATENCIÓN: borra todo lo que haya en la base (incluidos los reembolsos hechos desde el chat)
+y la deja en su estado inicial. Es solo para datos de prueba.
+"""
+
+import sqlite3
+import sys
+from contextlib import closing
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))  # Permite importar los paquetes del proyecto desde scripts/
+
+import config  # noqa: E402
+from base_datos import a_pesos  # noqa: E402
+from pedidos import (  # noqa: E402
+    Cliente,
+    EstadoPedido,
+    ItemPedido,
+    Pedido,
+    Reembolso,
+    RepositorioPedidosEnMemoria,
+)
+
+TABLAS = ("tickets", "reembolsos", "items_pedido", "pedidos", "productos", "clientes")  # De hijas a padres
+
+# --- Casos difíciles ----------------------------------------------------------
+# PED-0001 a PED-0005 vienen de los datos en memoria. PED-0002 ya cubre "enviado con entrega vencida".
+
+ana_homonima = Cliente(4, "Ana Gómez", "ana.gomez.r@example.com", "+57 320 777 8899")
+diego = Cliente(5, "Diego Torres", "diego.torres@example.com", "+57 315 222 3344")
+marta = Cliente(6, "Marta Salazar", "marta.salazar@example.com", "+57 301 999 0011")
+sin_pedidos = Cliente(7, "Julián Peña", "julian.pena@example.com", "+57 318 555 6677")
+
+PEDIDOS_DIFICILES = [
+    # Homónima: buscar "Ana Gómez" devuelve pedidos de dos personas distintas.
+    Pedido(
+        numero="PED-0006",
+        cliente=ana_homonima,
+        fecha=date(2026, 12, 1),
+        estado=EstadoPedido.ENTREGADO,
+        items=(ItemPedido("Lámpara de escritorio", 1, Decimal("120000")),),
+        metodo_pago="PSE",
+        direccion_envio="Calle 72 #50-18, Barranquilla",
+        numero_guia="GUIA-990011",
+        fecha_entrega_estimada=date(2026, 12, 5),
+    ),
+    # Justo en el límite: 800.000 se puede reembolsar completo sin supervisor.
+    Pedido(
+        numero="PED-0007",
+        cliente=diego,
+        fecha=date(2026, 11, 25),
+        estado=EstadoPedido.ENTREGADO,
+        items=(ItemPedido("Impresora multifuncional", 1, Decimal("800000")),),
+        metodo_pago="Tarjeta de crédito",
+        direccion_envio="Cra 27 #36-14, Bucaramanga",
+        numero_guia="GUIA-334455",
+        fecha_entrega_estimada=date(2026, 11, 30),
+    ),
+    # Con reembolso parcial previo de 500.000: quedan 400.000, pero solo 300.000 sin supervisor.
+    Pedido(
+        numero="PED-0008",
+        cliente=marta,
+        fecha=date(2026, 11, 15),
+        estado=EstadoPedido.ENTREGADO,
+        items=(
+            ItemPedido("Tableta digitalizadora", 1, Decimal("500000")),
+            ItemPedido("Audífonos inalámbricos", 2, Decimal("200000")),
+        ),
+        metodo_pago="Tarjeta de crédito",
+        direccion_envio="Calle 10 #5-51, Cali",
+        numero_guia="GUIA-667788",
+        fecha_entrega_estimada=date(2026, 11, 20),
+    ),
+]
+
+REEMBOLSOS = [
+    Reembolso("PED-0008", Decimal("500000"), "La tableta llegó con la pantalla rota", datetime(2026, 11, 22, 10, 30)),
+]
+
+# (cliente_id, pedido, categoría, estado, descripción, fecha)
+TICKETS = [
+    (2, "PED-0002", "envio", "abierto", "El monitor no ha llegado y la fecha estimada ya pasó.", "2026-12-08"),
+    (2, "PED-0005", "reembolso", "escalado", "Pide 1.500.000 por una silla dañada; supera el límite.", "2026-12-02"),
+    (6, "PED-0008", "reembolso", "resuelto", "Tableta con pantalla rota; se reembolsaron 500.000.", "2026-11-22"),
+]
+
+
+def sembrar(ruta: Path) -> None:
+    """Borra el contenido de la base y la vuelve a crear con los datos de prueba."""
+    pedidos = RepositorioPedidosEnMemoria().obtener_todos() + PEDIDOS_DIFICILES
+    clientes = {p.cliente.id: p.cliente for p in pedidos} | {sin_pedidos.id: sin_pedidos}
+    catalogo = {i.producto: i.precio_unitario for p in pedidos for i in p.items}
+    productos = {nombre: (id_, precio) for id_, (nombre, precio) in enumerate(catalogo.items(), start=1)}
+
+    with closing(sqlite3.connect(ruta)) as con:
+        con.executescript("".join(f"DROP TABLE IF EXISTS {t};" for t in TABLAS))
+        con.executescript((RAIZ / "base_datos" / "esquema.sql").read_text(encoding="utf-8"))
+        con.execute("PRAGMA foreign_keys = ON")
+        with con:
+            con.executemany(
+                "INSERT INTO clientes (id, nombre, email, telefono) VALUES (?, ?, ?, ?)",
+                [(c.id, c.nombre, c.email, c.telefono) for c in clientes.values()],
+            )
+            con.executemany(
+                "INSERT INTO productos (id, nombre, precio) VALUES (?, ?, ?)",
+                [(id_, nombre, a_pesos(precio)) for nombre, (id_, precio) in productos.items()],
+            )
+            con.executemany(
+                "INSERT INTO pedidos VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        p.numero,
+                        p.cliente.id,
+                        p.fecha.isoformat(),
+                        p.estado.value,
+                        p.metodo_pago,
+                        p.direccion_envio,
+                        p.numero_guia,
+                        p.fecha_entrega_estimada.isoformat() if p.fecha_entrega_estimada else None,
+                    )
+                    for p in pedidos
+                ],
+            )
+            con.executemany(
+                "INSERT INTO items_pedido (pedido_numero, producto_id, cantidad, precio_unitario) VALUES (?, ?, ?, ?)",
+                [
+                    (p.numero, productos[i.producto][0], i.cantidad, a_pesos(i.precio_unitario))
+                    for p in pedidos
+                    for i in p.items
+                ],
+            )
+            con.executemany(
+                "INSERT INTO reembolsos (pedido_numero, monto, motivo, fecha) VALUES (?, ?, ?, ?)",
+                [(r.numero_pedido, a_pesos(r.monto), r.motivo, r.fecha.isoformat()) for r in REEMBOLSOS],
+            )
+            con.executemany(
+                "INSERT INTO tickets (cliente_id, pedido_numero, categoria, estado, descripcion, fecha) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                TICKETS,
+            )
+        print(f"Base de datos lista: {ruta}")
+        for tabla in reversed(TABLAS):
+            cantidad = con.execute(f"SELECT COUNT(*) FROM {tabla}").fetchone()[0]
+            print(f"  {tabla:<13} {cantidad}")
+
+
+if __name__ == "__main__":
+    sembrar(config.RUTA_BD)

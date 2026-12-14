@@ -6,24 +6,40 @@ Cada herramienta expone una función de la aplicación. Para agregar una nueva:
 """
 
 import json
-from dataclasses import dataclass
+import sqlite3
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
-from pedidos import EstadoPedido, Pedido, consultar_pedidos, obtener_pedido
+import config
+from base_datos import ErrorBaseDatos
+from pedidos import (
+    EstadoPedido,
+    Pedido,
+    Reembolso,
+    RepositorioPedidos,
+    RepositorioPedidosSQL,
+    RepositorioReembolsos,
+    RepositorioReembolsosSQL,
+    consultar_pedidos,
+    obtener_pedido,
+)
 
 LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
+
+# De dónde salen los datos. Para usar los repositorios en memoria basta con cambiar estas dos líneas.
+_repo_pedidos: RepositorioPedidos = RepositorioPedidosSQL(config.RUTA_BD)
+_repo_reembolsos: RepositorioReembolsos = RepositorioReembolsosSQL(config.RUTA_BD)
 
 DEFINICIONES: list[dict[str, Any]] = [
     {
         "name": "buscar_pedidos",
         "description": (
             "Busca pedidos de la tienda y devuelve un resumen de cada uno "
-            "(número, fecha, cliente, estado, total). Úsala cuando el agente da un dato "
-            "del cliente (nombre, email, teléfono) o parte del número de pedido, o quiere "
-            "listar pedidos por estado o por rango de fechas. Todos los filtros son opcionales "
-            "y se combinan; sin filtros devuelve todos los pedidos."
+            "(número, fecha, cliente, estado, total). Úsala cuando el cliente quiere ver sus "
+            "pedidos y da un dato para ubicarlos (nombre, email, teléfono o parte del número de "
+            "pedido). Envía siempre ese dato en 'texto'; el estado y el rango de fechas son "
+            "opcionales y sirven para acotar el resultado."
         ),
         "input_schema": {
             "type": "object",
@@ -62,7 +78,7 @@ DEFINICIONES: list[dict[str, Any]] = [
     {
         "name": "procesar_reembolso",
         "description": (
-            "Registra un reembolso para un pedido. Úsala solo cuando el agente pida "
+            "Registra un reembolso para un pedido. Úsala solo cuando el cliente pida "
             "explícitamente reembolsar un pedido, indicando monto y motivo."
         ),
         "input_schema": {
@@ -80,23 +96,11 @@ DEFINICIONES: list[dict[str, Any]] = [
 
 
 class ErrorHerramienta(Exception):
-    """Error que se le devuelve a Claude para que corrija la llamada o informe al agente."""
+    """Error que se le devuelve a Claude para que corrija la llamada o informe al cliente."""
 
 
 class ReglaBloqueada(ErrorHerramienta):
     """Una regla de negocio impidió ejecutar la acción. La interfaz debe mostrarlo."""
-
-
-@dataclass(frozen=True)
-class Reembolso:
-    numero_pedido: str
-    monto: Decimal
-    motivo: str
-    fecha: datetime
-
-
-# Reembolsos registrados (en memoria mientras no haya base de datos)
-REEMBOLSOS: list[Reembolso] = []
 
 
 def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
@@ -104,7 +108,10 @@ def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
     ejecutor = _EJECUTORES.get(nombre)
     if ejecutor is None:
         raise ErrorHerramienta(f"La herramienta '{nombre}' no existe.")
-    resultado = ejecutor(**entrada)
+    try:
+        resultado = ejecutor(**entrada)
+    except (sqlite3.Error, ErrorBaseDatos) as e:
+        raise ErrorHerramienta("La base de datos no está disponible; la operación no se completó.") from e
     return json.dumps(resultado, ensure_ascii=False)
 
 
@@ -117,19 +124,20 @@ def _buscar_pedidos(texto=None, estado=None, desde=None, hasta=None) -> dict:
         estado=estado,
         desde=_fecha(desde, "desde"),
         hasta=_fecha(hasta, "hasta"),
+        repositorio=_repo_pedidos,
     )
     return {"cantidad": len(pedidos), "pedidos": [_resumen(p) for p in pedidos]}
 
 
 def _obtener_detalle_pedido(numero: str) -> dict:
-    pedido = obtener_pedido(numero)
+    pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
     if pedido is None:
         raise ErrorHerramienta(f"No existe un pedido con número '{numero}'.")
     return _detalle(pedido)
 
 
 def _procesar_reembolso(numero: str, monto, motivo: str) -> dict:
-    pedido = obtener_pedido(numero)
+    pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
     if pedido is None:
         raise ErrorHerramienta(f"No existe un pedido con número '{numero}'.")
     try:
@@ -138,13 +146,15 @@ def _procesar_reembolso(numero: str, monto, motivo: str) -> dict:
         raise ErrorHerramienta(f"El monto '{monto}' no es un número válido.")
     if monto <= 0:
         raise ErrorHerramienta("El monto del reembolso debe ser mayor que cero.")
+    if monto != monto.to_integral_value():
+        raise ErrorHerramienta("El monto debe ser en pesos enteros, sin centavos.")
     if not motivo or not motivo.strip():
         raise ErrorHerramienta("Se requiere un motivo para el reembolso.")
 
     _validar_reglas_reembolso(pedido, monto)
 
     reembolso = Reembolso(pedido.numero, monto, motivo.strip(), datetime.now())
-    REEMBOLSOS.append(reembolso)
+    _repo_reembolsos.registrar(reembolso)
     return {
         "ok": True,
         "mensaje": f"Reembolso de {monto} COP registrado para el pedido {pedido.numero}.",
@@ -164,7 +174,7 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
         )
 
     ya_reembolsado = sum(
-        (r.monto for r in REEMBOLSOS if r.numero_pedido == pedido.numero), Decimal("0")
+        (r.monto for r in _repo_reembolsos.obtener_por_pedido(pedido.numero)), Decimal("0")
     )
     disponible = pedido.total - ya_reembolsado
     if monto > disponible:
@@ -173,10 +183,14 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
             f"total {pedido.total} COP, ya reembolsado {ya_reembolsado} COP, disponible {disponible} COP."
         )
 
-    if monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR or ya_reembolsado + monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
+    if ya_reembolsado + monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
+        sin_supervisor = max(LIMITE_REEMBOLSO_SIN_SUPERVISOR - ya_reembolsado, Decimal("0"))
         raise ReglaBloqueada(
-            f"Los reembolsos de más de {LIMITE_REEMBOLSO_SIN_SUPERVISOR} COP requieren aprobación "
-            f"de un supervisor. No se registró el reembolso de {monto} COP del pedido {pedido.numero}."
+            f"Los reembolsos que suman más de {LIMITE_REEMBOLSO_SIN_SUPERVISOR} COP por pedido requieren "
+            f"aprobación de un supervisor. No se registró el reembolso de {monto} COP. "
+            f"Pedido {pedido.numero}: ya reembolsado {ya_reembolsado} COP, "
+            f"sumaría {ya_reembolsado + monto} COP con este monto, "
+            f"todavía se puede reembolsar sin supervisor {sin_supervisor} COP."
         )
 
 

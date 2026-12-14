@@ -6,6 +6,10 @@
 # Configuración local/personal de Claude Code
 .claude/settings.local.json
 
+# Base de datos local: se regenera con scripts/seed.py
+*.db
+*.db-journal
+
 # Python
 __pycache__/
 *.py[cod]

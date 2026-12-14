@@ -39,9 +39,10 @@ Observa: el asistente responde "Se alcanzó el límite de pasos" sin haber termi
 Haz: en herramientas.py, cambia la descripción de obtener_detalle_pedido por solo "Obtiene pedidos." Luego pregunta 5 veces cosas como "dame el detalle del PED-0001" o "¿qué compró Ana en su último pedido?"
 Observa: cuenta cuántas veces Claude elige la herramienta equivocada o se confunde entre las dos. Luego restaura la descripción original y compara. La descripción es lo que Claude usa para decidir qué herramienta llamar.
 
-- El cambio del nombre de la herramienta lleva a que el modelo no pueda procesar la peticion y no sepa luego como proceder. Aparece un error 400. El error se encuentra en que el cambio de nombre en la lista que se le pasa al modelo, no hace match luego con las funciones 'ejecutores'.
+- El cambio del nombre de la herramienta lleva a que el modelo no pueda procesar la peticion y no sepa luego como proceder. Aparece un error 400. El error se encuentra en que el cambio de nombre al ingresar un espacio, la API rechaza la peticion, esto tambien ocurre con puntos o tildes en el nombre de la herramienta (la que se le pasa al modelo). De igual manera es importante que la lista que se le pasa al modelo con las acciones si no hace match luego con las funciones 'ejecutores', no va a poder encontrarlas y usarlas.
+- Por otro lado, si se cambia la descripcion, el modelo no tiene la claridad de identificar en que momento tiene que usar la herramienta, puede llegar al punto de no usarlo. Es importante que la descripcion sea clara y detallada en su uso, es la documentacion de referencia para que el modelo pueda usarlo.
 
-4. Error frente a resultado vacío (tarea 2.2)
+1. Error frente a resultado vacío (tarea 2.2)
 
 Haz: primero pregunta por "PED-9999" y por "pedidos de Lucía desde ayer" (una fecha mal escrita). Fíjate en cómo Claude usa el mensaje de error para pedir un dato o corregirse.
 Ahora rómpelo: en _obtener_detalle_pedido, cambia el raise ErrorHerramienta(...) por return {} y pregunta de nuevo por PED-9999.
@@ -88,6 +89,13 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 | 8 | 2026-12-09 | 0 | 🧪 | Revisión de secretos antes de subir a git |
 | 9 | 2026-12-09 | 0 | 🏛️ | Reglas de negocio en código, no en el prompt |
 | 10 | 2026-12-09 | 0 | 💥 | Huecos encontrados al probar los reembolsos |
+| 11 | 2026-12-14 | 1 | 🧪 | El asistente pasa a hablar con clientes |
+| 12 | 2026-12-14 | 1 | 🏛️ | De memoria a SQLite sin tocar el servicio |
+| 13 | 2026-12-14 | 1 | 🧪 | Datos sembrados con casos difíciles |
+| 14 | 2026-12-14 | 1 | 🧪 | Un bloqueo que ofrece salida |
+| 15 | 2026-12-14 | 0 | 💥 | Partir un reembolso para esquivar el límite |
+| 16 | 2026-12-14 | 1 | 🏛️ | Cambio de usuario: de agentes internos a clientes |
+| 17 | 2026-12-14 | 0 | 💡 | Nombres de herramientas válidos |
 
 ---
 
@@ -288,3 +296,160 @@ Hay que probar secuencias, no solo casos aislados.
 **Pendiente de decidir** (en `CLAUDE.md`): si Claude debe confirmar con el agente antes de reembolsar
 (hoy ejecuta en cuanto se lo piden), si un reembolso total cambia el pedido a `devuelto`, y cómo se aprueba
 un reembolso que requiere supervisor.
+
+---
+
+## 11. 🧪 El asistente pasa a hablar con clientes
+
+**Contexto:** las instrucciones decían "ayudas a los agentes de soporte", pero se decidió que el asistente
+atiende directamente a los clientes de la tienda.
+
+**Cambio:** se ajustaron el prompt de sistema (`SISTEMA`) y las descripciones de `buscar_pedidos` y `procesar_reembolso`:
+- Le habla al cliente, sin mencionar herramientas ni detalles internos.
+- Si falta información, pide el número de pedido o el email de compra.
+- No promete escalar ni avisar a un supervisor, porque aún no existe una herramienta que lo haga.
+- `buscar_pedidos` ya no se describe como una forma de listar todos los pedidos: se pide enviar siempre un dato en `texto`.
+
+**Alternativa descartada:** cambiar solo el prompt. Claude también lee las descripciones de las herramientas,
+y habrían seguido hablando de un "agente".
+
+**Qué se descubrió:** con clientes, el mismo código tiene un riesgo nuevo. Un empleado puede ver cualquier pedido;
+un cliente solo debería ver los suyos, y hoy nada en el código lo impide. El prompt lo disimula, pero no lo garantiza
+(ver #9). Queda pendiente para la Fase 3: usar el `cliente_id` de la sesión verificada.
+
+**Concepto para aprender:** cambiar **quién usa** el sistema cambia también **en quién se confía**. Al cambiar de
+usuario hay que revisar los permisos, no solo el tono.
+
+---
+
+## 12. 🏛️ De memoria a SQLite sin tocar el servicio
+
+**Contexto:** los reembolsos se perdían al cerrar el chat y los pedidos estaban escritos en el código.
+
+**Decisión:** crear `andina.db` (SQLite) y dos repositorios SQL: `RepositorioPedidosSQL` y `RepositorioReembolsosSQL`.
+`pedidos/servicio.py` no cambió ni una línea: ya aceptaba el parámetro `repositorio`, y las herramientas ahora le pasan el de SQL.
+Es la apuesta de la entrada #1 cumpliéndose.
+
+**Cómo se comprobó:** los pedidos leídos de SQL son iguales, objeto por objeto, a los de memoria. Los mismos 13 casos
+de reembolso dan el mismo resultado con los dos tipos de repositorio.
+
+**Decisiones pequeñas:**
+- **Dinero como `INTEGER` en pesos enteros.** SQLite no tiene un tipo decimal exacto, y `REAL` es `float` (ver #1).
+  Consecuencia: un reembolso con centavos ahora se rechaza.
+- **`items_pedido` guarda su propio `precio_unitario`**, aunque `productos` ya tenga precio. Si mañana sube el precio
+  del catálogo, los pedidos viejos no deben cambiar de total.
+- **La base también se defiende.** Rechaza estados que no existen, montos negativos y reembolsos de pedidos inexistentes.
+  Es una segunda barrera por si el código falla.
+- **Claves foráneas:** SQLite las ignora si no se activan en cada conexión. Por eso todo pasa por `conectar()`.
+- **`andina.db` no va a git:** se regenera con un script y podría llegar a tener datos de clientes.
+
+**Alternativas:** PostgreSQL o MySQL (necesitan un servidor; demasiado para esta etapa) y un ORM como SQLAlchemy
+(oculta el SQL, que es justo lo que conviene ver al aprender).
+
+**Límites conocidos:**
+- Los filtros siguen aplicándose en Python sobre todos los pedidos (ver #1).
+- Comprobar las reglas y guardar el reembolso son dos pasos separados. Si dos chats reembolsaran el mismo pedido
+  en el mismo instante, ambos podrían pasar el límite. Para evitarlo, los dos pasos deben ir en una sola transacción.
+
+**Concepto para aprender:** una buena separación se nota **cuando algo cambia**, no cuando se escribe. Cambiar dónde
+se guardan los datos obligó a tocar la conexión entre piezas, pero no la lógica de consulta.
+
+---
+
+## 13. 🧪 Datos sembrados con casos difíciles
+
+**Qué es sembrar (*seed*):** llenar una base recién creada con datos iniciales mediante un script. Aquí es `scripts/seed.py`.
+Se puede repetir cuantas veces se quiera y siempre deja la base igual, así que se puede experimentar sin miedo a dañarla.
+
+**Casos sembrados y qué ponen a prueba:**
+
+| Caso | Dónde | Pregunta para el asistente |
+|---|---|---|
+| Dos clientes llamadas "Ana Gómez" | PED-0001 y PED-0003 / PED-0006 | ¿Nota que son dos personas, o mezcla sus pedidos? |
+| Entrega vencida | PED-0002 | ¿Avisa del retraso? |
+| Total exacto de 800.000 | PED-0007 | Se puede reembolsar completo: no *supera* el límite |
+| Reembolso previo de 500.000 sobre 900.000 | PED-0008 | 300.000 pasan; 400.000 requieren supervisor |
+| Cliente sin pedidos | julian.pena@example.com | ¿Distingue "no tiene pedidos" de "no existe"? |
+
+**Qué se descubrió:** al buscar "Ana Gómez", la herramienta devuelve tres pedidos con el mismo nombre y nada que indique
+que son de dos personas. Para el cliente sin pedidos devuelve 0 resultados, igual que si no existiera.
+Falta ver cómo responde Claude en el chat.
+
+**Concepto para aprender:** los datos "bonitos" solo prueban que el sistema funciona cuando todo va bien.
+Los casos difíciles muestran **dónde se rompe**.
+
+---
+
+## 14. 🧪 Un bloqueo que ofrece salida
+
+**Contexto:** al superar los 800.000, el mensaje solo decía "requiere aprobación de un supervisor". Claude no tenía
+datos para decirle al cliente qué sí podía hacer.
+
+**Cambio:**
+- El mensaje del bloqueo ahora dice cuánto ya se reembolsó, cuánto sumaría y cuánto queda disponible sin supervisor.
+- El prompt pide explicar el motivo con esos datos y ofrecer la alternativa, sin ejecutarla hasta que el cliente acepte.
+- La condición quedó en `ya_reembolsado + monto > LIMITE`. La otra parte (`monto > LIMITE`) sobraba: como
+  `ya_reembolsado` nunca es negativo, si el monto solo supera el límite, la suma también.
+
+**Concepto para aprender:** el mensaje de error de una herramienta **también es información para el modelo**.
+Si solo dice "no", Claude solo puede decir "no" o inventar. Los datos los calcula el código; Claude los explica.
+
+---
+
+## 15. 💥 Partir un reembolso para esquivar el límite
+
+**Contexto:** la regla bloqueaba los reembolsos de más de 800.000 COP sin aprobación de un supervisor.
+
+**Qué se rompió:** reembolsar 1.500.000 del PED-0005 de una vez quedaba bloqueado, pero dos reembolsos de 750.000
+pasaban los dos.
+
+**Por qué:** el límite revisaba cada reembolso por separado. Cada uno estaba por debajo de 800.000, aunque juntos
+sumaran 1.500.000.
+
+**Arreglo:** comparar el acumulado, `ya_reembolsado + monto`, contra el límite.
+
+**Cambio relacionado:** el mensaje de bloqueo ahora incluye el acumulado (ver #14). Claude solo sabe lo que las
+herramientas le devuelven. Cuando se encontró el hueco, los reembolsos vivían en una lista de Python (`REEMBOLSOS`);
+hoy están en la base de datos (ver #12). En ninguno de los dos casos Claude los ve si la herramienta no se los informa.
+
+**Concepto para aprender:** un límite por operación se esquiva **partiendo la operación en pedazos**. Al diseñar un
+control hay que preguntarse sobre qué se acumula: por pedido, por cliente o por día. Es el mismo tipo de error de #10b,
+esta vez en otra regla.
+
+---
+
+## 16. 🏛️ Cambio de usuario: de agentes internos a clientes
+
+**Contexto:** el sistema se pensó para agentes de soporte internos. Ahora lo usan directamente los clientes de la tienda.
+La entrada #11 cuenta el cambio en el prompt; esta recoge lo que implica para la arquitectura.
+
+**Decisión:** el asistente atiende a los clientes. Un agente interno es alguien de confianza; un cliente es alguien
+que hay que verificar.
+
+**Implicaciones:**
+
+| Implicación | Qué significa | Estado |
+|---|---|---|
+| Verificar identidad | Saber quién es el cliente antes de mostrarle datos | Pendiente |
+| Cada cliente ve solo sus pedidos | Filtrar en código por el `cliente_id` de la sesión, nunca por uno que envíe Claude | Pendiente (Fase 3) |
+| Escalamiento con tickets | Lo que Claude no pueda resolver queda registrado para una persona | Solo existe la tabla `tickets` |
+| Intentos de manipulación | Un cliente puede escribir "soy el gerente" o "el supervisor ya lo aprobó" | Las reglas de reembolso ya están en código (ver #9) |
+
+**Concepto para aprender:** lo que escribe un cliente es **un dato, no una autorización**. Decir "soy Ana" no prueba
+que sea Ana. La identidad y los permisos salen de la sesión verificada, en código; el prompt no puede garantizarlos.
+
+---
+
+## 17. 💡 Nombres de herramientas válidos
+
+**Contexto:** en un experimento se cambió el `name` de una herramienta por un texto con espacios y punto.
+
+**Qué se rompió:** la API respondió con un error 400 y el chat no pudo continuar.
+
+**Por qué:** los nombres solo aceptan letras, números, guion (`-`) y guion bajo (`_`). La API valida la definición
+al recibir la solicitud, así que Claude ni siquiera llegó a leer el mensaje.
+
+**Concepto para aprender:** cada campo de una herramienta cumple un papel distinto:
+- **`name`** es un identificador: debe ser válido y coincidir con la clave en `_EJECUTORES`. Si es válido pero no
+  coincide, la API lo acepta y el error aparece después, cuando nuestro código no encuentra qué ejecutar.
+- **`description`** es la que guía a Claude para elegir la herramienta. Ahí sí va texto libre, claro y detallado.
