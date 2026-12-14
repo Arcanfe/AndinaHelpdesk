@@ -1,4 +1,4 @@
-"""Demo manual de la Fase 1: consulta de pedidos."""
+"""Demo manual (Fase 0): consulta de pedidos sin IA."""
 
 from pedidos import consultar_pedidos, obtener_pedido
 

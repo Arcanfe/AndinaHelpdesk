@@ -8,7 +8,11 @@ Más adelante se usará la API de Claude para ayudar a analizar y desarrollar lo
 ## Forma de trabajo
 
 - El proyecto se construye **por fases**. Implementar solo lo de la fase actual; no adelantar funcionalidades.
+- **El usuario indica cuándo se cambia de fase y en qué consiste.** No dar por iniciada una fase nueva por cuenta propia.
 - Ante dudas de negocio, **preguntar** antes de asumir. Registrar aquí las decisiones tomadas.
+- Cada decisión de arquitectura, experimento o cosa que se rompa se registra en `bitacora.md`
+  (qué se hizo, por qué, alternativas, qué se rompió y qué se aprendió). La bitácora es material de aprendizaje del usuario.
+  Las entradas nuevas se agregan al final y al índice. **La sección "📝 Mis apuntes" es personal del usuario: no editarla ni borrarla.**
 - Código, nombres y documentación en **español**.
 
 ## Stack y ejecución
@@ -30,6 +34,7 @@ asistente/
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
 main.py           # Demo manual sin IA
+bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 ```
 
 ## Chat y herramientas de Claude
@@ -69,12 +74,12 @@ Además se valida: pedido existente, monto > 0 y motivo no vacío. Los reembolso
 
 ## Fases
 
+**Fase actual: Fase 0.** Las siguientes fases las define el usuario cuando corresponda.
+
 | Fase | Alcance | Estado |
 |------|---------|--------|
-| 1 | Consulta de pedidos (datos en memoria) y espacio para la llave de Claude | ✅ Hecha |
-| 2 | Chat en terminal con Claude (Haiku) que usa las funciones de pedidos como herramientas | ✅ Hecha |
-| 3 | Herramienta `procesar_reembolso` con reglas de negocio en código | ✅ Hecha |
-| 4+ | Por definir con el usuario (candidatas: casos/tickets, aprobación de supervisor, base de datos, interfaz web) | ⏳ |
+| 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | 🔄 En curso |
+| 1+ | Por definir por el usuario | ⏳ |
 
 ## Decisiones tomadas
 
