@@ -173,7 +173,7 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
             f"total {pedido.total} COP, ya reembolsado {ya_reembolsado} COP, disponible {disponible} COP."
         )
 
-    if monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
+    if monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR or ya_reembolsado + monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
         raise ReglaBloqueada(
             f"Los reembolsos de más de {LIMITE_REEMBOLSO_SIN_SUPERVISOR} COP requieren aprobación "
             f"de un supervisor. No se registró el reembolso de {monto} COP del pedido {pedido.numero}."
