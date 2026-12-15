@@ -555,3 +555,10 @@ misma cifra con la que la regla bloqueó.
 el asistente puede contradecir a las reglas aunque cada parte, por separado, funcione bien.
 
 - Se hace la prueba con el chat: primero se consulta de un pedido con un reembolso realizado: '¿Cuánto me han reembolsado del pedido PED-0008?'. Debe responder 500.000, sin intentar ningún reembolso. Luego se solicita un reembolso adicional sobre ese pedido: 'Quiero que me reembolsen otros 400.000 del PED-0008'. Lo que ocurre es que el asistente inicialmente pide la razon, para identificar y procesar el reembolso, pero en cuanto lo realiza salta el bloqueo indicado en el monto en el codigo.
+
+**Segundo hallazgo:** al pedir otros 400.000 del PED-0008, Claude veía los 500.000 ya reembolsados pero igual intentó el reembolso, y la regla lo bloqueó. No lo anticipó porqueno conoce el límite de 800.000: esa cifra solo existe en el código (`LIMITE_REEMBOLSO_SIN_SUPERVISOR`). Para Claude quedaban 400.000 disponibles.
+
+**Mejora posible (experiencia, no seguridad):** agregar al detalle un campo
+`disponible_sin_supervisor`, calculado con la misma función que usa la regla. Así Claude podría avisar al cliente antes de intentar. La regla en código seguiría siendo la que protege. Queda para la Fase 3.
+
+**Concepto:** Claude solo sabe lo que el código le cuenta, incluidos los límites del negocio.

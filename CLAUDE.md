@@ -100,3 +100,6 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 ## Preguntas abiertas
 
 - Reembolsos: ¿Claude debe confirmar con el cliente antes de ejecutarlo? ¿Un reembolso total cambia el pedido a `devuelto`?
+
+- Pendiente (Fase 3): mostrar `disponible_sin_supervisor` en el detalle del pedido, calculado
+  con `_total_reembolsado`, para que Claude advierta el límite antes de intentar un reembolso.
