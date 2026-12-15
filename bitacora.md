@@ -101,6 +101,7 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 | 20 | 2026-12-14 | 1 | 🏛️ | Reembolsos visibles en el detalle del pedido |
 | 21 | 2026-12-14 | 1 | 🏛️ | Skill /nueva-herramienta |
 | 22 | 2026-12-14 | 1 | 🧪 | Herramienta contar_pedidos_por_estado |
+| 23 | 2026-12-15 | 1 | 🏛️ | Skill /revisar-herramienta |
 
 ---
 
@@ -629,3 +630,33 @@ significa "ninguno". Cuanto menos tenga que inferir el modelo, menos se equivoca
 - Se crea esta skill con el comando '/nueva-herramienta contar_pedidos_por_estado "Cuenta cuántos pedidos hay en cada estado"'. Esta es la informacion necesaria para que el agente pueda trabajar con esta skill.
 - Esta es una skill puesto que es una instruccion que se usa solo en los momentos que yo como usuario deseo que el agente cree de manera autonoma una herramienta bajo los lineamientos dados.
 - La skill esta bien construida con sus restricciones puesto que al ingresarle '/nueva-herramienta "contar pedidos" "prueba"' al agente, este rechaza el comando puesto que el nombre incumple las restricciones listadas en el .md.
+
+---
+
+## 23. 🏛️ Skill /revisar-herramienta
+
+**Contexto:** `/nueva-herramienta` guía la *creación* de una herramienta, pero no había una forma ordenada de
+*revisar* una que ya existe (por ejemplo, `contar_pedidos_por_estado`, creada en la #22).
+
+**Decisión:** crear `.claude/skills/revisar-herramienta/SKILL.md`, que revisa una herramienta en 6 puntos:
+nombre, descripción, errores, reglas de negocio, acceso a datos y riesgos de uso. Termina con hallazgos ✅ / ⚠️ / ❌,
+cada uno con su `archivo:línea`. Si no recibe un nombre, revisa todas las herramientas.
+
+Su configuración es distinta a la de `/nueva-herramienta`:
+
+| Campo | `/nueva-herramienta` | `/revisar-herramienta` | Por qué |
+|---|---|---|---|
+| `disable-model-invocation` | `true` | (sin el campo) | Crear cambia el código: solo lo decide el usuario. Revisar solo lee, así que Claude puede usarla por su cuenta cuando se pida revisar o auditar. |
+| `allowed-tools` | (sin el campo) | `Read Grep Glob` | La revisión solo puede leer. |
+| `context` | (normal) | `fork` | Corre en un subagente aparte: lee muchos archivos sin llenar la conversación principal y devuelve solo los hallazgos. |
+
+**Por qué la skill dice qué archivos leer:** con `context: fork`, el subagente empieza sin la conversación. Por eso
+la skill le indica leer `CLAUDE.md` y las reglas de `.claude/rules/` y usarlos como criterio, en vez de copiar
+su contenido. Si una convención cambia, la revisión se actualiza sola.
+
+**Concepto para aprender:** cuánta libertad darle a una skill depende de lo que puede romper. Una skill que escribe
+código va con freno de mano (solo el usuario la invoca). Una que solo lee puede quedar libre, pero con las
+herramientas limitadas para que no pueda hacer más de lo que promete.
+
+- El hecho de usar context: fork de manera practica y directa ('/revisar-herramienta contar_pedidos_por_estado'), lleva a que en la terminal (cuando esta actuando el agente bajo esta skill), aparezca un mensaje 'Running in the background as @revisar-herramienta'. Adicional, en efecto, al final solo llega el resultado y conclusiones de lo que revisa el agente.
+- Por otro lado, el hecho de indicar para que el agente decida por su cuenta el usar esta skill, lleva a que detecte de manera autonoma que debe usar esta guia para actuar. Para un mensaje/solicitud como '¿Puedes revisar si procesar_reembolso cumple las convenciones del proyecto?', en la terminal, claude code indica su uso como 'La revisión de procesar_reembolso ya empezó en segundo plano con el skill /revisar-herramienta'.
