@@ -28,6 +28,7 @@ class ItemPedido:
     producto: str
     cantidad: int
     precio_unitario: Decimal
+    es_retornable: bool = True  # Dato del producto (p. ej. False si es personalizado)
 
     @property
     def subtotal(self) -> Decimal:
@@ -45,6 +46,7 @@ class Pedido:
     direccion_envio: str | None = None
     numero_guia: str | None = None  # Seguimiento de la transportadora
     fecha_entrega_estimada: date | None = None
+    fecha_entrega: date | None = None  # Fecha real de entrega
 
     @property
     def total(self) -> Decimal:

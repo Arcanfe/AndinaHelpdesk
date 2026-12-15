@@ -14,7 +14,8 @@ CREATE TABLE clientes (
 CREATE TABLE productos (
     id     INTEGER PRIMARY KEY,
     nombre TEXT NOT NULL UNIQUE,
-    precio INTEGER NOT NULL CHECK (precio > 0)   -- Precio actual del catálogo
+    precio INTEGER NOT NULL CHECK (precio > 0),  -- Precio actual del catálogo
+    es_retornable INTEGER NOT NULL DEFAULT 1 CHECK (es_retornable IN (0, 1))  -- 0: personalizado, higiene, etc.
 ) STRICT;
 
 CREATE TABLE pedidos (
@@ -27,7 +28,10 @@ CREATE TABLE pedidos (
     metodo_pago            TEXT,
     direccion_envio        TEXT,
     numero_guia            TEXT,
-    fecha_entrega_estimada TEXT
+    fecha_entrega_estimada TEXT,
+    fecha_entrega          TEXT,  -- Fecha real de entrega; distinta de la estimada
+    -- Solo un pedido que llegó al cliente puede tener fecha de entrega.
+    CHECK (fecha_entrega IS NULL OR estado IN ('entregado', 'devuelto'))
 ) STRICT;
 
 CREATE TABLE items_pedido (

@@ -43,6 +43,7 @@ def _datos_de_ejemplo() -> list[Pedido]:
             direccion_envio="Cra 10 #20-30, Bogotá",
             numero_guia="GUIA-778899",
             fecha_entrega_estimada=date(2026, 12, 2),
+            fecha_entrega=date(2026, 12, 1),
         ),
         Pedido(
             numero="PED-0002",
@@ -83,5 +84,6 @@ def _datos_de_ejemplo() -> list[Pedido]:
             direccion_envio="Calle 50 #45-12, Medellín",
             numero_guia="GUIA-445566",
             fecha_entrega_estimada=date(2026, 11, 25),
+            fecha_entrega=date(2026, 11, 26),  # Llegó un día tarde
         ),
     ]

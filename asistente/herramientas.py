@@ -62,8 +62,9 @@ DEFINICIONES: list[dict[str, Any]] = [
     {
         "name": "obtener_detalle_pedido",
         "description": (
-            "Devuelve el detalle completo de un pedido: cliente y contacto, productos, total, "
-            "método de pago, dirección de envío, número de guía y fecha de entrega estimada. "
+            "Devuelve el detalle completo de un pedido: cliente y contacto, productos (indicando si cada uno "
+            "es retornable), total, método de pago, dirección de envío, número de guía, fecha de entrega "
+            "estimada y fecha real de entrega (null si aún no se ha entregado). "
             "Úsala cuando se conoce el número exacto del pedido (ej. PED-0002)."
         ),
         "input_schema": {
@@ -237,6 +238,7 @@ def _detalle(p: Pedido) -> dict:
                 "cantidad": i.cantidad,
                 "precio_unitario": str(i.precio_unitario),
                 "subtotal": str(i.subtotal),
+                "es_retornable": i.es_retornable,
             }
             for i in p.items
         ],
@@ -246,4 +248,5 @@ def _detalle(p: Pedido) -> dict:
         "fecha_entrega_estimada": (
             p.fecha_entrega_estimada.isoformat() if p.fecha_entrega_estimada else None
         ),
+        "fecha_entrega": p.fecha_entrega.isoformat() if p.fecha_entrega else None,
     }

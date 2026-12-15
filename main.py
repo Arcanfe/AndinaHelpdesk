@@ -22,6 +22,8 @@ if __name__ == "__main__":
     print(f"\n== Detalle {p.numero} ==")
     print(f"Cliente: {p.cliente.nombre} <{p.cliente.email}>")
     print(f"Estado: {p.estado.value} | Guía: {p.numero_guia} | Entrega estimada: {p.fecha_entrega_estimada}")
+    print(f"Entregado: {p.fecha_entrega or 'todavía no'}")
     print(f"Envío: {p.direccion_envio} | Pago: {p.metodo_pago}")
     for item in p.items:
-        print(f"  - {item.cantidad} x {item.producto} = ${item.subtotal:,.0f}")
+        nota = "" if item.es_retornable else " (no retornable)"
+        print(f"  - {item.cantidad} x {item.producto} = ${item.subtotal:,.0f}{nota}")

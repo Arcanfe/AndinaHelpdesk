@@ -97,6 +97,7 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 | 16 | 2026-12-14 | 1 | 🏛️ | Cambio de usuario: de agentes internos a clientes |
 | 17 | 2026-12-14 | 0 | 💡 | Nombres de herramientas válidos |
 | 18 | 2026-12-14 | 1 | 🏛️ | Reglas de Claude Code por carpeta |
+| 19 | 2026-12-14 | 1 | 🏛️ | Campos para reglas futuras de devolución |
 
 ---
 
@@ -486,3 +487,39 @@ recibe `SISTEMA` y las herramientas.
 **Qué se descubrió:** `/context all` no sirve para comprobar si se cargó una regla con `paths`. Solo muestra lo que
 se carga al iniciar la sesión (`CLAUDE.md` y la memoria). Las reglas con `paths` se cargan después, cuando se lee
 un archivo que coincide, y eso se ve en el mensaje `Loaded ...` de esa lectura, no en `/context`.
+
+---
+
+## 19. 🏛️ Campos para reglas futuras de devolución
+
+**Contexto:** en la Fase 3 habrá reglas de plazo de devolución y de productos que no se pueden devolver. Para
+aplicarlas, la base tiene que saber dos cosas que hoy no guarda: si un producto es retornable y cuándo llegó de
+verdad el pedido.
+
+**Decisión:**
+- `productos.es_retornable` (`INTEGER` 0/1, por defecto 1). Va en el **producto** porque depende de qué es
+  (algo personalizado o de higiene), no de cada compra. En el modelo, `ItemPedido` lo copia, igual que el nombre.
+- `pedidos.fecha_entrega`: la fecha **real**, separada de `fecha_entrega_estimada`. La estimada es una promesa; un
+  plazo de devolución se cuenta desde que el cliente recibió el pedido. Si se usara la estimada, un pedido que llegó
+  tarde perdería días de plazo.
+- Un `CHECK` en `pedidos`: `fecha_entrega` solo puede tener valor si el estado es `entregado` o `devuelto`. Así la
+  base rechaza datos contradictorios, como PED-0003 "pendiente" con fecha de entrega 2026-12-10. Hoy solo el seed
+  escribe pedidos, pero importará cuando el código pueda cambiar estados.
+- En el seed: PED-0009 es mixto (funda personalizada y audífonos in-ear no retornables, más un cargador retornable),
+  y PED-0010 se entregó hace 45 días (2026-10-30).
+- **Ninguna regla usa todavía estos campos:** eso es de la Fase 3. Hoy, reembolsar la funda de PED-0009 funciona igual
+  que antes.
+
+**Alternativas:** guardar `es_retornable` en `items_pedido` (permitiría excepciones por compra, pero el mismo dato se
+repetiría en cada fila), o calcular el plazo con `fecha_entrega_estimada` (más simple, pero mide algo distinto).
+
+**Qué se descubrió:** el `INSERT INTO pedidos VALUES (?, ?, …)` del seed dependía del orden de las columnas. Al
+agregar una, se rompe o, peor, guarda valores en la columna equivocada. Ahora nombra cada columna.
+
+**Riesgo a observar:** `obtener_detalle_pedido` ahora le muestra a Claude `es_retornable` y `fecha_entrega`. Claude
+podría negar un reembolso "por su cuenta" al ver que un producto no es retornable. Eso sería una regla que vive solo
+en el razonamiento del modelo, justo lo que se evita desde la #9. Conviene probarlo en el chat antes de la Fase 3.
+
+**Concepto para aprender:** preparar los datos antes que las reglas permite sembrar y revisar casos de prueba sin
+cambiar todavía el comportamiento. Los `CHECK` de la base protegen la *consistencia* de los datos; las reglas de
+negocio siguen en el código.

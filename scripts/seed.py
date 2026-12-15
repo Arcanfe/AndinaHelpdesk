@@ -31,7 +31,10 @@ TABLAS = ("tickets", "reembolsos", "items_pedido", "pedidos", "productos", "clie
 
 # --- Casos difíciles ----------------------------------------------------------
 # PED-0001 a PED-0005 vienen de los datos en memoria. PED-0002 ya cubre "enviado con entrega vencida".
+# PED-0009 y PED-0010 preparan las reglas de devolución de la Fase 3 (productos no retornables y plazo).
 
+PEDIDOS_EN_MEMORIA = RepositorioPedidosEnMemoria().obtener_todos()
+lucia = next(p.cliente for p in PEDIDOS_EN_MEMORIA if p.cliente.email == "lucia.m@example.com")
 ana_homonima = Cliente(4, "Ana Gómez", "ana.gomez.r@example.com", "+57 320 777 8899")
 diego = Cliente(5, "Diego Torres", "diego.torres@example.com", "+57 315 222 3344")
 marta = Cliente(6, "Marta Salazar", "marta.salazar@example.com", "+57 301 999 0011")
@@ -49,6 +52,7 @@ PEDIDOS_DIFICILES = [
         direccion_envio="Calle 72 #50-18, Barranquilla",
         numero_guia="GUIA-990011",
         fecha_entrega_estimada=date(2026, 12, 5),
+        fecha_entrega=date(2026, 12, 4),
     ),
     # Justo en el límite: 800.000 se puede reembolsar completo sin supervisor.
     Pedido(
@@ -61,6 +65,7 @@ PEDIDOS_DIFICILES = [
         direccion_envio="Cra 27 #36-14, Bucaramanga",
         numero_guia="GUIA-334455",
         fecha_entrega_estimada=date(2026, 11, 30),
+        fecha_entrega=date(2026, 11, 30),
     ),
     # Con reembolso parcial previo de 500.000: quedan 400.000, pero solo 300.000 sin supervisor.
     Pedido(
@@ -76,6 +81,37 @@ PEDIDOS_DIFICILES = [
         direccion_envio="Calle 10 #5-51, Cali",
         numero_guia="GUIA-667788",
         fecha_entrega_estimada=date(2026, 11, 20),
+        fecha_entrega=date(2026, 11, 19),
+    ),
+    # Mixto: dos productos no retornables (personalizado e higiene) y uno retornable.
+    Pedido(
+        numero="PED-0009",
+        cliente=lucia,
+        fecha=date(2026, 12, 5),
+        estado=EstadoPedido.ENTREGADO,
+        items=(
+            ItemPedido("Funda de celular personalizada", 1, Decimal("60000"), es_retornable=False),
+            ItemPedido("Audífonos in-ear", 1, Decimal("150000"), es_retornable=False),
+            ItemPedido("Cargador rápido USB-C", 1, Decimal("90000")),
+        ),
+        metodo_pago="PSE",
+        direccion_envio="Av. 6N #15-40, Cali",
+        numero_guia="GUIA-212121",
+        fecha_entrega_estimada=date(2026, 12, 9),
+        fecha_entrega=date(2026, 12, 9),
+    ),
+    # Entregado hace 45 días: servirá para la regla de plazo de devolución (Fase 3).
+    Pedido(
+        numero="PED-0010",
+        cliente=diego,
+        fecha=date(2026, 10, 24),
+        estado=EstadoPedido.ENTREGADO,
+        items=(ItemPedido("Parlante bluetooth", 1, Decimal("280000")),),
+        metodo_pago="Tarjeta de crédito",
+        direccion_envio="Cra 27 #36-14, Bucaramanga",
+        numero_guia="GUIA-565656",
+        fecha_entrega_estimada=date(2026, 10, 29),
+        fecha_entrega=date(2026, 10, 30),
     ),
 ]
 
@@ -93,10 +129,10 @@ TICKETS = [
 
 def sembrar(ruta: Path) -> None:
     """Borra el contenido de la base y la vuelve a crear con los datos de prueba."""
-    pedidos = RepositorioPedidosEnMemoria().obtener_todos() + PEDIDOS_DIFICILES
+    pedidos = PEDIDOS_EN_MEMORIA + PEDIDOS_DIFICILES
     clientes = {p.cliente.id: p.cliente for p in pedidos} | {sin_pedidos.id: sin_pedidos}
-    catalogo = {i.producto: i.precio_unitario for p in pedidos for i in p.items}
-    productos = {nombre: (id_, precio) for id_, (nombre, precio) in enumerate(catalogo.items(), start=1)}
+    catalogo = {i.producto: (i.precio_unitario, i.es_retornable) for p in pedidos for i in p.items}
+    productos = {nombre: (id_, *datos) for id_, (nombre, datos) in enumerate(catalogo.items(), start=1)}
 
     with closing(sqlite3.connect(ruta)) as con:
         con.executescript("".join(f"DROP TABLE IF EXISTS {t};" for t in TABLAS))
@@ -108,11 +144,15 @@ def sembrar(ruta: Path) -> None:
                 [(c.id, c.nombre, c.email, c.telefono) for c in clientes.values()],
             )
             con.executemany(
-                "INSERT INTO productos (id, nombre, precio) VALUES (?, ?, ?)",
-                [(id_, nombre, a_pesos(precio)) for nombre, (id_, precio) in productos.items()],
+                "INSERT INTO productos (id, nombre, precio, es_retornable) VALUES (?, ?, ?, ?)",
+                [
+                    (id_, nombre, a_pesos(precio), int(es_retornable))
+                    for nombre, (id_, precio, es_retornable) in productos.items()
+                ],
             )
             con.executemany(
-                "INSERT INTO pedidos VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO pedidos (numero, cliente_id, fecha, estado, metodo_pago, direccion_envio, "
+                "numero_guia, fecha_entrega_estimada, fecha_entrega) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         p.numero,
@@ -123,6 +163,7 @@ def sembrar(ruta: Path) -> None:
                         p.direccion_envio,
                         p.numero_guia,
                         p.fecha_entrega_estimada.isoformat() if p.fecha_entrega_estimada else None,
+                        p.fecha_entrega.isoformat() if p.fecha_entrega else None,
                     )
                     for p in pedidos
                 ],

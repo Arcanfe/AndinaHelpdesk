@@ -27,7 +27,7 @@ class RepositorioPedidosSQL:
             ).fetchall()
             filas_items = con.execute(
                 """
-                SELECT i.pedido_numero, pr.nombre, i.cantidad, i.precio_unitario
+                SELECT i.pedido_numero, pr.nombre, i.cantidad, i.precio_unitario, pr.es_retornable
                 FROM items_pedido i
                 JOIN productos pr ON pr.id = i.producto_id
                 ORDER BY i.id
@@ -37,7 +37,9 @@ class RepositorioPedidosSQL:
         items: dict[str, list[ItemPedido]] = defaultdict(list)
         for f in filas_items:
             items[f["pedido_numero"]].append(
-                ItemPedido(f["nombre"], f["cantidad"], Decimal(f["precio_unitario"]))
+                ItemPedido(
+                    f["nombre"], f["cantidad"], Decimal(f["precio_unitario"]), bool(f["es_retornable"])
+                )
             )
 
         return [
@@ -53,6 +55,7 @@ class RepositorioPedidosSQL:
                 fecha_entrega_estimada=(
                     date.fromisoformat(f["fecha_entrega_estimada"]) if f["fecha_entrega_estimada"] else None
                 ),
+                fecha_entrega=date.fromisoformat(f["fecha_entrega"]) if f["fecha_entrega"] else None,
             )
             for f in filas
         ]
