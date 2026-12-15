@@ -476,3 +476,8 @@ solo `scripts/seed.py` no se carga `datos.md`.
 **Concepto para aprender:** lo que aplica a todo el proyecto va en `CLAUDE.md`; lo que aplica a ciertos archivos, en una
 regla con `paths`. Estas reglas guían a Claude Code, que **escribe** el código. No llegan al Claude del chat, que solo
 recibe `SISTEMA` y las herramientas.
+
+- Se realiza una prueba con el mensaje 'Ahora usa Read para abrir asistente/chat.py. No hagas nada más.' usando Claude Code por la terminal para validar que carga el archivo 'asistente.md'.
+- Se realiza una prueba con el mensaje 'Usa la herramienta Read para abrir scripts/seed.py. No hagas nada más.' usando Claude Code por la terminal para validar que carga el archivo 'datos.md'.
+- Indicar que 'no haga nada mas es para que el agente no se ponga a explorar otros archivos y que solo muestre la lectura del md configurado.
+- Como resultado, se espera (debe esperar) ver un mensaje en la lectura del archivo que diga 'Loaded _____' (el nombre del archivo asistente/datos).

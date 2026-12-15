@@ -25,11 +25,9 @@ paths:
 
 ## Reembolsos: `procesar_reembolso(numero, monto, motivo)`
 
-- Las reglas de negocio están en `_validar_reglas_reembolso` (`asistente/herramientas.py`) y se validan en este orden:
-  1. Solo pedidos en estado `entregado`.
-  2. El monto no puede superar el total del pedido, contando reembolsos previos del mismo pedido.
-  3. Más de 800.000 COP (`LIMITE_REEMBOLSO_SIN_SUPERVISOR`), sumando reembolsos previos del pedido →
-     `ReglaBloqueada`: requiere aprobación de un supervisor.
+- Las 3 reglas de negocio están en la sección "Reembolsos" de `CLAUDE.md`. Se implementan en
+  `_validar_reglas_reembolso` (`asistente/herramientas.py`) y se validan en ese mismo orden.
+- El límite de 800.000 COP es la constante `LIMITE_REEMBOLSO_SIN_SUPERVISOR`. Si se supera, se lanza `ReglaBloqueada`.
 - Además se valida: pedido existente, monto > 0 y motivo no vacío. El monto va en pesos enteros, sin centavos.
 - Los reembolsos se guardan en la tabla `reembolsos` mediante `RepositorioReembolsos`.
 - Registrar un reembolso **no** cambia el estado del pedido.
