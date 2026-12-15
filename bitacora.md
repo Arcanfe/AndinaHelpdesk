@@ -121,6 +121,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 31 | 2026-12-15 | 2 | 🏛️ | Errores estructurados iguales en el chat y en el MCP |
 | 32 | 2026-12-15 | 2 | 💥 | Mensaje de "dato desconocido" que no ayudaba a corregirse |
 | 33 | 2026-12-15 | 2 | 💥 | Un error de programación disfrazado de "validacion" |
+| 34 | 2026-12-15 | 2 | 🏛️ | Resources de solo lectura: política y preguntas frecuentes |
 
 ---
 
@@ -1132,3 +1133,137 @@ llama "corrige tus datos". Usarlo para algo que no es culpa suya lo manda a corr
 está mal. Por eso se atrapa solo lo que se espera, y lo demás se reporta como lo que es.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+
+
+---
+
+## 34. 🏛️ Resources de solo lectura: política y preguntas frecuentes
+
+**Contexto:** parte 2.4 de la Fase 2. Hasta ahora el servidor MCP solo publicaba **herramientas** (lo que el servidor
+*hace*). Faltaba el contenido de **consulta**: la política de reembolsos y las preguntas frecuentes. En MCP eso va
+como **resources**: documentos que el cliente puede listar y leer, pero no ejecutar.
+
+**Qué se hizo:**
+- `mcp_server/recursos/politica_reembolsos.md`: **solo** lo que el código aplica hoy. Solo pedidos entregados; nunca
+  más del total del pedido, contando lo ya reembolsado; más de 800.000 COP acumulados requiere supervisor y no se
+  procesa por este canal; motivo obligatorio; monto mayor que cero y en pesos enteros. También dice que un reembolso
+  no cambia el estado del pedido. No incluye el plazo de 30 días ni los productos no retornables (Fase 3).
+- `mcp_server/recursos/faqs.md`: 7 preguntas de clientes (estado del pedido, qué significa cada estado, cuándo
+  llega, cómo pedir un reembolso, por qué se bloqueó, qué hacer si requiere supervisor, si cambia el estado). Cada
+  respuesta se apoya en algo que el sistema hace de verdad.
+- `mcp_server/servidor.py`: lista blanca `RECURSOS` (URI → archivo, nombre, descripción), con dos handlers:
+  - `on_list_resources` → `andina://politica-reembolsos` y `andina://faqs`, tipo `text/markdown`.
+  - `on_read_resource` → lee el `.md` **en cada petición** (si se edita el texto, no hay que reiniciar el servidor).
+
+**Decisiones y alternativas:**
+
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| Política y FAQs como **resources** | Una herramienta `obtener_politica` | Una herramienta es una acción que el modelo decide ejecutar. La política es un documento para consultar: no tiene datos de entrada ni efectos. Así quedó decidido en `CLAUDE.md`. |
+| Textos en archivos `.md` | En la base de datos o en el código | Se editan como texto, se ven bien en git y no mezclan contenido con lógica. |
+| Lista blanca `RECURSOS` | Publicar todo lo que haya en la carpeta | Igual que `HERRAMIENTAS_EXPUESTAS` (#28): un archivo nuevo no queda publicado por accidente, y cada uno lleva nombre y descripción. |
+| Error como **error JSON-RPC** (`MCPError`) | `isError` como en las herramientas | Leer un resource no devuelve un `CallToolResult`, así que no existe `isError`. El protocolo responde con un error JSON-RPC. Se le puso el mismo `data` de #31 (`tipo`, `reintentable`) para mantener la convención. |
+| Leer el archivo en cada petición | Cargarlo al arrancar | Los archivos son pequeños, y así un cambio en el texto se ve de inmediato. |
+
+**Errores:**
+- URI desconocida → `-32602` (parámetros inválidos):
+  `No existe el recurso 'andina://x'. Los recursos disponibles son: andina://politica-reembolsos, andina://faqs.`,
+  con `tipo: no_encontrado`.
+- Falta el archivo → `-32603` (error interno):
+  `El recurso 'andina://faqs' no está disponible: falta el archivo mcp_server/recursos/faqs.md.`, con `tipo: interno`,
+  y queda en el registro (stderr).
+
+**Cómo se probó:** con un cliente MCP por stdio y sin `ANTHROPIC_API_KEY`. Resultado: 23 comprobaciones, 0 fallas.
+- `list_resources` devuelve los 2, con nombre, descripción y `text/markdown`.
+- `read_resource` devuelve exactamente el contenido de cada archivo.
+- La política menciona el límite y coincide con `LIMITE_REEMBOLSO_SIN_SUPERVISOR` (800.000). No menciona "30 días"
+  ni "retornable".
+- Ni la política ni las FAQs contienen "ticket", "contactará", "escal" ni "días hábiles".
+- URI desconocida → `-32602`, con `tipo: no_encontrado`.
+- Archivo ausente → `-32603`, con el mensaje claro. Para probarlo se apuntó `CARPETA_RECURSOS` a una carpeta vacía,
+  sin renombrar los archivos del proyecto.
+- Las 4 herramientas siguen publicadas, y la verificación de errores de #31 a #33 sigue sin fallas.
+
+**Concepto para aprender: lo que ofrece un servidor MCP**
+
+Un servidor MCP puede ofrecer tres tipos de cosas a quien se conecte:
+
+| Tipo | Qué es | Ejemplo en Andina |
+|---|---|---|
+| **Tools** (herramientas) | Acciones: algo que se ejecuta, con datos de entrada | `buscar_pedidos`, `procesar_reembolso` |
+| **Resources** (recursos) | Contenido para leer: documentos o datos de consulta | La política de reembolsos, las preguntas frecuentes |
+| **Prompts** | Plantillas de instrucciones listas para usar | No se usan (fuera del alcance de la Fase 2) |
+
+Una definición más completa: un servidor MCP es **el conector de un sistema**, y ofrece todo lo que ese sistema le
+puede dar a un agente: lo que se puede **hacer** (tools) y lo que se puede **leer** (resources).
+
+*Analogía: la oficina de atención de Andina.*
+- Las **tools** son la **ventanilla de trámites**. Pides algo concreto, con tus datos ("busca el pedido PED-0008",
+  "reembolsa 300.000"), y alguien hace una acción y te responde.
+- Los **resources** son el **estante de folletos** de la entrada. La política de reembolsos y las preguntas frecuentes
+  están ahí, ya impresas. No hay que pedirle nada a nadie ni dar datos: tomas el folleto y lo lees. Y siempre dice lo
+  mismo, sin importar quién lo tome.
+
+Los dos están en la misma oficina porque los dos son de Andina. Por eso los ofrece el mismo conector: el servidor MCP
+`andina`.
+
+*Las diferencias que importan:*
+
+| | Tool | Resource |
+|---|---|---|
+| **¿Hace algo?** | Sí: consulta, calcula o cambia datos | No: solo se lee. No puede modificar nada |
+| **¿Necesita datos de entrada?** | Sí (número de pedido, monto…) | No: se identifica por una dirección fija, como `andina://politica-reembolsos` |
+| **¿Quién decide usarlo?** | El modelo, cuando cree que lo necesita | Normalmente el usuario o la aplicación, que lo adjunta como contexto (en Claude Code, con `@`) |
+| **¿Cambia el resultado?** | Depende de los datos: cada pedido es distinto | No: el documento es el mismo para todos |
+
+**Regla para decidir:** si es una **acción** o depende de **datos de entrada**, va como **tool**. Si es **contenido
+fijo de consulta** (políticas, catálogos, documentación), va como **resource**.
+
+*Dos aclaraciones:*
+1. **A un resource no se le "consulta" algo: se lee completo.** Con una herramienta se pregunta algo concreto y se
+   recibe una respuesta concreta: "¿qué tiene el PED-0008?" devuelve solo ese pedido. Con un resource se recibe todo
+   el documento, y es Claude quien lo lee y busca ahí la respuesta. Si se pregunta "¿puedo reembolsar 900.000?",
+   Claude lee la política completa y razona con ella. El resource no responde preguntas; entrega el texto.
+2. **No es solo documentación.** En Andina son documentos (la política y las preguntas frecuentes), pero un resource
+   puede ser cualquier contenido de solo lectura: un catálogo de productos, el esquema de una base de datos, un
+   archivo de configuración, un informe. Lo que tienen en común es que se leen y no ejecutan nada.
+
+**Definición:** un resource es contenido de solo lectura que ofrece el servidor MCP: se lee completo, no ejecuta nada
+y no cambia ningún dato.
+
+La diferencia con las herramientas, en una línea:
+- **Tool:** "haz algo o búscame algo específico" (con datos de entrada).
+- **Resource:** "dame este documento para leerlo" (sin datos de entrada).
+
+*El texto explica; el código decide.* El resource es solo para quien lo lee: no controla lo que hace el servidor.
+Son dos cosas separadas:
+
+| | Qué es | Quién lo usa | ¿Obliga a algo? |
+|---|---|---|---|
+| `politica_reembolsos.md` (resource) | La política explicada en texto | El modelo (Claude), para entender y explicar | No: es información |
+| `_validar_reglas_reembolso` (código) | La política aplicada | El servidor, al ejecutar `procesar_reembolso` | Sí: bloquea lo que no se permite |
+
+El servidor **nunca** lee su propio `.md` para decidir si un reembolso pasa. Cuando alguien llama a
+`procesar_reembolso`, lo único que manda es el código. Por eso, si un día cambian las reglas en el código y no el
+`.md`, el texto mentiría, aunque el sistema seguiría aplicando las reglas bien. Quedó anotado en `CLAUDE.md` que los
+dos se actualizan juntos.
+
+*Entonces, ¿para qué sirve el resource?* Para que Claude **decida mejor antes de actuar** y **explique bien** la
+política al cliente. Si Claude leyó la política:
+- sabe que existe el límite de 800.000 acumulados y puede avisarle al cliente **antes** de intentar un reembolso que
+  va a ser bloqueado. Es justo lo que faltó en #20 (Fase 1): Claude no lo anticipó porque no conocía el límite;
+- puede explicar por qué un pedido enviado todavía no se puede reembolsar;
+- puede responder "¿qué necesito para pedir un reembolso?" sin llamar a ninguna herramienta.
+
+Es decir, el resource **influye** en las decisiones de Claude, igual que el system prompt o las descripciones de las
+herramientas, pero **no obliga** a nada.
+
+> Matiz: esto aplica a los clientes MCP que leen el resource (como Claude Code con `@`). El chat de la terminal
+> (Haiku) todavía no lo recibe; ver "Riesgo conocido" más abajo.
+
+**Riesgo conocido:** las FAQs están escritas para el cliente, pero hoy solo las lee un cliente MCP (como Claude Code).
+El chat de la terminal no las usa: no estaba en el alcance.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Luego de ver la manera del funcionamiento de los recursos para el mcp, se puede comprobar que cuando se consulta en la terminal de claude code por el recurso con la pregunta 'Según esta política, ¿puedo reembolsar 900.000 de un pedido de 1.500.000?', si hay una lectura y procesamiento del documento, en la terminal aparece 'Read MCP resource Política de reembolsos from andina'.
+- Al hacer la pregunta sin adjuntar nada, pregunta: "¿Cuál es la política de reembolsos de Andina?", se valida que por la terminal pareciera que no leyera la politica (no hay un mensaje de lectura), sin embargo aparece luego todo el documento de lo que se dejo en el md de politicas, puede ser que ya lo tuviera como contexto.

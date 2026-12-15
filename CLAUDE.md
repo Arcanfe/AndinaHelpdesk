@@ -36,7 +36,11 @@ asistente/
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz)
 mcp_server/
   __main__.py     # Entrada: python -m mcp_server
-  servidor.py     # Servidor MCP (stdio): publica herramientas de DEFINICIONES y ejecuta con herramientas.ejecutar()
+  servidor.py     # Servidor MCP (stdio): publica herramientas de DEFINICIONES y ejecuta con herramientas.ejecutar();
+                  # publica los resources de RECURSOS (solo lectura)
+  recursos/       # Textos de los resources (text/markdown):
+    politica_reembolsos.md # andina://politica-reembolsos (solo reglas que el código aplica hoy)
+    faqs.md       # andina://faqs (preguntas frecuentes; no prometer nada que el sistema no haga)
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -112,6 +116,8 @@ docs/
   No van en la base de datos.
 - MCP: el servidor aplica las mismas reglas de reembolso que el chat, porque llama a las mismas funciones de
   `asistente/herramientas.py`. Ninguna puerta de entrada se salta las reglas.
+- MCP: los resources son `andina://politica-reembolsos` y `andina://faqs` (`text/markdown`). Si una regla de
+  reembolso cambia en el código, se actualiza también `politica_reembolsos.md`: el texto describe, el código decide.
 
 ## Preguntas abiertas
 
