@@ -73,6 +73,15 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 
 - Se hizo un ajuste para que en efecto se tomara en cuenta lo ya reembolsado para el limite de reembolsos. Ajuste en la funcion/ejecutor _validar_reglas_reembolso
 
+### CLAUDE.md personal vs. CLAUDE.md del proyecto
+
+<!-- Espacio personal del usuario, parte de "Mis apuntes". Claude no edita ni borra esta subsección. -->
+
+_Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `CLAUDE.md` en la raíz (solo este proyecto, va a git)._
+
+- Se crea el archivo CLAUDE.md con el fin de hacer la comparativa entre instrucciones y validar que el contexto toma ambos. Al correr el comando /context all, se comprueba que ambos archivos son tomados como referencia. 
+- Ahora bien, esto es util para momentos en los que como usuario deseo una configuracion personalizada en mi lugar de trabajo, o incluso, en instrucciones que desee siempre ocurran en los proyectos que trabajo sin la necesidad de configurar proyecto a proyecto.
+
 ---
 
 ## Índice
@@ -102,6 +111,10 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 | 21 | 2026-12-14 | 1 | 🏛️ | Skill /nueva-herramienta |
 | 22 | 2026-12-14 | 1 | 🧪 | Herramienta contar_pedidos_por_estado |
 | 23 | 2026-12-15 | 1 | 🏛️ | Skill /revisar-herramienta |
+| 24 | 2026-12-15 | 2 | 💡 | Imports con @ en CLAUDE.md, archivos externos y memoria |
+| 25 | 2026-12-15 | 2 | 🧪 | Romper el encabezado de una regla |
+| 26 | 2026-12-15 | 2 | 🧪 | Arruinar la descripción de una skill |
+| 27 | 2026-12-15 | 2 | 🧪 | Plan mode y el subagente Explore |
 
 ---
 
@@ -663,3 +676,164 @@ herramientas limitadas para que no pueda hacer más de lo que promete.
 - Por otro lado, el hecho de indicar para que el agente decida por su cuenta el usar esta skill, lleva a que detecte de manera autonoma que debe usar esta guia para actuar. Para un mensaje/solicitud como '¿Puedes revisar si procesar_reembolso cumple las convenciones del proyecto?', en la terminal, claude code indica su uso como 'La revisión de procesar_reembolso ya empezó en segundo plano con el skill /revisar-herramienta'.
 -  Para el caso de procesar_reembolso, los hallazgos son: 9 ✅ · 7 ⚠️  (2 ya conocidos) · 1 ❌. Con la mencion:
    - ❌ La descripción está incompleta (asistente/herramientas.py:106-109). No dice qué devuelve la herramienta ni nombra ninguna otra. Arreglo propuesto: agregar qué devuelve y pedir que antes se use obtener_detalle_pedido para ver el estado, el total y lo ya reembolsado.
+
+---
+
+## 24. 💡 Imports con @ en CLAUDE.md, archivos externos y memoria
+
+**Contexto:** `CLAUDE.md` crece con cada fase. La sección "Forma de trabajo" no habla del helpdesk sino de *cómo se
+trabaja* con Claude Code, así que podía vivir en su propio archivo.
+
+**Cambio:** se movió a `docs/forma-de-trabajo.md`, y en `CLAUDE.md` se dejó solo la línea `@docs/forma-de-trabajo.md`.
+Se ajustó una frase: "Registrar **aquí** las decisiones" pasó a "Registrar las decisiones en `CLAUDE.md`", porque
+en el archivo nuevo "aquí" ya no apuntaba al lugar correcto. `docs/` se agregó al árbol de "Estructura".
+
+**Cómo funciona un import con @:**
+- Claude Code reemplaza la línea `@ruta` por el contenido del archivo al cargar `CLAUDE.md`. Para Claude es como si
+  el texto estuviera escrito ahí.
+- La ruta es relativa al archivo que hace el import (aquí, la raíz del proyecto).
+- Dentro de un bloque de código o entre comillas invertidas (`` ` ``) no se interpreta como import. Por eso el árbol
+  de "Estructura" puede mencionar `docs/forma-de-trabajo.md` sin cargarlo dos veces.
+- Un archivo importado puede importar otros, con un límite de profundidad.
+
+**Alternativas:**
+- Dejar todo en `CLAUDE.md`: más simple, pero el archivo se vuelve largo y mezcla temas.
+- Una regla en `.claude/rules/` (#18): no sirve aquí, porque la forma de trabajo aplica a todo el proyecto y una regla
+  con `paths` solo se carga al tocar ciertas carpetas.
+- Una skill (#21): tampoco, porque una skill se carga solo cuando se invoca, y estas instrucciones deben estar siempre.
+
+**Qué se descubrió:** después del cambio, `/context` seguía mostrando `CLAUDE.md` con el mismo tamaño y sin el archivo
+importado. `CLAUDE.md` y sus imports se leen **al iniciar la sesión**: para ver el cambio hay que abrir una sesión
+nueva y revisar con `/memory` o `/context`.
+
+**Los tipos de memoria de Claude Code, en resumen:**
+
+| Archivo | Alcance | ¿Va a git? | Quién lo escribe |
+|---|---|---|---|
+| `~/.claude/CLAUDE.md` | Todos tus proyectos | No | El usuario |
+| `CLAUDE.md` del proyecto (+ sus `@imports`) | Este proyecto | Sí | El usuario (con ayuda de Claude) |
+| `.claude/rules/*.md` | Una carpeta del proyecto | Sí | El usuario (con ayuda de Claude) |
+| Memoria automática (`MEMORY.md` en `~/.claude/projects/...`) | Este proyecto, en tu máquina | No | Claude, cuando aprende algo útil |
+
+**Concepto para aprender:** un import no ahorra contexto: el contenido se carga igual, completo. Lo que gana es
+**orden**: cada archivo trata un tema, se puede reutilizar desde varios lugares y se edita sin tocar el resto.
+Para ahorrar contexto de verdad hay que cargar las instrucciones solo cuando hacen falta, que es lo que hacen las
+reglas por carpeta y las skills.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- En efecto, se realiza el import de 'Forma de trabajo', luego de sacarlo a un archivo aparte, es interesante validar que el contexto aun lo sigue teniendo en cuenta y no se pierde la informacion. Esto ayuda a ordenar mejor la informacion y estructurar el contenido en caso de tener muchas lineas en un solo archivo. Para efectos practicos, el que un archivo este afuera del CLAUDE.md, se valida luego con /memory y en la opcion 'instrucciones' (esto en la extension de vscode) (tambien en claude code por la terminal, bajando entre las opciones), se ha de encontrar el archivo (y su ruta para mas claridad) como referencia (pues el import lo detecta como instrucciones adicionales).
+- Incluso, en /context all, aparece la referencia del nuevo archivo.
+---
+
+## 25. 🧪 Romper el encabezado de una regla
+
+**Contexto:** las reglas de `.claude/rules/` (#18) solo se cargan al trabajar con ciertas carpetas gracias al campo
+`paths` de su encabezado (*frontmatter*), que va entre dos líneas `---`. El experimento busca ver qué pasa si ese
+encabezado queda mal escrito.
+
+**Qué se hizo:**
+1. En una rama aparte, se borró la línea `---` del inicio de `.claude/rules/datos.md`.
+2. Se abrió una sesión nueva de Claude Code (las reglas, como `CLAUDE.md`, se leen al iniciar la sesión; ver #24).
+3. Se revisó `/context all` sin haber tocado ningún archivo de `pedidos/`, `base_datos/` ni `scripts/`.
+4. Al terminar, se restauró el `---` (por ejemplo con `git checkout -- .claude/rules/datos.md`).
+
+**Qué se observó:** `datos.md` aparece en `/context all`, dentro de *Memory Files*, desde el inicio de la sesión
+(~360 tokens), junto a `CLAUDE.md` y `docs/forma-de-trabajo.md`. Además, el texto `paths:` y la lista de carpetas
+quedan como parte del contenido de la regla, como si fueran instrucciones normales.
+
+**Por qué pasa:** sin el `---` inicial, Claude Code no reconoce un encabezado. Todo el archivo se trata como texto,
+así que la regla **pierde su `paths`** y se comporta como una regla sin condiciones: se carga **siempre**.
+No hay ningún error ni aviso en pantalla: la regla "funciona", solo que en el lugar equivocado.
+
+**Cómo detectarlo:**
+- `/context all` o `/memory`: ver si una regla con `paths` aparece cargada antes de tocar sus carpetas.
+- `claude --debug`: muestra en el registro cómo se cargan los archivos de memoria y las reglas, y ahí se nota que la
+  regla no se leyó con sus condiciones.
+
+**Concepto para aprender:** es el error más común con las reglas, y es silencioso. Un encabezado roto no rompe nada
+visible: solo gasta contexto en cada sesión y mezcla instrucciones donde no corresponden. Por eso, después de crear o
+editar una regla con `paths`, conviene abrir una sesión nueva y confirmar con `/context` que **no** aparece al inicio.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- En efecto, luego de hacer el experimento, si bien se sigue tomando como instrucciones, se pierde el sentido de la referencia para que sea una regla para un path particular. Se valida que queda como contexto general
+---
+
+## 26. 🧪 Arruinar la descripción de una skill
+
+**Contexto:** es el experimento 3 de la Fase 0 ("Arruinar la descripción de una herramienta", en "📝 Mis apuntes"),
+pero con skills. Allí, con una descripción vaga, el Claude del chat dejaba de saber cuándo usar
+`obtener_detalle_pedido`. Aquí se prueba lo mismo con `/revisar-herramienta` (#23), que Claude Code puede invocar
+por su cuenta porque no tiene `disable-model-invocation`.
+
+**Qué se hizo:**
+1. En `.claude/skills/revisar-herramienta/SKILL.md` se cambió la descripción original:
+   > Revisa si una herramienta del asistente cumple las convenciones del proyecto. Úsala cuando se pida revisar,
+   > auditar o validar una herramienta de asistente/herramientas.py.
+
+   por una vaga: `Utilidad del proyecto`.
+2. Se pidió, sin escribir `/revisar-herramienta`: "¿Puedes revisar si procesar_reembolso cumple las convenciones?".
+3. Se observó si la skill se activaba sola.
+4. Se restauró la descripción original y se repitió la misma pregunta para comparar.
+
+**Qué hay que observar:**
+- Con la descripción vaga: ¿Claude Code usa la skill, o hace la revisión "a mano" leyendo archivos en la conversación
+  principal (sin el mensaje "Running in the background as @revisar-herramienta")?
+- Con la descripción restaurada: ¿vuelve a activarla sola, como en la #23?
+
+**Por qué debería pasar:** al iniciar la sesión, Claude Code no carga el contenido de las skills, solo su **nombre y
+descripción** (por eso en `/context all` cada skill ocupa pocos tokens). Con eso decide si una skill sirve para lo que
+se le pide. El cuerpo del `SKILL.md` solo se lee **después** de elegirla. Si la descripción no dice qué hace ni cuándo
+usarla, Claude no tiene cómo relacionarla con "revisar convenciones", aunque las instrucciones de adentro sean perfectas.
+
+**Concepto para aprender:** para Claude Code, la descripción de una skill cumple el mismo papel que la descripción de
+una herramienta para el Claude del chat: es lo **único** que ve para decidir si la usa. Una buena descripción dice
+**qué hace** y **cuándo usarla** (con las palabras que usaría quien la pide: "revisar", "auditar", "validar").
+El mismo error, en dos capas distintas, da el mismo síntoma: la función existe, pero nadie la llama.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Luego de hacer el cambio en  la descripcion, se valida que en efecto el agente ya no reconoce la skill para usarla para el mismo caso de uso. Es importante resaltar que esa descripcion es lo que le da la informacion al agente para saber cuando usar una skill y en que condiciones. En este caso, no puede usarla de manera autonoma.
+---
+
+## 27. 🧪 Plan mode y el subagente Explore
+
+**Contexto:** en *plan mode*, Claude Code solo puede leer e investigar. No puede cambiar archivos (excepto su propio
+archivo de plan, que vive fuera del proyecto, en `~/.claude/plans/`). Para investigar existe el subagente
+**Explore**, que lee el código en un contexto aparte y devuelve solo sus conclusiones. Es el mismo principio que
+`context: fork` en `/revisar-herramienta` (#23).
+
+**Qué se hizo:** en plan mode se preguntó, sin pedir cambios: "¿Cómo agregarías una herramienta para que el cliente
+consulte sus tickets? Solo planéalo".
+
+**Qué se observó:**
+- Claude Code **no** usó el subagente Explore. Investigó con lecturas directas (`cat`, `grep`, `sed`) en la
+  conversación principal: `esquema.sql` (tabla `tickets`), `asistente/herramientas.py` completo,
+  `pedidos/reembolsos.py`, `pedidos/__init__.py`, los `TICKETS` de `scripts/seed.py`, la regla `asistente.md` y la
+  skill `/nueva-herramienta`.
+- Por eso **la conversación sí se llenó** con el contenido de esos archivos (`herramientas.py` incluso salió cortado
+  por largo).
+- Antes de cerrar el plan, Claude hizo dos preguntas con opciones: cómo ubicar al cliente mientras no haya sesión
+  verificada (se eligió "por un dato del cliente", como `buscar_pedidos`) y en qué fase entraría la herramienta,
+  porque la Fase 2 no incluye herramientas nuevas.
+- El plan quedó en `consultar_tickets` (modelo `Ticket` y repositorio en `pedidos/tickets.py`, herramienta de solo
+  lectura y un ticket sin pedido en el seed). Al presentarlo con `ExitPlanMode` se rechazó: solo se quería ver, no
+  implementar.
+
+**Por qué no usó Explore:** el proyecto es pequeño y Claude ya sabía qué archivos abrir: `CLAUDE.md` describe la
+estructura y las reglas por carpeta. Explore conviene para búsquedas amplias, cuando no se sabe dónde está algo y
+hay que revisar muchos archivos. Lanzar un subagente tiene un costo: empieza sin contexto y vuelve a leer lo que la
+conversación ya tiene. Para lecturas puntuales, leer directo resulta más barato.
+
+**Comparación:**
+
+| | Lectura directa (lo que pasó) | Subagente Explore / `context: fork` |
+|---|---|---|
+| Dónde quedan los archivos leídos | En la conversación principal | En el contexto del subagente |
+| Qué recibe la conversación | Todo el contenido | Solo las conclusiones |
+| Conviene cuando | Son pocos archivos conocidos | La búsqueda es amplia o se leen muchos archivos |
+
+**Concepto para aprender:** plan mode limita lo que Claude **puede hacer** (no edita), no **cómo investiga**.
+Usar o no un subagente es otra decisión, que depende del tamaño de la búsqueda. Si se quiere proteger el contexto a
+propósito, hay que pedirlo explícitamente (por ejemplo, "usa un subagente Explore para investigar") o usar una skill
+con `context: fork`.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

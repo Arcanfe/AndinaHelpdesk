@@ -4,15 +4,7 @@ Asistente de soporte (helpdesk) que atiende directamente a los **clientes** de u
 venta de productos, no a usuarios internos. Con la API de Claude, el cliente consulta sus pedidos
 y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) conversando en un chat.
 
-## Forma de trabajo
-
-- El proyecto se construye **por fases**. Implementar solo lo de la fase actual; no adelantar funcionalidades.
-- **El usuario indica cuándo se cambia de fase y en qué consiste.** No dar por iniciada una fase nueva por cuenta propia.
-- Ante dudas de negocio, **preguntar** antes de asumir. Registrar aquí las decisiones tomadas.
-- Cada decisión de arquitectura, experimento o cosa que se rompa se registra en `bitacora.md`
-  (qué se hizo, por qué, alternativas, qué se rompió y qué se aprendió). La bitácora es material de aprendizaje del usuario.
-  Las entradas nuevas se agregan al final y al índice. **La sección "📝 Mis apuntes" es personal del usuario: no editarla ni borrarla.**
-- Código, nombres y documentación en **español**.
+@docs/forma-de-trabajo.md
 
 ## Stack y ejecución
 
@@ -44,6 +36,8 @@ config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
 main.py           # Demo manual sin IA
 bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
+docs/
+  forma-de-trabajo.md # Forma de trabajo con Claude Code (importada en CLAUDE.md con @)
 ```
 
 ## Chat y herramientas de Claude
