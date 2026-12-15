@@ -117,6 +117,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 27 | 2026-12-15 | 2 | 🧪 | Plan mode y el subagente Explore |
 | 28 | 2026-12-15 | 2 | 🏛️ | Servidor MCP mínimo: una segunda puerta a las mismas herramientas |
 | 29 | 2026-12-15 | 2 | 🧪 | Las cuatro herramientas por MCP, con las mismas reglas |
+| 30 | 2026-12-15 | 2 | 🏛️ | Permisos del MCP andina en .claude/settings.json |
 
 ---
 
@@ -933,3 +934,39 @@ Es el pendiente de seguridad de la Fase 3 ya anotado en `CLAUDE.md`: aceptable s
 - Al indicar en la terminal a claude code preguntas como 'Usa Andina para ver el detalle del PED-0008' o 'Usa Andina para reembolsar 400.000 del PED-0008', no solo se ve que usa el mcp, sino que hace mencion y uso de las funciones obtener_detalle_pedido y procesar_reembolso respectivamente. Como dato informativo, no pide ningun permiso a la hora de usar las funciones. De igual manera, las reglas establecidas para cada procesamiento (en este caso, las reglas por codigo de los limites de reembolso) siguen aplicando, pues para la segunda peticion, salta el mensaje: 
   - El servidor Andina rechazó el reembolso y no guardó nada: Los reembolsos que suman más de 800000 COP por pedido requieren aprobación de un supervisor. No se registró el reembolso de 400000 COP. Pedido PED-0008: ya reembolsado 500000 COP, sumaría 900000 COP con este monto, todavía se puede reembolsar sin supervisor 300000 COP.
 - Es util contar con la lista blanca de accesos al mcp, pues da una capa de seguridad adicional al establecer a que puede tener acceso y que se puede ejecutar con esta 'nueva puerta'.
+
+---
+
+## 30. 🏛️ Permisos del MCP andina en .claude/settings.json
+
+**Contexto:** al probar el MCP desde Claude Code (#29) se vio que las herramientas de `andina` se usaban **sin pedir
+permiso**, incluida `procesar_reembolso`, que escribe en `andina.db`. Un reembolso es una acción con dinero: conviene
+que una persona lo confirme antes de que se ejecute.
+
+**Qué se hizo:** se creó `.claude/settings.json` (configuración **compartida** del proyecto, va a git) con:
+- `allow`: `mcp__andina__buscar_pedidos`, `mcp__andina__obtener_detalle_pedido` y
+  `mcp__andina__contar_pedidos_por_estado`. Son de solo lectura y se ejecutan sin preguntar.
+- `ask`: `mcp__andina__procesar_reembolso`. Claude Code pide confirmación **cada vez**.
+- `.claude/settings.local.json` no se tocó. Sigue siendo personal y solo activa el servidor (`enabledMcpjsonServers`).
+
+**Decisiones y alternativas:**
+
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| En `settings.json` del proyecto | En `settings.local.json` | La regla "un reembolso siempre se confirma" es del proyecto, no de una persona. Quien clone el repo la recibe. |
+| `ask` para `procesar_reembolso` | `deny` | Con `deny` el MCP no podría reembolsar nunca desde Claude Code, y la Fase 2 sí lo expone. `ask` lo deja usar con confirmación. |
+| Una regla por herramienta (`mcp__andina__<herramienta>`) | `mcp__andina` (todo el servidor) | Permitir todo el servidor también permitiría el reembolso sin preguntar, y cualquier herramienta nueva quedaría permitida sin revisarla. |
+
+**Concepto para aprender:** en Claude Code las reglas se evalúan en este orden: **deny → ask → allow**. Si una
+herramienta está en `ask`, pide confirmación aunque otro archivo de configuración la tenga en `allow`.
+
+**Ojo: esto no es seguridad del servidor.** Los permisos viven en **el cliente** (Claude Code). Otro cliente MCP que
+arranque `python -m mcp_server` no los lee y puede reembolsar sin confirmación. Lo que protege de verdad son las
+reglas en código (`_validar_reglas_reembolso`) y, en la Fase 3, la verificación de identidad. Esta capa evita
+acciones accidentales; no reemplaza a las otras dos.
+
+**Cómo probarlo:** reiniciar Claude Code (o revisar `/permissions`), pedir el detalle de un pedido (no debe preguntar)
+y pedir un reembolso (debe pedir confirmación antes de llamar a la herramienta).
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Fue necesario contar con este archivo de settings para que el mcp pidiera permisos para proceder con el uso de la funcion que realiza los reembolsos. Es importante que esto da una capa de seguridad al usuario para indicar que hay una accion que modifica/crea registros.
