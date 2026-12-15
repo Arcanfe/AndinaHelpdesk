@@ -115,6 +115,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 25 | 2026-12-15 | 2 | 🧪 | Romper el encabezado de una regla |
 | 26 | 2026-12-15 | 2 | 🧪 | Arruinar la descripción de una skill |
 | 27 | 2026-12-15 | 2 | 🧪 | Plan mode y el subagente Explore |
+| 28 | 2026-12-15 | 2 | 🏛️ | Servidor MCP mínimo: una segunda puerta a las mismas herramientas |
 
 ---
 
@@ -837,3 +838,55 @@ propósito, hay que pedirlo explícitamente (por ejemplo, "usa un subagente Expl
 con `context: fork`.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+---
+
+## 28. 🏛️ Servidor MCP mínimo: una segunda puerta a las mismas herramientas
+
+**Contexto:** la Fase 2 pide un servidor MCP local para que clientes MCP, como Claude Code, usen las herramientas del
+helpdesk. El chat de la terminal sigue llamando a las herramientas directamente. El servidor es **otra puerta a la
+misma lógica**, no una copia. En esta primera parte (2.1) el servidor es mínimo: transporte stdio y solo
+`buscar_pedidos`.
+
+**Qué se hizo:**
+- `mcp_server/servidor.py` con el SDK oficial de MCP para Python (`mcp` 2.3). Se ejecuta con `python -m mcp_server`
+  (`mcp_server/__main__.py`).
+- El servidor toma el nombre, la descripción y el `input_schema` de `herramientas.DEFINICIONES`, y ejecuta con
+  `herramientas.ejecutar()`. No reescribe nada: si cambia la descripción de una herramienta, cambia en el chat y en
+  el MCP a la vez.
+- **Lista blanca** `HERRAMIENTAS_EXPUESTAS = ("buscar_pedidos",)`: solo esas se publican y se pueden llamar. Si un
+  cliente pide `procesar_reembolso`, recibe un error aunque la función exista en `_EJECUTORES`. Exponer otra
+  herramienta después es agregar su nombre.
+- Un `ErrorHerramienta` (por ejemplo, una fecha mal escrita) vuelve al cliente como resultado con `isError`. Es un
+  manejo mínimo. Los errores estructurados (tipo de error, si se puede reintentar) son una parte posterior de la
+  Fase 2.
+- `.mcp.json` en la raíz registra el servidor como `andina` (`python -m mcp_server`). No tiene `env` porque el
+  servidor no necesita secretos.
+
+**Decisiones y alternativas:**
+
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| API de bajo nivel del SDK (`Server` con `on_list_tools` / `on_call_tool`) | `FastMCP` con decoradores | `FastMCP` arma el esquema desde la firma de una función Python: habría que reescribir cada definición, es decir, duplicarla. La API de bajo nivel entrega tal cual el `input_schema` de `DEFINICIONES`. |
+| Lista blanca de herramientas | Publicar todo `DEFINICIONES` | Se expone solo lo que se ha decidido exponer; una herramienta nueva no queda publicada por accidente. |
+| Logs a **stderr** con `logging` | `print()` | En stdio, **stdout es el canal del protocolo** (mensajes JSON-RPC). Cualquier texto extra en stdout corrompe la conversación con el cliente. stderr queda libre para depurar. |
+| No usar la API de Claude | — | El servidor solo ejecuta funciones. Quien "piensa" es el cliente MCP (por ejemplo, Claude Code). Por eso no necesita `ANTHROPIC_API_KEY`. |
+
+**Cómo se probó:** un cliente MCP de prueba (fuera del proyecto) arrancó el servidor por stdio con
+`ANTHROPIC_API_KEY` vacía y comprobó:
+- `list_tools` devuelve solo `buscar_pedidos`, con la misma descripción y el mismo esquema que `DEFINICIONES`.
+- `buscar_pedidos` con `texto="PED-000"` devuelve 9 pedidos.
+- Una fecha mal escrita devuelve `isError` con el mismo mensaje que ve el chat.
+- `procesar_reembolso` devuelve `isError`: "no está disponible en este servidor".
+
+**Concepto para aprender:** un servidor MCP **no es un agente**: no conversa ni decide. Solo dice "estas son mis
+herramientas" y las ejecuta cuando se lo piden. La decisión de cuál usar la toma el modelo del cliente, igual que en
+el chat la toma Haiku. Por eso la descripción de cada herramienta importa tanto: es lo único que el modelo lee para
+elegir, y aquí se comparte entre las dos puertas.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- En efecto, entiendo que un mcp es un conector con funciones estandarizadas que permite dar una puerta para que haya otra manera de usar las herramientas de esta aplicacion sin llegar a pasar por el chat. Ahora bien, tanto la extension como claude code en la terminal, reconocen el nuevo mcp 'andina' con el comando /mcp.
+- Datos importantes: el servidor no necesita de la clave del API porque solo es el acceso a la herramienta, no hace uso directo de esta. Tambien tener en cuenta que stdio (es lo que se usa en este caso) es el canal de comunicacion para que viajen los mensajes de lo que contesta mi aplicacion al agente/lo que sea que se conecte por mcp; de hecho, la razon por la que los prints no son correctos, es porque se pueden llegar a mezclar con las respuestas de mi aplicacion que pasen por el canal stdio. 
+  - Por ejemplo: si en el servidor pones print("buscando pedidos..."), lo que le llega a Claude Code es:
+
+      buscando pedidos...
+      {"jsonrpc":"2.0","id":7,"result":{...}}

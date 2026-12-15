@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "andina": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_server"]
+    }
+  }
+}

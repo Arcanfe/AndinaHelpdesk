@@ -12,6 +12,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba)
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
+- Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
+  un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
 
 ## Estructura
 
@@ -32,6 +34,10 @@ scripts/
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz)
+mcp_server/
+  __main__.py     # Entrada: python -m mcp_server
+  servidor.py     # Servidor MCP (stdio): publica herramientas de DEFINICIONES y ejecuta con herramientas.ejecutar()
+.mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
 main.py           # Demo manual sin IA
