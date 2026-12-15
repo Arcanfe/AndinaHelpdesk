@@ -31,8 +31,11 @@ paths:
   `{"error": {"tipo": ..., "reintentable": ..., "mensaje": ...}}`. Se arma solo con `e.a_json()`; no armarlo a mano
   ni agregarle prefijos al mensaje.
 - El tipo se decide al lanzar el error en `asistente/herramientas.py`, nunca en la puerta (chat o MCP).
-- `ejecutar()` convierte los errores de SQLite en `ErrorTransitorio` y los argumentos mal enviados (`TypeError` /
-  `ValueError`) en `ErrorHerramienta`.
+- Antes de ejecutar, `ejecutar()` revisa los nombres de los datos contra el `input_schema` de `DEFINICIONES`
+  (`_validar_datos`): un dato desconocido o un obligatorio faltante da un mensaje en español que lista los datos
+  válidos. Los mensajes de error **nunca** muestran nombres internos (como `_buscar_pedidos`) ni texto de Python.
+- `ejecutar()` convierte los errores de SQLite en `ErrorTransitorio` y, como red de seguridad, cualquier otro
+  `TypeError` / `ValueError` en `ErrorHerramienta`.
 - **Un resultado vacío no es error:** 0 pedidos se devuelve como resultado normal (`{"cantidad": 0, ...}`).
 - Con `ReglaBloqueada`, el asistente avisa a la interfaz con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
 

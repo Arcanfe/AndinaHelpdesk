@@ -170,14 +170,38 @@ def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
     ejecutor = _EJECUTORES.get(nombre)
     if ejecutor is None:
         raise ErrorHerramienta(f"La herramienta '{nombre}' no existe.")
+    _validar_datos(nombre, entrada)
     try:
         resultado = ejecutor(**entrada)
     except (sqlite3.Error, ErrorBaseDatos) as e:
         raise ErrorTransitorio("La base de datos no está disponible; la operación no se completó.") from e
     except (TypeError, ValueError) as e:
-        # Argumentos mal enviados (por ejemplo, un campo que la herramienta no conoce).
+        # Red de seguridad: _validar_datos ya revisa los nombres de los datos; esto cubre lo que se le escape.
         raise ErrorHerramienta(str(e)) from e
     return json.dumps(resultado, ensure_ascii=False)
+
+
+def _validar_datos(nombre: str, entrada: dict[str, Any]) -> None:
+    """Revisa los nombres de los datos contra el input_schema de DEFINICIONES.
+
+    Así el error dice qué dato sobra o falta y cuáles son válidos, en vez del texto de Python en inglés
+    (que además mostraba el nombre interno de la función).
+    """
+    esquema = next(d["input_schema"] for d in DEFINICIONES if d["name"] == nombre)
+    validos = list(esquema.get("properties", {}))
+
+    desconocidos = [c for c in entrada if c not in validos]
+    if desconocidos:
+        etiqueta = "Dato desconocido" if len(desconocidos) == 1 else "Datos desconocidos"
+        raise ErrorHerramienta(
+            f"{etiqueta}: {', '.join(repr(c) for c in desconocidos)}. "
+            f"Los datos válidos son: {', '.join(validos)}."
+        )
+
+    faltantes = [c for c in esquema.get("required", []) if c not in entrada]
+    if faltantes:
+        etiqueta = "Falta el dato obligatorio" if len(faltantes) == 1 else "Faltan los datos obligatorios"
+        raise ErrorHerramienta(f"{etiqueta}: {', '.join(repr(c) for c in faltantes)}.")
 
 
 # --- Ejecutores ---------------------------------------------------------------

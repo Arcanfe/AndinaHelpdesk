@@ -119,6 +119,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 29 | 2026-12-15 | 2 | 🧪 | Las cuatro herramientas por MCP, con las mismas reglas |
 | 30 | 2026-12-15 | 2 | 🏛️ | Permisos del MCP andina en .claude/settings.json |
 | 31 | 2026-12-15 | 2 | 🏛️ | Errores estructurados iguales en el chat y en el MCP |
+| 32 | 2026-12-15 | 2 | 💥 | Mensaje de "dato desconocido" que no ayudaba a corregirse |
 
 ---
 
@@ -1036,3 +1037,43 @@ pedía no tocar los mensajes.
   - "Reembolsa 400.000 del PED-0008" → regla_negocio
 - Ante estas consultas, la aplicacion retorna que no se vuelvan a intentar las peticiones, lo que en claude code, cuando se explora el proceso seguido por el agente, muestra el json con el mensaje de error y su conclusion.
 - Luego, ante un cambio en el nombre de la db: andina.db a andina.db.bak; los errores que aparecen son de tipo transitorio, lo que hace que llegue a reintentar varias veces (en este caso 2) la peticion. Este si permite reintentos porque esta configurado de esta manera con reintentable = True.
+
+---
+
+## 32. 💥 Mensaje de "dato desconocido" que no ayudaba a corregirse
+
+**Qué se rompió:** el pendiente menor de #31. Si un cliente MCP mandaba un dato que la herramienta no conoce (por
+ejemplo `buscar_pedidos({"nombre": "Ana"})` en vez de `texto`), el mensaje era el de Python:
+
+```
+_buscar_pedidos() got an unexpected keyword argument 'nombre'
+```
+
+Tenía tres problemas: estaba **en inglés**, mostraba un **nombre interno** (`_buscar_pedidos`, una función privada,
+que además revela detalles del código) y **no decía cómo corregirlo**. Con un dato obligatorio faltante pasaba lo
+mismo (`missing 1 required positional argument: 'numero'`).
+
+**Qué se hizo:** `ejecutar()` llama a `_validar_datos()` antes de ejecutar. Esta función compara los nombres de los
+datos con el `input_schema` de la herramienta en `DEFINICIONES`:
+- Dato desconocido → `Dato desconocido: 'nombre'. Los datos válidos son: texto, estado, desde, hasta.`
+- Dato obligatorio faltante → `Falta el dato obligatorio: 'numero'.`
+
+Los dos son de tipo `validacion`, no reintentables tal cual: hay que corregir la llamada. El `except (TypeError,
+ValueError)` de `ejecutar()` se mantiene como red de seguridad.
+
+**Decisiones y alternativas:**
+
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| Validar contra el `input_schema` de `DEFINICIONES` | Escribir a mano la lista de datos válidos de cada herramienta | El esquema ya es la fuente única (la que leen Claude y el MCP). Si se agrega un dato a una herramienta, el mensaje se actualiza solo. |
+| Validar en `ejecutar()` | Validar en el servidor MCP | En `ejecutar()` lo heredan las dos puertas, igual que la clasificación de errores (#31). |
+| Solo nombres de datos (desconocidos y obligatorios) | Validar todo el JSON Schema (tipos, `enum`) con una librería | Era el hueco concreto. Los tipos y formatos ya los validan las funciones con mensajes en español (fechas, monto, motivo). |
+
+**Cómo se probó:** con el mismo script de #31, en las tres vías (`ejecutar()`, chat simulado y MCP por stdio): el JSON
+es idéntico y el mensaje es exactamente el esperado. 30 comprobaciones, 0 fallas.
+
+**Qué se aprendió:** un mensaje de error también es una **instrucción para el agente**. Si dice qué está mal y cuál
+es la forma correcta, Claude puede corregirse en el siguiente intento sin preguntarle al cliente. Y un mensaje que
+sale "tal cual" de Python puede filtrar nombres internos del código.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
