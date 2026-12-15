@@ -68,6 +68,8 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 - **Identidad del cliente:** las herramientas usan el `cliente_id` de la sesión verificada, **nunca** uno enviado por Claude.
   - ⚠️ **Pendiente (Fase 3):** hoy no se cumple. `buscar_pedidos` puede devolver pedidos de cualquier cliente, y
     `obtener_detalle_pedido` y `procesar_reembolso` aceptan el número de pedido de cualquier cliente.
+  - ⚠️ **Pendiente de seguridad (Fase 3):** el servidor MCP también expone los datos de todos los clientes, igual
+    que el chat. Solo es aceptable en local; se resuelve con la verificación de identidad de la Fase 3.
 
 ## Configuración y secretos
 
@@ -77,13 +79,16 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 
 ## Fases
 
-**Fase actual: Fase 1.** Las siguientes fases las define el usuario cuando corresponda.
+**Fase actual: Fase 2.** Las siguientes fases las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
 | 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | ✅ Terminada |
-| 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skills `/nueva-herramienta` y `/revisar-herramienta`) | 🔄 En curso |
-| 2+ | Por definir por el usuario | ⏳ |
+| 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skills `/nueva-herramienta` y `/revisar-herramienta`) | ✅ Terminada |
+| 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | 🔄 En curso |
+| 3+ | Por definir por el usuario | ⏳ |
+
+**Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
 
 ## Decisiones tomadas
 
@@ -97,10 +102,18 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 - `effort: "low"` en el chat: las consultas son simples y así responde más rápido y barato.
 - Modelo de Claude: **Haiku** (`claude-haiku-5-5`), elegido por el usuario por ser el más óptimo en costo/velocidad
   para las necesidades del helpdesk. No usar Opus. Se puede cambiar con `ANTHROPIC_MODEL` en `.env`.
+- El chat de la terminal sigue llamando a las herramientas directamente. El servidor MCP es una segunda puerta a la
+  misma lógica, para que la usen clientes MCP como Claude Code.
+- MCP: SDK oficial de MCP para Python; transporte local por stdio.
+- MCP: lo que el servidor *hace* (herramientas) va como **tools**; lo que es contenido de consulta (políticas, FAQs)
+  va como **resources**.
 
 ## Preguntas abiertas
 
 - Reembolsos: ¿Claude debe confirmar con el cliente antes de ejecutarlo? ¿Un reembolso total cambia el pedido a `devuelto`?
+- MCP: ¿dónde viven los textos de la política y las FAQs (archivos `.md` o una tabla)?
+- MCP: ¿el servidor MCP también aplica las reglas de reembolso? (Debe: son las mismas funciones, así que nada
+  se salta las reglas).
 
 - Pendiente (Fase 3): mostrar `disponible_sin_supervisor` en el detalle del pedido, calculado
   con `_total_reembolsado`, para que Claude advierta el límite antes de intentar un reembolso.
