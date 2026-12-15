@@ -6,6 +6,7 @@ Cada herramienta expone una función de la aplicación. Para agregar una nueva:
 """
 
 import json
+import logging
 import sqlite3
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -26,6 +27,9 @@ from pedidos import (
 )
 
 LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
+
+# Registro de errores internos. Va a stderr: en el MCP, stdout es el canal del protocolo.
+log = logging.getLogger("asistente.herramientas")
 
 # De dónde salen los datos. Para usar los repositorios en memoria basta con cambiar estas dos líneas.
 _repo_pedidos: RepositorioPedidos = RepositorioPedidosSQL(config.RUTA_BD)
@@ -161,6 +165,12 @@ class ErrorTransitorio(ErrorHerramienta):
     reintentable = True
 
 
+class ErrorInterno(ErrorHerramienta):
+    """Un error de programación de la app, no de quien llama. El detalle va al registro, no al mensaje."""
+
+    tipo = "interno"
+
+
 def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
     """Ejecuta la herramienta pedida por Claude y devuelve el resultado como texto JSON.
 
@@ -173,11 +183,15 @@ def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
     _validar_datos(nombre, entrada)
     try:
         resultado = ejecutor(**entrada)
+    except ErrorHerramienta:
+        raise  # Errores esperados: ya traen su tipo.
     except (sqlite3.Error, ErrorBaseDatos) as e:
         raise ErrorTransitorio("La base de datos no está disponible; la operación no se completó.") from e
-    except (TypeError, ValueError) as e:
-        # Red de seguridad: _validar_datos ya revisa los nombres de los datos; esto cubre lo que se le escape.
-        raise ErrorHerramienta(str(e)) from e
+    except Exception as e:
+        # Cualquier otra cosa es un error de programación, no un dato mal enviado: no se disfraza de "validacion".
+        # El detalle (con traceback) va al registro; a quien llama solo le llega un mensaje genérico.
+        log.exception("Error interno en la herramienta '%s' con datos %r", nombre, entrada)
+        raise ErrorInterno("Ocurrió un error interno; la operación no se completó.") from e
     return json.dumps(resultado, ensure_ascii=False)
 
 
@@ -202,6 +216,28 @@ def _validar_datos(nombre: str, entrada: dict[str, Any]) -> None:
     if faltantes:
         etiqueta = "Falta el dato obligatorio" if len(faltantes) == 1 else "Faltan los datos obligatorios"
         raise ErrorHerramienta(f"{etiqueta}: {', '.join(repr(c) for c in faltantes)}.")
+
+    for campo, valor in entrada.items():
+        if valor is None and campo not in esquema.get("required", []):
+            continue  # Un opcional en null cuenta como no enviado, como antes.
+        propiedad = esquema["properties"][campo]
+        tipo = propiedad.get("type")
+        if tipo in _TIPOS_JSON and not _es_del_tipo(valor, tipo):
+            raise ErrorHerramienta(f"El dato '{campo}' debe ser {_TIPOS_JSON[tipo]}; se recibió {valor!r}.")
+        if "enum" in propiedad and valor not in propiedad["enum"]:
+            raise ErrorHerramienta(
+                f"El dato '{campo}' no es válido: {valor!r}. Los valores válidos son: {', '.join(propiedad['enum'])}."
+            )
+
+
+_TIPOS_JSON = {"string": "un texto", "number": "un número"}
+
+
+def _es_del_tipo(valor: Any, tipo: str) -> bool:
+    if tipo == "string":
+        return isinstance(valor, str)
+    # number: int o float, pero no bool (en Python, True es un int).
+    return isinstance(valor, (int, float)) and not isinstance(valor, bool)
 
 
 # --- Ejecutores ---------------------------------------------------------------

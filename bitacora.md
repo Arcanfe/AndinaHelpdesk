@@ -120,6 +120,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 30 | 2026-12-15 | 2 | 🏛️ | Permisos del MCP andina en .claude/settings.json |
 | 31 | 2026-12-15 | 2 | 🏛️ | Errores estructurados iguales en el chat y en el MCP |
 | 32 | 2026-12-15 | 2 | 💥 | Mensaje de "dato desconocido" que no ayudaba a corregirse |
+| 33 | 2026-12-15 | 2 | 💥 | Un error de programación disfrazado de "validacion" |
 
 ---
 
@@ -1075,5 +1076,59 @@ es idéntico y el mensaje es exactamente el esperado. 30 comprobaciones, 0 falla
 **Qué se aprendió:** un mensaje de error también es una **instrucción para el agente**. Si dice qué está mal y cuál
 es la forma correcta, Claude puede corregirse en el siguiente intento sin preguntarle al cliente. Y un mensaje que
 sale "tal cual" de Python puede filtrar nombres internos del código.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+
+---
+
+## 33. 💥 Un error de programación disfrazado de "validacion"
+
+**Qué se rompió (en potencia):** en #31, `ejecutar()` atrapaba cualquier `TypeError` / `ValueError` y lo reportaba
+como `validacion` ("enviaste un dato mal"). La idea era atrapar los datos mal enviados por Claude. Pero esas
+excepciones también salen de **errores del propio código**: si una conversión dentro de un repositorio fallara por un
+bug, Claude creería que se equivocó, cambiaría los datos y reintentaría, o le diría al cliente "el dato no es
+válido". Y nadie se enteraría del bug real.
+
+Analogía: el datáfono está dañado, pero le muestra al cliente "su tarjeta no es válida". El cliente cree que el
+problema es su tarjeta, y nadie repara el datáfono.
+
+**Hallazgo al revisarlo:** había un caso legítimo que dependía de ese "atrapa todo". Con `estado="xyz"`,
+`EstadoPedido("xyz")` lanzaba `'xyz' is not a valid EstadoPedido` (en inglés y con un nombre interno). Antes de
+quitar el bloque había que validar eso de otra forma, o habría pasado a ser un error `interno`.
+
+**Qué se hizo:**
+- **Validar antes, no atrapar después.** `_validar_datos()` (de #32) ahora también revisa, contra el `input_schema`,
+  el **tipo** (`string` / `number`) y los valores del **`enum`**:
+  - `estado="xyz"` → `El dato 'estado' no es válido: 'xyz'. Los valores válidos son: pendiente, pagado, ...`
+  - `monto="mil"` → `El dato 'monto' debe ser un número; se recibió 'mil'.`
+  - Un opcional en `null` cuenta como no enviado, como funcionaba antes.
+- **Tipo nuevo `interno`** (`ErrorInterno`, no reintentable). En `ejecutar()`:
+  1. `ErrorHerramienta` → se deja pasar tal cual (ya trae su tipo).
+  2. Errores de SQLite → `transitorio`.
+  3. **Cualquier otra excepción** → `interno`. A quien llama le llega solo
+     `Ocurrió un error interno; la operación no se completó.`, y el detalle, con traceback, queda en el registro
+     (`log.exception`, por stderr; en el MCP sale con el prefijo `[andina-mcp]`).
+
+**Decisiones y alternativas:**
+
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| Convertir lo inesperado en `interno` | Dejar que la excepción suba sin atraparla | Sin atraparla, el chat se cae y el MCP responde con el error crudo del SDK. Con `interno`, las dos puertas siguen respondiendo el mismo JSON. |
+| Mensaje genérico, detalle solo en el registro | Poner `str(e)` en el mensaje | El texto de una excepción inesperada puede revelar detalles del código (como el problema de #32), y al cliente no le sirve. |
+| `interno` no reintentable | Reintentable | Un bug no se arregla repitiendo la misma llamada. |
+| Validar tipo y `enum` a mano (unas líneas) | Una librería de JSON Schema | Los esquemas de este proyecto solo usan `string`, `number` y `enum`. No hacía falta una dependencia nueva. |
+
+**Cambio de comportamiento:** un `monto` enviado como texto (`"400000"`) ahora es un error de `validacion`. Antes
+`Decimal("400000")` lo aceptaba. Es lo correcto según el esquema (`"type": "number"`), y Claude manda números.
+
+**Cómo se probó:** el mismo script de #31 y #32, con casos nuevos: estado inválido, monto como texto, opcional en
+`null` y un error de programación simulado (una herramienta de prueba que hace `int("no-es-numero")`). El bug salió
+como `interno`, con el mensaje genérico (sin `no-es-numero` ni `int(`), quedó en el registro con traceback y llegó
+igual al chat. 0 fallas.
+
+**Qué se aprendió:** el tipo de un error es una **promesa sobre de quién es la culpa**. `validacion` le dice a quien
+llama "corrige tus datos". Usarlo para algo que no es culpa suya lo manda a corregir lo que está bien y oculta lo que
+está mal. Por eso se atrapa solo lo que se espera, y lo demás se reporta como lo que es.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

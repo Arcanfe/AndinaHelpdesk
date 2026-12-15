@@ -26,16 +26,21 @@ paths:
   | `PedidoNoEncontrado` | `no_encontrado` | no | El pedido no existe |
   | `ReglaBloqueada` | `regla_negocio` | no | Una regla de negocio impide la operación |
   | `ErrorTransitorio` | `transitorio` | **sí** | La base de datos no está disponible |
+  | `ErrorInterno` | `interno` | no | Cualquier otra excepción: un error de programación de la app |
 
 - El chat y el MCP devuelven **el mismo JSON**, siempre con `is_error` / `isError`:
   `{"error": {"tipo": ..., "reintentable": ..., "mensaje": ...}}`. Se arma solo con `e.a_json()`; no armarlo a mano
   ni agregarle prefijos al mensaje.
 - El tipo se decide al lanzar el error en `asistente/herramientas.py`, nunca en la puerta (chat o MCP).
-- Antes de ejecutar, `ejecutar()` revisa los nombres de los datos contra el `input_schema` de `DEFINICIONES`
-  (`_validar_datos`): un dato desconocido o un obligatorio faltante da un mensaje en español que lista los datos
-  válidos. Los mensajes de error **nunca** muestran nombres internos (como `_buscar_pedidos`) ni texto de Python.
-- `ejecutar()` convierte los errores de SQLite en `ErrorTransitorio` y, como red de seguridad, cualquier otro
-  `TypeError` / `ValueError` en `ErrorHerramienta`.
+- Antes de ejecutar, `ejecutar()` revisa la entrada contra el `input_schema` de `DEFINICIONES` (`_validar_datos`):
+  datos desconocidos, obligatorios faltantes, tipo (`string` / `number`) y valores de `enum`. El mensaje, en
+  español, dice cómo corregir. Un opcional en `null` cuenta como no enviado. Los mensajes de error **nunca**
+  muestran nombres internos (como `_buscar_pedidos`) ni texto de Python.
+- **Solo se atrapan los errores esperados.** Un dato mal enviado se detecta *antes* de ejecutar, no atrapando
+  `TypeError` / `ValueError` después: esas excepciones también salen de errores de programación.
+- `ejecutar()` convierte los errores de SQLite en `ErrorTransitorio`. Cualquier otra excepción que no sea
+  `ErrorHerramienta` es `ErrorInterno`: a quien llama le llega un mensaje genérico y el detalle, con traceback,
+  va al registro (`log.exception`, por stderr).
 - **Un resultado vacío no es error:** 0 pedidos se devuelve como resultado normal (`{"cantidad": 0, ...}`).
 - Con `ReglaBloqueada`, el asistente avisa a la interfaz con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
 
