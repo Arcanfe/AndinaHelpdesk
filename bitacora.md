@@ -883,8 +883,13 @@ herramientas" y las ejecuta cuando se lo piden. La decisión de cuál usar la to
 el chat la toma Haiku. Por eso la descripción de cada herramienta importa tanto: es lo único que el modelo lee para
 elegir, y aquí se comparte entre las dos puertas.
 
+**Riesgo conocido (portabilidad):** `.mcp.json` ejecuta `python`, es decir, el primero que aparezca en el `PATH`.
+Si algún día se abre Claude Code sin el entorno virtual activado, ese `python` podría no tener instalado el SDK de
+MCP y el servidor fallaría al arrancar. Hoy funciona, así que por ahora solo queda anotado.
+
 <!-- Apuntes del usuario sobre esta entrada: -->
 - En efecto, entiendo que un mcp es un conector con funciones estandarizadas que permite dar una puerta para que haya otra manera de usar las herramientas de esta aplicacion sin llegar a pasar por el chat. Ahora bien, tanto la extension como claude code en la terminal, reconocen el nuevo mcp 'andina' con el comando /mcp.
+- Al iniciar por primera vez claude code pide permisos de aprobacion para usar este nuevo mcp, importante pues es la manera en que reconoce que hay un nuevo mcp. Luego, al usarlo, el agente indica que correctamente hizo uso del mcp para dar la solucion.
 - Datos importantes: el servidor no necesita de la clave del API porque solo es el acceso a la herramienta, no hace uso directo de esta. Tambien tener en cuenta que stdio (es lo que se usa en este caso) es el canal de comunicacion para que viajen los mensajes de lo que contesta mi aplicacion al agente/lo que sea que se conecte por mcp; de hecho, la razon por la que los prints no son correctos, es porque se pueden llegar a mezclar con las respuestas de mi aplicacion que pasen por el canal stdio. 
   - Por ejemplo: si en el servidor pones print("buscando pedidos..."), lo que le llega a Claude Code es:
 
