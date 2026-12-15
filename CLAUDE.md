@@ -47,34 +47,23 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 
 ## Chat y herramientas de Claude
 
-- Claude (vía API) decide qué herramienta usar según lo que escribe el cliente; la app ejecuta la función y le devuelve el resultado en JSON.
-- Los errores de las herramientas se le devuelven a Claude con `is_error`.
-- Bucle de herramientas manual con `client.messages.create`; el historial guarda `response.content` completo.
-- El prompt de sistema está en `asistente/chat.py` (`SISTEMA`): no inventar datos, responder en español, montos en COP.
-- Cuando una regla bloquea una operación (`ReglaBloqueada`, subclase de `ErrorHerramienta`), el asistente avisa a la interfaz
-  con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
+- Claude decide qué herramienta usar; la app la ejecuta y le devuelve el resultado.
 
-## Reembolsos (`procesar_reembolso(numero, monto, motivo)`)
+## Reembolsos
 
-Reglas (en `_validar_reglas_reembolso`, `asistente/herramientas.py`), en este orden:
-1. Solo pedidos en estado `entregado`.
-2. El monto no puede superar el total del pedido, **contando reembolsos previos** del mismo pedido.
-3. Más de 800.000 COP (`LIMITE_REEMBOLSO_SIN_SUPERVISOR`), **sumando reembolsos previos** del pedido → bloqueado: requiere aprobación de un supervisor.
-
-Además se valida: pedido existente, monto > 0 y motivo no vacío. El monto va en pesos enteros, sin centavos.
-Los reembolsos se guardan en la tabla `reembolsos` mediante `RepositorioReembolsos`. Registrar un reembolso **no** cambia el estado del pedido.
+- Solo pedidos en estado `entregado`.
+- Nunca más del total del pedido, contando reembolsos previos.
+- Más de 800.000 COP acumulados en el pedido requiere aprobación de un supervisor.
 
 ## Convenciones
 
-- Las reglas por carpeta están en `.claude/rules/`: `datos.md` (`pedidos/`, `base_datos/`) y `asistente.md` (`asistente/`).
+- Las reglas por carpeta están en `.claude/rules/`: `datos.md` (`pedidos/`, `base_datos/`, `scripts/`) y `asistente.md` (`asistente/`).
   Se cargan solas al trabajar con esos archivos; no repetirlas aquí.
 - El chat usa los repositorios SQL, que se eligen en `asistente/herramientas.py` (`_repo_pedidos`, `_repo_reembolsos`)
   y se pasan al servicio con `repositorio=`.
-- **Base de datos:** abrir siempre con `base_datos.conectar()`, que activa las claves foráneas y cierra la conexión.
-  Valores siempre con parámetros `?`, nunca armando el SQL con texto.
-- Modelos como `@dataclass(frozen=True)`.
+- **Dinero:** siempre en `Decimal`, nunca `float`.
+- **Reglas de negocio:** siempre en código, nunca solo en el prompt.
 - Los pedidos se identifican ante el cliente por `numero` (ej. `PED-0001`).
-- Búsqueda por `texto`: busca en número de pedido, nombre, email y teléfono.
 - **Identidad del cliente:** las herramientas usan el `cliente_id` de la sesión verificada, **nunca** uno enviado por Claude.
   - ⚠️ **Pendiente (Fase 3):** hoy no se cumple. `buscar_pedidos` puede devolver pedidos de cualquier cliente, y
     `obtener_detalle_pedido` y `procesar_reembolso` aceptan el número de pedido de cualquier cliente.
