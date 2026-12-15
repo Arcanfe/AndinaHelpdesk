@@ -83,14 +83,11 @@ class AsistenteHelpdesk:
             try:
                 contenido = herramientas.ejecutar(bloque.name, bloque.input)
                 resultados.append({"type": "tool_result", "tool_use_id": bloque.id, "content": contenido})
-            except herramientas.ReglaBloqueada as e:
-                if self._al_bloquear_regla:
+            except herramientas.ErrorHerramienta as e:
+                # Mismo JSON de error que el servidor MCP: {"error": {"tipo", "reintentable", "mensaje"}}.
+                if isinstance(e, herramientas.ReglaBloqueada) and self._al_bloquear_regla:
                     self._al_bloquear_regla(bloque.name, str(e))
                 resultados.append(
-                    {"type": "tool_result", "tool_use_id": bloque.id, "content": f"Bloqueado: {e}", "is_error": True}
-                )
-            except (herramientas.ErrorHerramienta, TypeError, ValueError) as e:
-                resultados.append(
-                    {"type": "tool_result", "tool_use_id": bloque.id, "content": f"Error: {e}", "is_error": True}
+                    {"type": "tool_result", "tool_use_id": bloque.id, "content": e.a_json(), "is_error": True}
                 )
         return resultados

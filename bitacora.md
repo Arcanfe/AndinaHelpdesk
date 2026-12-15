@@ -118,6 +118,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 28 | 2026-12-15 | 2 | 🏛️ | Servidor MCP mínimo: una segunda puerta a las mismas herramientas |
 | 29 | 2026-12-15 | 2 | 🧪 | Las cuatro herramientas por MCP, con las mismas reglas |
 | 30 | 2026-12-15 | 2 | 🏛️ | Permisos del MCP andina en .claude/settings.json |
+| 31 | 2026-12-15 | 2 | 🏛️ | Errores estructurados iguales en el chat y en el MCP |
 
 ---
 
@@ -970,3 +971,68 @@ y pedir un reembolso (debe pedir confirmación antes de llamar a la herramienta)
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Fue necesario contar con este archivo de settings para que el mcp pidiera permisos para proceder con el uso de la funcion que realiza los reembolsos. Es importante que esto da una capa de seguridad al usuario para indicar que hay una accion que modifica/crea registros. Para validar luego los permisos, con /permissions, se valida que funciones del mcp tienen permiso directo y cuales tiene que preguntar.
+
+---
+
+## 31. 🏛️ Errores estructurados iguales en el chat y en el MCP
+
+**Contexto:** parte 2.3 de la Fase 2. Hasta ahora un error de herramienta era **texto plano**, y distinto en cada
+puerta: el chat mandaba `"Bloqueado: <mensaje>"` o `"Error: <mensaje>"`, y el MCP mandaba solo `<mensaje>`. Quien
+recibía el error (Haiku en el chat, Claude Code por MCP) tenía que adivinar por el texto qué había pasado y si valía
+la pena reintentar.
+
+**Qué se hizo:** ahora todo error sale con el mismo JSON, en las dos puertas, con `is_error` / `isError`:
+
+```json
+{"error": {"tipo": "regla_negocio", "reintentable": false, "mensaje": "Solo se pueden reembolsar pedidos en estado 'entregado'; ..."}}
+```
+
+| `tipo` | Clase en `asistente/herramientas.py` | `reintentable` | Ejemplo |
+|---|---|---|---|
+| `validacion` | `ErrorHerramienta` | no | Fecha mal escrita, motivo vacío, argumento desconocido |
+| `no_encontrado` | `PedidoNoEncontrado` (nueva) | no | `PED-9999` |
+| `regla_negocio` | `ReglaBloqueada` | no | Pedido no entregado, límite de 800.000 COP |
+| `transitorio` | `ErrorTransitorio` (nueva) | **sí** | La base de datos no está disponible |
+
+- Cada clase trae su `tipo` y su `reintentable`. `ErrorHerramienta.a_json()` arma el JSON. El chat
+  (`asistente/chat.py`) y el MCP (`mcp_server/servidor.py`) solo llaman a `e.a_json()`: ninguno decide el tipo.
+- Los **mensajes no cambiaron** ni una letra, y las reglas tampoco. Solo se quitaron los prefijos `"Bloqueado: "` y
+  `"Error: "` del chat, porque ahora eso lo dice el campo `tipo`.
+- `ejecutar()` ahora atrapa los argumentos mal enviados (`TypeError` / `ValueError`) y los vuelve `validacion`.
+  Antes eso solo lo hacía el chat: por MCP, un argumento desconocido no llegaba como un error de la herramienta.
+- Un resultado vacío **no es error**: 0 pedidos sigue siendo `{"cantidad": 0, "pedidos": []}`, sin `isError`.
+
+**Decisiones y alternativas:**
+
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| El tipo lo da la **clase** de la excepción | Pasar `tipo=` al lanzar cada error | Con la clase no se puede escribir mal un tipo, y los `except ErrorHerramienta` existentes siguen funcionando porque las clases nuevas son subclases. |
+| `a_json()` en el error, usado por las dos puertas | Que cada puerta arme su JSON | Si el formato cambia, cambia en un solo lugar. Es la misma idea que `DEFINICIONES` en #28: una sola fuente para las dos puertas. |
+| "Herramienta no expuesta" en el MCP = `validacion` | Un tipo nuevo | Para quien llama es un dato mal enviado (pidió algo que no existe aquí). No hacía falta un quinto tipo. |
+
+**Cómo se probó:** con un script fuera del proyecto, sin `ANTHROPIC_API_KEY`, se pasaron los mismos casos por las
+tres vías (`ejecutar()` directo, el chat con bloques `tool_use` simulados y un cliente MCP por stdio). Resultado:
+27 comprobaciones, 0 fallas.
+- Cada caso devuelve el tipo esperado, y el JSON es **idéntico** en las tres vías.
+- Los mensajes de pedido inexistente, fecha mal escrita y motivo vacío son exactamente los de antes.
+- `PED-0008` por 400.000 → `regla_negocio` (límite de supervisor), y el chat sigue llamando a `al_bloquear_regla`.
+- Repositorio apuntando a una base inexistente → `transitorio`, `reintentable: true`.
+- La tabla `reembolsos` tenía 1 fila antes y 1 después.
+
+**Qué se aprendió:**
+- El SDK de MCP **no valida** los argumentos contra el `input_schema`: `buscar_pedidos(foo=1)` llegó hasta la
+  función. Por eso conviene que `ejecutar()` se proteja sola y no confíe en que el cliente respete el esquema.
+- `reintentable` es útil para el modelo: sin él, Claude podría reintentar un reembolso bloqueado por regla, y eso no
+  cambia nada. Con él, sabe que solo vale la pena repetir los errores `transitorio`.
+
+**Pendiente menor:** el mensaje de un argumento desconocido es el texto de Python en inglés
+(`_buscar_pedidos() got an unexpected keyword argument 'foo'`). Ya era así en el chat; no se cambió porque la tarea
+pedía no tocar los mensajes.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Hice los intentos de tres mensajes:
+  - "Busca pedidos desde ayer" → validacion
+  - "Detalle del PED-9999" → no_encontrado
+  - "Reembolsa 400.000 del PED-0008" → regla_negocio
+- Ante estas consultas, la aplicacion retorna que no se vuelvan a intentar las peticiones, lo que en claude code, cuando se explora el proceso seguido por el agente, muestra el json con el mensaje de error y su conclusion.
+- Luego, ante un cambio en el nombre de la db: andina.db a andina.db.bak; los errores que aparecen son de tipo transitorio, lo que hace que llegue a reintentar varias veces (en este caso 2) la peticion. Este si permite reintentos porque esta configurado de esta manera con reintentable = True.

@@ -18,9 +18,22 @@ paths:
 
 ## Errores
 
-- Los errores de las herramientas se le devuelven a Claude con `is_error`.
-- Se lanzan como `ErrorHerramienta` (error esperado: pedido inexistente, fecha mal escrita)
-  o `ReglaBloqueada` (subclase de `ErrorHerramienta`: una regla de negocio impide la operación).
+- Un error de herramienta se lanza como `ErrorHerramienta` o una de sus subclases. La clase define el tipo:
+
+  | Clase | `tipo` | `reintentable` | Cuándo |
+  |---|---|---|---|
+  | `ErrorHerramienta` | `validacion` | no | Dato mal escrito o faltante, argumento desconocido, herramienta inexistente |
+  | `PedidoNoEncontrado` | `no_encontrado` | no | El pedido no existe |
+  | `ReglaBloqueada` | `regla_negocio` | no | Una regla de negocio impide la operación |
+  | `ErrorTransitorio` | `transitorio` | **sí** | La base de datos no está disponible |
+
+- El chat y el MCP devuelven **el mismo JSON**, siempre con `is_error` / `isError`:
+  `{"error": {"tipo": ..., "reintentable": ..., "mensaje": ...}}`. Se arma solo con `e.a_json()`; no armarlo a mano
+  ni agregarle prefijos al mensaje.
+- El tipo se decide al lanzar el error en `asistente/herramientas.py`, nunca en la puerta (chat o MCP).
+- `ejecutar()` convierte los errores de SQLite en `ErrorTransitorio` y los argumentos mal enviados (`TypeError` /
+  `ValueError`) en `ErrorHerramienta`.
+- **Un resultado vacío no es error:** 0 pedidos se devuelve como resultado normal (`{"cantidad": 0, ...}`).
 - Con `ReglaBloqueada`, el asistente avisa a la interfaz con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
 
 ## Reembolsos: `procesar_reembolso(numero, monto, motivo)`

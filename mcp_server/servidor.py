@@ -41,20 +41,21 @@ async def _listar_herramientas(ctx, params) -> types.ListToolsResult:
     )
 
 
-def _error(mensaje: str) -> types.CallToolResult:
-    return types.CallToolResult(content=[types.TextContent(type="text", text=mensaje)], is_error=True)
+def _error(e: herramientas.ErrorHerramienta) -> types.CallToolResult:
+    """Mismo JSON de error que el chat: {"error": {"tipo", "reintentable", "mensaje"}}, con isError."""
+    return types.CallToolResult(content=[types.TextContent(type="text", text=e.a_json())], is_error=True)
 
 
 async def _llamar_herramienta(ctx, params: types.CallToolRequestParams) -> types.CallToolResult:
     nombre = params.name
     if nombre not in HERRAMIENTAS_EXPUESTAS:
         log.warning("herramienta no expuesta: %s", nombre)
-        return _error(f"La herramienta '{nombre}' no está disponible en este servidor.")
+        return _error(herramientas.ErrorHerramienta(f"La herramienta '{nombre}' no está disponible en este servidor."))
     try:
         resultado = herramientas.ejecutar(nombre, params.arguments or {})
     except herramientas.ErrorHerramienta as e:
-        log.info("%s -> error: %s", nombre, e)
-        return _error(str(e))
+        log.info("%s -> error %s: %s", nombre, e.tipo, e)
+        return _error(e)
     log.info("%s -> ok", nombre)
     return types.CallToolResult(content=[types.TextContent(type="text", text=resultado)])
 

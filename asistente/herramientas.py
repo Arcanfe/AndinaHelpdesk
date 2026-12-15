@@ -125,22 +125,58 @@ DEFINICIONES: list[dict[str, Any]] = [
 
 
 class ErrorHerramienta(Exception):
-    """Error que se le devuelve a Claude para que corrija la llamada o informe al cliente."""
+    """Error que se le devuelve a Claude para que corrija la llamada o informe al cliente.
+
+    Por defecto es de validación (dato mal escrito o faltante). Las subclases cambian `tipo` y `reintentable`.
+    El chat y el MCP lo serializan igual con `a_json()`.
+    """
+
+    tipo: str = "validacion"
+    reintentable: bool = False
+
+    def a_json(self) -> str:
+        """El mismo JSON de error para todas las puertas (chat y MCP)."""
+        return json.dumps(
+            {"error": {"tipo": self.tipo, "reintentable": self.reintentable, "mensaje": str(self)}},
+            ensure_ascii=False,
+        )
+
+
+class PedidoNoEncontrado(ErrorHerramienta):
+    """El pedido pedido no existe. Reintentar con el mismo dato no sirve."""
+
+    tipo = "no_encontrado"
 
 
 class ReglaBloqueada(ErrorHerramienta):
     """Una regla de negocio impidió ejecutar la acción. La interfaz debe mostrarlo."""
 
+    tipo = "regla_negocio"
+
+
+class ErrorTransitorio(ErrorHerramienta):
+    """Falla temporal (por ejemplo, la base de datos no está disponible). Se puede reintentar."""
+
+    tipo = "transitorio"
+    reintentable = True
+
 
 def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
-    """Ejecuta la herramienta pedida por Claude y devuelve el resultado como texto JSON."""
+    """Ejecuta la herramienta pedida por Claude y devuelve el resultado como texto JSON.
+
+    Si falla, lanza ErrorHerramienta (o una subclase); quien llama la convierte con `a_json()`.
+    Un resultado vacío (por ejemplo, 0 pedidos) no es un error.
+    """
     ejecutor = _EJECUTORES.get(nombre)
     if ejecutor is None:
         raise ErrorHerramienta(f"La herramienta '{nombre}' no existe.")
     try:
         resultado = ejecutor(**entrada)
     except (sqlite3.Error, ErrorBaseDatos) as e:
-        raise ErrorHerramienta("La base de datos no está disponible; la operación no se completó.") from e
+        raise ErrorTransitorio("La base de datos no está disponible; la operación no se completó.") from e
+    except (TypeError, ValueError) as e:
+        # Argumentos mal enviados (por ejemplo, un campo que la herramienta no conoce).
+        raise ErrorHerramienta(str(e)) from e
     return json.dumps(resultado, ensure_ascii=False)
 
 
@@ -174,7 +210,7 @@ def _contar_pedidos_por_estado(texto=None, desde=None, hasta=None) -> dict:
 def _obtener_detalle_pedido(numero: str) -> dict:
     pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
     if pedido is None:
-        raise ErrorHerramienta(f"No existe un pedido con número '{numero}'.")
+        raise PedidoNoEncontrado(f"No existe un pedido con número '{numero}'.")
     reembolsos = _repo_reembolsos.obtener_por_pedido(pedido.numero)
     return {
         **_detalle(pedido),
@@ -189,7 +225,7 @@ def _obtener_detalle_pedido(numero: str) -> dict:
 def _procesar_reembolso(numero: str, monto, motivo: str) -> dict:
     pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
     if pedido is None:
-        raise ErrorHerramienta(f"No existe un pedido con número '{numero}'.")
+        raise PedidoNoEncontrado(f"No existe un pedido con número '{numero}'.")
     try:
         monto = Decimal(str(monto))
     except InvalidOperation:
