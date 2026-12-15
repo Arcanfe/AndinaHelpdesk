@@ -896,6 +896,7 @@ MCP y el servidor fallaría al arrancar. Hoy funciona, así que por ahora solo q
 
       buscando pedidos...
       {"jsonrpc":"2.0","id":7,"result":{...}}
+- Como un apunte adicional, para pruebas y uso del mcp, es mejor usar la terminal que la extension de vscode, lo anterior es que por el chat de la extension, el contexto del proyecto puede hacer que el agente directamente no use el mcp y salte a las respuestas directamente.
 
 ---
 
@@ -929,3 +930,6 @@ Es el pendiente de seguridad de la Fase 3 ya anotado en `CLAUDE.md`: aceptable s
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Encuentro que el proyecto tiene un arreglo HERRAMIENTAS_EXPUESTAS, que contiene la lista de funciones a las cuales se puede acceder mediante el mcp. En efectos practicos, luego de adicionar las nuevas funciones en el arreglo, permite que el mcp reconozca las nuevas funciones para ofrecer a quien se conecte, para poderlas usar.
+- Al indicar en la terminal a claude code preguntas como 'Usa Andina para ver el detalle del PED-0008' o 'Usa Andina para reembolsar 400.000 del PED-0008', no solo se ve que usa el mcp, sino que hace mencion y uso de las funciones obtener_detalle_pedido y procesar_reembolso respectivamente. De igual manera, las reglas establecidas para cada procesamiento (en este caso, las reglas por codigo de los limites de reembolso) siguen aplicando, pues para la segunda peticion, salta el mensaje: 
+  - El servidor Andina rechazó el reembolso y no guardó nada: Los reembolsos que suman más de 800000 COP por pedido requieren aprobación de un supervisor. No se registró el reembolso de 400000 COP. Pedido PED-0008: ya reembolsado 500000 COP, sumaría 900000 COP con este monto, todavía se puede reembolsar sin supervisor 300000 COP.
+- Es util contar con la lista blanca de accesos al mcp, pues da una capa de seguridad adicional al establecer a que puede tener acceso y que se puede ejecutar con esta 'nueva puerta'.
