@@ -1346,18 +1346,19 @@ No llaman a la API de Claude (no necesitan `ANTHROPIC_API_KEY`) y **nunca** toca
   los originales.
 - **Red de seguridad:** otro fixture, de toda la sesión, guarda la fecha de modificación y el tamaño de `andina.db`
   al empezar y los compara al terminar. Si alguna prueba la tocara, la corrida falla.
-- **Servidor MCP:** corre en otro proceso (stdio), así que el `monkeypatch` no le llega. Pero sus pruebas solo listan
-  herramientas y resources y leen los resources: nada de eso abre la base. Por eso no hizo falta cambiar `config.py`.
-  Si algún día se prueban llamadas a herramientas por MCP, habrá que poder elegir la ruta de la base (por ejemplo,
-  con una variable de entorno en `config.py`).
+- **Servidor MCP:** corre en otro proceso (stdio), así que el `monkeypatch` no le llega. Para listar y leer resources
+  no importa, porque no abren la base. Pero para probar una herramienta por MCP, el servidor tiene que usar la base
+  temporal. Por eso se agregó a `config.py` una variable de entorno **opcional**, `ANDINA_RUTA_BD`: si existe, es la
+  ruta de la base; si no, se usa `andina.db` como siempre. La app no cambia de comportamiento cuando no se define.
+  La prueba arranca su propio servidor con `ANDINA_RUTA_BD` apuntando a la base temporal sembrada.
 
-**Qué cubre (25 pruebas):**
+**Qué cubre (26 pruebas):**
 
 | Archivo | Qué prueba |
 |---|---|
 | `test_reglas_reembolso.py` | Pedido no entregado → bloqueado. Límite: `PED-0005` (1.500.000, sin reembolsos) acepta 800.000 y bloquea 800.001. `PED-0008` acepta +300.000 y bloquea +1. No más que el total (`PED-0001` por 410.001). Motivo vacío o con espacios. En cada caso se revisa que la tabla `reembolsos` cambió solo cuando debía. |
 | `test_tipos_error.py` | `validacion` (fecha, dato desconocido, estado inválido, obligatorio faltante), `no_encontrado`, `regla_negocio`, `transitorio` (base inexistente, `reintentable: true`), `interno` (un ejecutor simulado con un bug: mensaje genérico y traceback en el registro). Un resultado vacío no es error. |
-| `test_servidor_mcp.py` | Cliente MCP real por stdio: lista las 4 herramientas y los 2 resources, lee cada resource (idéntico a su `.md`), una URI desconocida da error con `tipo: no_encontrado`. |
+| `test_servidor_mcp.py` | Cliente MCP real por stdio: lista las 4 herramientas y los 2 resources, lee cada resource (idéntico a su `.md`), una URI desconocida da error con `tipo: no_encontrado`. Con `ANDINA_RUTA_BD` apuntando a la base temporal, `procesar_reembolso` sobre `PED-0008` por 400.000 devuelve `isError` con `tipo: regla_negocio` y no agrega filas a `reembolsos`. |
 | `test_politica_codigo.py` | El monto de `politica_reembolsos.md` es igual a `LIMITE_REEMBOLSO_SIN_SUPERVISOR`, y no menciona otros montos. Las descripciones de los resources no tienen dígitos (#34). |
 
 **Decisiones y alternativas:**
@@ -1365,13 +1366,16 @@ No llaman a la API de Claude (no necesitan `ANTHROPIC_API_KEY`) y **nunca** toca
 | Decisión | Alternativa descartada | Por qué |
 |---|---|---|
 | Base temporal nueva por prueba | Una base para toda la corrida | Cada prueba empieza igual. Si una registra un reembolso, no cambia el resultado de otra. Sembrar es rápido (toda la corrida tarda unos 5 s). |
-| Reemplazar los repositorios con `monkeypatch` | Una variable de entorno para la ruta de la base | No cambia la app. El punto de cambio ya existía (`_repo_pedidos`, `_repo_reembolsos`). |
+| Dentro del proceso de pytest: reemplazar los repositorios con `monkeypatch` | Usar también `ANDINA_RUTA_BD` | No hace falta: el punto de cambio ya existía (`_repo_pedidos`, `_repo_reembolsos`). La variable solo se necesita para otro proceso. |
+| Para el servidor MCP (otro proceso): `ANDINA_RUTA_BD` opcional en `config.py` | Probar herramientas por MCP sin poder elegir la base | Sin la variable, el servidor de la prueba usaría `andina.db`. Es opcional y vive en `config.py`, la única fuente de configuración. |
+| En la prueba MCP, cambiar el reembolso previo de `PED-0008` a 450.000 en la base temporal | Usar los datos sembrados tal cual | `andina.db` también tiene 500.000 en `PED-0008`. Si el servidor ignorara la variable, la prueba pasaría igual. Con 450.000, el mensaje solo dice "ya reembolsado 450000" si leyó la base temporal. Se comprobó quitando la variable: la prueba falla. |
 | Para el borde del límite, `PED-0005` | `PED-0007` (total exacto 800.000) | En `PED-0007`, 800.001 se bloquearía por superar el **total**, no por el límite. En `PED-0005` el total no interfiere, así que la prueba mide la regla correcta. |
-| `asyncio.run` y una sesión MCP por archivo | Un plugin de pytest para pruebas async | Sin dependencias nuevas, y el servidor arranca una sola vez. |
+| `asyncio.run` y una sesión MCP compartida para las pruebas de lectura | Un plugin de pytest para pruebas async | Sin dependencias nuevas, y el servidor arranca una sola vez para todas ellas. La prueba de `procesar_reembolso` abre su propia sesión, porque necesita la base temporal de esa prueba. |
 
 **Cómo se comprobó que las pruebas sirven:** se subió el límite a 900.000 en el código, sin tocar la política.
 Fallaron 3 pruebas: las dos de política ≡ código y la de `PED-0008` (con 900.000, el +1 ya no se bloqueaba). Se volvió
-a 800.000 y pasaron las 25. `andina.db` no cambió (misma fecha y tamaño).
+a 800.000 y pasaron las 25. `andina.db` no cambió (misma fecha y tamaño). Después se agregó la prueba de
+`procesar_reembolso` por MCP: con la variable pasa (26 de 26), y sin ella falla porque el servidor lee `andina.db`.
 
 **Qué se aprendió:** las pruebas del borde usan la constante (`LIMITE`, `LIMITE + 1`): comprueban que la regla
 **funciona** con el valor que tenga, pero no que el valor sea el correcto. Eso lo vigilan otras pruebas: la de

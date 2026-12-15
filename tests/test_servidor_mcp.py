@@ -1,10 +1,14 @@
 """Servidor MCP por stdio: arranca `python -m mcp_server` como lo haría un cliente MCP real.
 
-Estas pruebas solo listan y leen resources: no abren ninguna base de datos (ni andina.db ni la temporal).
-Se abre una sola sesión para todo el archivo, para no arrancar el servidor en cada prueba.
+- Las pruebas de listar y leer resources no abren ninguna base de datos. Comparten una sola sesión, para no
+  arrancar el servidor en cada prueba.
+- La prueba de procesar_reembolso sí usa la base: arranca su propio servidor con ANDINA_RUTA_BD apuntando a la
+  base temporal sembrada de la prueba (fixture `bd` de conftest.py), nunca a andina.db.
 """
 
 import asyncio
+import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -59,6 +63,41 @@ def test_lee_cada_resource(servidor, uri, archivo):
     (contenido,) = servidor["lecturas"][uri]
     assert contenido.mime_type == "text/markdown"
     assert contenido.text == (RECURSOS / archivo).read_text(encoding="utf-8")
+
+
+async def _llamar_con_base(ruta_bd: Path, herramienta: str, datos: dict):
+    """Arranca un servidor MCP nuevo que usa la base indicada y llama a una herramienta."""
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "mcp_server"],
+        cwd=str(RAIZ),
+        env={"ANDINA_RUTA_BD": str(ruta_bd)},
+    )
+    async with stdio_client(params) as (lectura, escritura):
+        async with ClientSession(lectura, escritura) as sesion:
+            await sesion.initialize()
+            return await sesion.call_tool(herramienta, datos)
+
+
+def test_reembolso_bloqueado_por_mcp_con_base_temporal(bd, filas_reembolsos):
+    # Marca la base temporal para distinguirla de andina.db: el reembolso previo de PED-0008 pasa de 500.000
+    # a 450.000. Si el servidor ignorara ANDINA_RUTA_BD y leyera andina.db, el mensaje diría 500000.
+    with sqlite3.connect(bd) as con:
+        con.execute("UPDATE reembolsos SET monto = 450000 WHERE pedido_numero = 'PED-0008'")
+    antes = filas_reembolsos()
+
+    # 450.000 + 400.000 = 850.000: no supera el total (900.000), pero sí el límite de 800.000.
+    resultado = asyncio.run(
+        _llamar_con_base(bd, "procesar_reembolso", {"numero": "PED-0008", "monto": 400000, "motivo": "Prueba MCP"})
+    )
+
+    assert resultado.is_error is True
+    error = json.loads(resultado.content[0].text)["error"]
+    assert error["tipo"] == "regla_negocio"
+    assert error["reintentable"] is False
+    assert "supervisor" in error["mensaje"]
+    assert "ya reembolsado 450000 COP" in error["mensaje"]  # leyó la base temporal
+    assert filas_reembolsos() == antes
 
 
 def test_uri_desconocida_da_error(servidor):

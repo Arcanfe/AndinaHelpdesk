@@ -12,7 +12,11 @@ load_dotenv()
 
 ANTHROPIC_API_KEY: str | None = os.getenv("ANTHROPIC_API_KEY") or None
 ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL") or "claude-haiku-5-5"
-RUTA_BD: Path = Path(__file__).resolve().parent / "andina.db"
+# Ruta de la base de datos. Por defecto andina.db en la raíz del proyecto.
+# ANDINA_RUTA_BD (opcional) la cambia; la usan las pruebas para arrancar el servidor MCP con una base temporal.
+RUTA_BD: Path = (
+    Path(os.environ["ANDINA_RUTA_BD"]) if os.getenv("ANDINA_RUTA_BD") else Path(__file__).resolve().parent / "andina.db"
+)
 
 
 def requerir_api_key() -> str:
