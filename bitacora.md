@@ -462,7 +462,7 @@ al recibir la solicitud, así que Claude ni siquiera llegó a leer el mensaje.
 **Contexto:** `CLAUDE.md` se carga completo en cada sesión, aunque la tarea no tenga que ver con todo lo que dice.
 
 **Decisión:** pasar las reglas propias de una carpeta a `.claude/rules/`, con `paths` en el frontmatter:
-- `datos.md` se aplica a `pedidos/**` y `base_datos/**`.
+- `datos.md` se aplica a `pedidos/**`, `base_datos/**` y `scripts/**`.
 - `asistente.md` se aplica a `asistente/**`.
 
 Lo que ya estaba en `CLAUDE.md` se quitó de allí: una regla escrita en dos lugares termina diciendo dos cosas distintas.
@@ -471,7 +471,8 @@ Lo que ya estaba en `CLAUDE.md` se quitó de allí: una regla escrita en dos lug
 cada carpeta (también se carga según la carpeta, pero no sirve para una regla que cubre varias).
 
 **Costo:** una regla con `paths` solo se carga cuando Claude Code trabaja con archivos que coinciden. Por ejemplo, al abrir
-solo `scripts/seed.py` no se carga `datos.md`.
+solo `main.py` o `config.py` (en la raíz) no se carga ninguna regla. Al principio, `scripts/seed.py` tampoco cargaba
+`datos.md`; por eso después se agregó `scripts/**` a sus `paths`.
 
 **Concepto para aprender:** lo que aplica a todo el proyecto va en `CLAUDE.md`; lo que aplica a ciertos archivos, en una
 regla con `paths`. Estas reglas guían a Claude Code, que **escribe** el código. No llegan al Claude del chat, que solo
@@ -481,3 +482,7 @@ recibe `SISTEMA` y las herramientas.
 - Se realiza una prueba con el mensaje 'Usa la herramienta Read para abrir scripts/seed.py. No hagas nada más.' usando Claude Code por la terminal para validar que carga el archivo 'datos.md'.
 - Indicar que 'no haga nada mas es para que el agente no se ponga a explorar otros archivos y que solo muestre la lectura del md configurado.
 - Como resultado, se espera (debe esperar) ver un mensaje en la lectura del archivo que diga 'Loaded _____' (el nombre del archivo asistente/datos).
+
+**Qué se descubrió:** `/context all` no sirve para comprobar si se cargó una regla con `paths`. Solo muestra lo que
+se carga al iniciar la sesión (`CLAUDE.md` y la memoria). Las reglas con `paths` se cargan después, cuando se lee
+un archivo que coincide, y eso se ve en el mensaje `Loaded ...` de esa lectura, no en `/context`.
