@@ -969,4 +969,4 @@ acciones accidentales; no reemplaza a las otras dos.
 y pedir un reembolso (debe pedir confirmación antes de llamar a la herramienta).
 
 <!-- Apuntes del usuario sobre esta entrada: -->
-- Fue necesario contar con este archivo de settings para que el mcp pidiera permisos para proceder con el uso de la funcion que realiza los reembolsos. Es importante que esto da una capa de seguridad al usuario para indicar que hay una accion que modifica/crea registros.
+- Fue necesario contar con este archivo de settings para que el mcp pidiera permisos para proceder con el uso de la funcion que realiza los reembolsos. Es importante que esto da una capa de seguridad al usuario para indicar que hay una accion que modifica/crea registros. Para validar luego los permisos, con /permissions, se valida que funciones del mcp tienen permiso directo y cuales tiene que preguntar.
