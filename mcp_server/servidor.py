@@ -20,7 +20,12 @@ logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="[andina-mcp] 
 log = logging.getLogger("andina-mcp")
 
 # Lista blanca: solo estas herramientas se publican y se pueden llamar por MCP.
-HERRAMIENTAS_EXPUESTAS: tuple[str, ...] = ("buscar_pedidos",)
+HERRAMIENTAS_EXPUESTAS: tuple[str, ...] = (
+    "buscar_pedidos",
+    "obtener_detalle_pedido",
+    "contar_pedidos_por_estado",
+    "procesar_reembolso",
+)
 
 
 def _definiciones_expuestas() -> list[dict]:

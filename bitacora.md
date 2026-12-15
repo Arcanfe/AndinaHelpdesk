@@ -116,6 +116,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 26 | 2026-12-15 | 2 | 🧪 | Arruinar la descripción de una skill |
 | 27 | 2026-12-15 | 2 | 🧪 | Plan mode y el subagente Explore |
 | 28 | 2026-12-15 | 2 | 🏛️ | Servidor MCP mínimo: una segunda puerta a las mismas herramientas |
+| 29 | 2026-12-15 | 2 | 🧪 | Las cuatro herramientas por MCP, con las mismas reglas |
 
 ---
 
@@ -895,3 +896,36 @@ MCP y el servidor fallaría al arrancar. Hoy funciona, así que por ahora solo q
 
       buscando pedidos...
       {"jsonrpc":"2.0","id":7,"result":{...}}
+
+---
+
+## 29. 🧪 Las cuatro herramientas por MCP, con las mismas reglas
+
+**Contexto:** en la parte 2.1 (#28) el servidor MCP solo publicaba `buscar_pedidos`. En la parte 2.2 se exponen las
+otras tres: `obtener_detalle_pedido`, `contar_pedidos_por_estado` y `procesar_reembolso`.
+
+**Qué se hizo:** se agregaron los tres nombres a `HERRAMIENTAS_EXPUESTAS` en `mcp_server/servidor.py`. Nada más
+cambió en el servidor. Gracias a la lista blanca y a que todo sale de `DEFINICIONES` y `herramientas.ejecutar()`,
+exponer una herramienta es agregar su nombre.
+
+**Cómo se probó:** con un cliente MCP de prueba (fuera del proyecto), por stdio y sin `ANTHROPIC_API_KEY`:
+- `list_tools` devuelve las 4 herramientas, cada una con la misma descripción y el mismo esquema que `DEFINICIONES`.
+- `obtener_detalle_pedido("PED-0001")` devuelve el detalle (total 410.000, reembolsado 0). Con `PED-9999` devuelve
+  `isError`: "No existe un pedido con número 'PED-9999'".
+- `contar_pedidos_por_estado` devuelve el conteo por estado, incluidos los que tienen 0.
+- `procesar_reembolso` se probó **solo con casos que las reglas bloquean**, para no escribir en `andina.db`:
+  - `PED-0002` (enviado) → "Solo se pueden reembolsar pedidos en estado 'entregado'".
+  - `PED-0001` por 999.999.999 → supera el total, con el detalle de total, ya reembolsado y disponible.
+  - Motivo vacío → "Se requiere un motivo para el reembolso".
+  - La tabla `reembolsos` tenía 1 fila antes y 1 después.
+- No se probó el bloqueo por el límite de 800.000 COP ni un reembolso exitoso por MCP.
+
+**Qué se aprendió:** la respuesta a la pregunta abierta "¿el servidor MCP también aplica las reglas de reembolso?"
+quedó comprobada: los mensajes de bloqueo por MCP son **los mismos** que ve el chat, porque vienen de la misma
+`_validar_reglas_reembolso`. Ninguna puerta se salta las reglas.
+
+**Ojo:** ahora `procesar_reembolso` **escribe datos** a través del MCP, y el servidor no verifica quién es el cliente.
+Es el pendiente de seguridad de la Fase 3 ya anotado en `CLAUDE.md`: aceptable solo en local.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Encuentro que el proyecto tiene un arreglo HERRAMIENTAS_EXPUESTAS, que contiene la lista de funciones a las cuales se puede acceder mediante el mcp. En efectos practicos, luego de adicionar las nuevas funciones en el arreglo, permite que el mcp reconozca las nuevas funciones para ofrecer a quien se conecte, para poderlas usar.
