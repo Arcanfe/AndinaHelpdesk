@@ -68,6 +68,10 @@ docs/
   y se pasan al servicio con `repositorio=`.
 - **Dinero:** siempre en `Decimal`, nunca `float`.
 - **Reglas de negocio:** siempre en código, nunca solo en el prompt.
+  - ⚠️ **Pendiente de seguridad (Fase 3): la tercera puerta.** Las reglas solo protegen lo que pasa por
+    `asistente/herramientas.py` (chat y MCP). Claude Code tiene terminal y puede abrir `andina.db` (con `sqlite3` o
+    Python) y escribir reembolsos sin pasar por `_validar_reglas_reembolso`. Se cierra en la Fase 3 con un permiso
+    `deny` en `.claude/settings.json` o un hook. Mientras tanto, no escribir en `andina.db` desde la terminal.
 - Los pedidos se identifican ante el cliente por `numero` (ej. `PED-0001`).
 - **Identidad del cliente:** las herramientas usan el `cliente_id` de la sesión verificada, **nunca** uno enviado por Claude.
   - ⚠️ **Pendiente (Fase 3):** hoy no se cumple. `buscar_pedidos` puede devolver pedidos de cualquier cliente, y

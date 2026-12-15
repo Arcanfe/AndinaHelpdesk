@@ -111,10 +111,10 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 21 | 2026-12-14 | 1 | 🏛️ | Skill /nueva-herramienta |
 | 22 | 2026-12-14 | 1 | 🧪 | Herramienta contar_pedidos_por_estado |
 | 23 | 2026-12-15 | 1 | 🏛️ | Skill /revisar-herramienta |
-| 24 | 2026-12-15 | 2 | 💡 | Imports con @ en CLAUDE.md, archivos externos y memoria |
-| 25 | 2026-12-15 | 2 | 🧪 | Romper el encabezado de una regla |
-| 26 | 2026-12-15 | 2 | 🧪 | Arruinar la descripción de una skill |
-| 27 | 2026-12-15 | 2 | 🧪 | Plan mode y el subagente Explore |
+| 24 | 2026-12-15 | 1 | 💡 | Imports con @ en CLAUDE.md, archivos externos y memoria |
+| 25 | 2026-12-15 | 1 | 🧪 | Romper el encabezado de una regla |
+| 26 | 2026-12-15 | 1 | 🧪 | Arruinar la descripción de una skill |
+| 27 | 2026-12-15 | 1 | 🧪 | Plan mode y el subagente Explore |
 | 28 | 2026-12-15 | 2 | 🏛️ | Servidor MCP mínimo: una segunda puerta a las mismas herramientas |
 | 29 | 2026-12-15 | 2 | 🧪 | Las cuatro herramientas por MCP, con las mismas reglas |
 | 30 | 2026-12-15 | 2 | 🏛️ | Permisos del MCP andina en .claude/settings.json |
@@ -122,6 +122,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 32 | 2026-12-15 | 2 | 💥 | Mensaje de "dato desconocido" que no ayudaba a corregirse |
 | 33 | 2026-12-15 | 2 | 💥 | Un error de programación disfrazado de "validacion" |
 | 34 | 2026-12-15 | 2 | 🏛️ | Resources de solo lectura: política y preguntas frecuentes |
+| 35 | 2026-12-15 | 2 | 💥 | La tercera puerta |
 
 ---
 
@@ -1061,7 +1062,7 @@ datos con el `input_schema` de la herramienta en `DEFINICIONES`:
 - Dato obligatorio faltante → `Falta el dato obligatorio: 'numero'.`
 
 Los dos son de tipo `validacion`, no reintentables tal cual: hay que corregir la llamada. El `except (TypeError,
-ValueError)` de `ejecutar()` se mantiene como red de seguridad.
+ValueError)` de `ejecutar()` se mantiene como red de seguridad (reemplazado en #33).
 
 **Decisiones y alternativas:**
 
@@ -1164,6 +1165,7 @@ como **resources**: documentos que el cliente puede listar y leer, pero no ejecu
 | Lista blanca `RECURSOS` | Publicar todo lo que haya en la carpeta | Igual que `HERRAMIENTAS_EXPUESTAS` (#28): un archivo nuevo no queda publicado por accidente, y cada uno lleva nombre y descripción. |
 | Error como **error JSON-RPC** (`MCPError`) | `isError` como en las herramientas | Leer un resource no devuelve un `CallToolResult`, así que no existe `isError`. El protocolo responde con un error JSON-RPC. Se le puso el mismo `data` de #31 (`tipo`, `reintentable`) para mantener la convención. |
 | Leer el archivo en cada petición | Cargarlo al arrancar | Los archivos son pequeños, y así un cambio en el texto se ve de inmediato. |
+| La descripción del resource dice **de qué trata** el documento y cuándo leerlo, **sin repetir reglas ni cifras** ("Reglas para reembolsar un pedido: cuándo se puede, cuánto y qué se necesita. Léela antes de pedir o prometer un reembolso.") | Resumir las reglas en la descripción (la primera versión decía "límite de 800.000 COP", "solo pedidos entregados"…) | Si la descripción repite reglas, ya son tres lugares que deben coincidir: código, `.md` y descripción. Así solo tienen que coincidir el código y el `.md`. |
 
 **Errores:**
 - URI desconocida → `-32602` (parámetros inválidos):
@@ -1267,3 +1269,42 @@ El chat de la terminal no las usa: no estaba en el alcance.
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Luego de ver la manera del funcionamiento de los recursos para el mcp, se puede comprobar que cuando se consulta en la terminal de claude code por el recurso con la pregunta 'Según esta política, ¿puedo reembolsar 900.000 de un pedido de 1.500.000?', si hay una lectura y procesamiento del documento, en la terminal aparece 'Read MCP resource Política de reembolsos from andina'.
 - Al hacer la pregunta sin adjuntar nada, pregunta: "¿Cuál es la política de reembolsos de Andina?", se valida que por la terminal pareciera que no leyera la politica (no hay un mensaje de lectura), sin embargo aparece luego todo el documento de lo que se dejo en el md de politicas, puede ser que ya lo tuviera como contexto.
+
+---
+
+## 35. 💥 La tercera puerta
+
+**Qué se encontró:** hasta ahora se contaban **dos puertas** a la lógica del helpdesk: el chat de la terminal y el
+servidor MCP. Las dos pasan por `asistente/herramientas.py`, y por eso las dos respetan las reglas de reembolso
+(#29). Pero hay una **tercera puerta**: Claude Code tiene **terminal**. Desde ahí puede abrir `andina.db` con
+`sqlite3` (o con un script de Python) y hacer un `INSERT INTO reembolsos ...` directamente, sin pasar por
+`_validar_reglas_reembolso`. Ninguna regla lo detiene: ni la de pedidos entregados, ni la del total, ni la del límite
+de 800.000 COP.
+
+```
+Chat de la terminal ─┐
+Servidor MCP ────────┼──> herramientas.py ──> _validar_reglas_reembolso ──> andina.db   (protegido)
+Claude Code + Bash ──┴──────────────────────────────────────────────────────> andina.db   (sin reglas)
+```
+
+**Por qué pasa:** las reglas están en código (#9), y eso es correcto. Pero "en código" significa **en el camino que
+pasa por ese código**. Quien escribe directamente en la base de datos se lo salta. El permiso `ask` de
+`procesar_reembolso` (#30) tampoco ayuda aquí: protege la herramienta, no el archivo.
+
+**Concepto para aprender:** una regla protege **solo las puertas que pasan por ella**. Para saber si un sistema está
+protegido no basta con revisar las reglas: hay que contar **todas** las formas de llegar a los datos. Un agente con
+terminal es una forma más.
+
+**Cómo se cierra (Fase 3):**
+- Un permiso `deny` en `.claude/settings.json` para los comandos que abren la base (por ejemplo, `sqlite3`). Ojo:
+  un `deny` por patrón de comando se puede esquivar con otra herramienta (`python -c "..."`), así que es una primera
+  barrera, no la única.
+- Un **hook** (`PreToolUse`) que revise los comandos de Bash y bloquee los que escriben en `andina.db`. Es más
+  flexible que un patrón fijo.
+- Quedó anotado como pendiente de seguridad de la Fase 3 en `CLAUDE.md` (sección "Convenciones", junto a la regla
+  de negocio en código).
+
+**Mientras tanto:** es aceptable porque todo es local y `andina.db` se regenera con `scripts/seed.py`. La regla de
+trabajo es no escribir en `andina.db` desde la terminal: los reembolsos se hacen por las herramientas.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

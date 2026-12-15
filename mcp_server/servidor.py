@@ -82,8 +82,8 @@ RECURSOS: dict[str, Recurso] = {
     "andina://politica-reembolsos": Recurso(
         "politica_reembolsos.md",
         "Política de reembolsos",
-        "Reglas que el sistema aplica a los reembolsos: solo pedidos entregados, nunca más del total del pedido, "
-        "límite de 800.000 COP sin supervisor y motivo obligatorio. Consúltala antes de pedir un reembolso.",
+        "Reglas para reembolsar un pedido: cuándo se puede, cuánto y qué se necesita. "
+        "Léela antes de pedir o prometer un reembolso.",
     ),
     "andina://faqs": Recurso(
         "faqs.md",
