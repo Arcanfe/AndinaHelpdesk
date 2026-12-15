@@ -101,13 +101,15 @@ docs/
 - MCP: SDK oficial de MCP para Python; transporte local por stdio.
 - MCP: lo que el servidor *hace* (herramientas) va como **tools**; lo que es contenido de consulta (políticas, FAQs)
   va como **resources**.
+- MCP: los textos de la política de reembolsos y devoluciones y de las preguntas frecuentes viven como archivos
+  `.md` en `mcp_server/recursos/` (`politica_reembolsos.md`, `faqs.md`). El servidor los expone como resources.
+  No van en la base de datos.
+- MCP: el servidor aplica las mismas reglas de reembolso que el chat, porque llama a las mismas funciones de
+  `asistente/herramientas.py`. Ninguna puerta de entrada se salta las reglas.
 
 ## Preguntas abiertas
 
 - Reembolsos: ¿Claude debe confirmar con el cliente antes de ejecutarlo? ¿Un reembolso total cambia el pedido a `devuelto`?
-- MCP: ¿dónde viven los textos de la política y las FAQs (archivos `.md` o una tabla)?
-- MCP: ¿el servidor MCP también aplica las reglas de reembolso? (Debe: son las mismas funciones, así que nada
-  se salta las reglas).
 
 - Pendiente (Fase 3): mostrar `disponible_sin_supervisor` en el detalle del pedido, calculado
   con `_total_reembolsado`, para que Claude advierta el límite antes de intentar un reembolso.

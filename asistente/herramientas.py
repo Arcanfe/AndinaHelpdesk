@@ -104,8 +104,11 @@ DEFINICIONES: list[dict[str, Any]] = [
     {
         "name": "procesar_reembolso",
         "description": (
-            "Registra un reembolso para un pedido. Úsala solo cuando el cliente pida "
-            "explícitamente reembolsar un pedido, indicando monto y motivo."
+            "Registra un reembolso para un pedido y devuelve la confirmación: ok, mensaje, número del "
+            "pedido, monto reembolsado, motivo y fecha del registro. Úsala solo cuando el cliente pida "
+            "explícitamente reembolsar un pedido, indicando monto y motivo. Antes de usarla conviene "
+            "consultar obtener_detalle_pedido para ver el estado del pedido, su total y lo ya reembolsado. "
+            "Si una regla de negocio lo impide, devuelve un error que explica el motivo y no registra nada."
         ),
         "input_schema": {
             "type": "object",
