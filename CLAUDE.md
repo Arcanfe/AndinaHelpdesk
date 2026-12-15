@@ -12,6 +12,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba)
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
+- Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
+  sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP o los resources.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
 
@@ -41,6 +43,13 @@ mcp_server/
   recursos/       # Textos de los resources (text/markdown):
     politica_reembolsos.md # andina://politica-reembolsos (solo reglas que el código aplica hoy)
     faqs.md       # andina://faqs (preguntas frecuentes; no prometer nada que el sistema no haga)
+tests/
+  conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos; vigila andina.db
+  test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
+  test_tipos_error.py      # validacion, no_encontrado, regla_negocio, transitorio, interno; vacío no es error
+  test_servidor_mcp.py     # Cliente MCP por stdio: herramientas, resources y URI desconocida
+  test_politica_codigo.py  # El .md de la política coincide con el código; descripciones sin cifras
+pytest.ini        # testpaths = tests, pythonpath = .
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal

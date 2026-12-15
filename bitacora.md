@@ -123,6 +123,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 33 | 2026-12-15 | 2 | 💥 | Un error de programación disfrazado de "validacion" |
 | 34 | 2026-12-15 | 2 | 🏛️ | Resources de solo lectura: política y preguntas frecuentes |
 | 35 | 2026-12-15 | 2 | 💥 | La tercera puerta |
+| 36 | 2026-12-15 | 2 | 🏛️ | Pruebas automáticas sin API y sin tocar andina.db |
 
 ---
 
@@ -1322,3 +1323,63 @@ de datos con servidor (por ejemplo, PostgreSQL).
 trabajo es no escribir en `andina.db` desde la terminal: los reembolsos se hacen por las herramientas.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+
+
+---
+
+## 36. 🏛️ Pruebas automáticas sin API y sin tocar andina.db
+
+**Contexto:** parte 2.5a de la Fase 2. Hasta ahora las comprobaciones (#31 a #34) se hacían con scripts sueltos fuera
+del proyecto. Ahora son **pruebas automáticas** del proyecto, con `pytest`, que se corren con un comando:
+
+```
+python -m pytest
+```
+
+No llaman a la API de Claude (no necesitan `ANTHROPIC_API_KEY`) y **nunca** tocan `andina.db`.
+
+**Cómo se aísla la base, sin cambiar la app:**
+- `scripts/seed.py` ya tenía `sembrar(ruta)`. En `tests/conftest.py`, un fixture `autouse` crea para **cada prueba**
+  una base temporal (`tmp_path / "prueba.db"`) y la siembra con los mismos datos de prueba.
+- `herramientas.py` ya elegía sus repositorios en `_repo_pedidos` y `_repo_reembolsos` (#12). El fixture los
+  reemplaza con `monkeypatch` por repositorios que apuntan a la base temporal. Al terminar la prueba, pytest restaura
+  los originales.
+- **Red de seguridad:** otro fixture, de toda la sesión, guarda la fecha de modificación y el tamaño de `andina.db`
+  al empezar y los compara al terminar. Si alguna prueba la tocara, la corrida falla.
+- **Servidor MCP:** corre en otro proceso (stdio), así que el `monkeypatch` no le llega. Pero sus pruebas solo listan
+  herramientas y resources y leen los resources: nada de eso abre la base. Por eso no hizo falta cambiar `config.py`.
+  Si algún día se prueban llamadas a herramientas por MCP, habrá que poder elegir la ruta de la base (por ejemplo,
+  con una variable de entorno en `config.py`).
+
+**Qué cubre (25 pruebas):**
+
+| Archivo | Qué prueba |
+|---|---|
+| `test_reglas_reembolso.py` | Pedido no entregado → bloqueado. Límite: `PED-0005` (1.500.000, sin reembolsos) acepta 800.000 y bloquea 800.001. `PED-0008` acepta +300.000 y bloquea +1. No más que el total (`PED-0001` por 410.001). Motivo vacío o con espacios. En cada caso se revisa que la tabla `reembolsos` cambió solo cuando debía. |
+| `test_tipos_error.py` | `validacion` (fecha, dato desconocido, estado inválido, obligatorio faltante), `no_encontrado`, `regla_negocio`, `transitorio` (base inexistente, `reintentable: true`), `interno` (un ejecutor simulado con un bug: mensaje genérico y traceback en el registro). Un resultado vacío no es error. |
+| `test_servidor_mcp.py` | Cliente MCP real por stdio: lista las 4 herramientas y los 2 resources, lee cada resource (idéntico a su `.md`), una URI desconocida da error con `tipo: no_encontrado`. |
+| `test_politica_codigo.py` | El monto de `politica_reembolsos.md` es igual a `LIMITE_REEMBOLSO_SIN_SUPERVISOR`, y no menciona otros montos. Las descripciones de los resources no tienen dígitos (#34). |
+
+**Decisiones y alternativas:**
+
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| Base temporal nueva por prueba | Una base para toda la corrida | Cada prueba empieza igual. Si una registra un reembolso, no cambia el resultado de otra. Sembrar es rápido (toda la corrida tarda unos 5 s). |
+| Reemplazar los repositorios con `monkeypatch` | Una variable de entorno para la ruta de la base | No cambia la app. El punto de cambio ya existía (`_repo_pedidos`, `_repo_reembolsos`). |
+| Para el borde del límite, `PED-0005` | `PED-0007` (total exacto 800.000) | En `PED-0007`, 800.001 se bloquearía por superar el **total**, no por el límite. En `PED-0005` el total no interfiere, así que la prueba mide la regla correcta. |
+| `asyncio.run` y una sesión MCP por archivo | Un plugin de pytest para pruebas async | Sin dependencias nuevas, y el servidor arranca una sola vez. |
+
+**Cómo se comprobó que las pruebas sirven:** se subió el límite a 900.000 en el código, sin tocar la política.
+Fallaron 3 pruebas: las dos de política ≡ código y la de `PED-0008` (con 900.000, el +1 ya no se bloqueaba). Se volvió
+a 800.000 y pasaron las 25. `andina.db` no cambió (misma fecha y tamaño).
+
+**Qué se aprendió:** las pruebas del borde usan la constante (`LIMITE`, `LIMITE + 1`): comprueban que la regla
+**funciona** con el valor que tenga, pero no que el valor sea el correcto. Eso lo vigilan otras pruebas: la de
+política ≡ código y la de `PED-0008`, que usa cifras fijas. Cada prueba cuida una cosa distinta, y juntas avisan si
+el código, el texto o los datos se separan.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- En efecto, se ha instalado una nueva dependencia pytest para hacer pruebas por codigo. Es importante tener presente que el comando para correr estas pruebas (por lo menos en la terminal de vscode) es:
+  - python -m pytest -v
+- Con este comando se corren las pruebas y pasan todas. Un experimento que se hizo fue cambiar 800000 por 900000 en politica_reembolsos.md y al volver a correr las pruebas, este falla en la prueba 'test_la_politica_no_menciona_otros_montos' lo que indica la correcta estructura de los tests.
+- Como dato importante, no se esta tocando la db.
