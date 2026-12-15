@@ -601,6 +601,7 @@ algo. Se complementan: la skill lleva a Claude Code a los archivos, y los archiv
 - En el proceso de entender que es una skill y como funciona, es la manera de estandarizar instrucciones (con sus respectivos nombres y descripciones) para que el agente opere de una determinada tarea ante una necesidad (segun la instruccion) o ya sea que el usuario pida explicitamente su uso con /nombre.
 - Se asemeja a una regla en tanto le da al agente las herramientas/guias para trabajar, pero se diferencian en que la skill es llamada cuando el usuario la llama o su descripcion indica que es necesario su uso; por otro lado, una regla opera unicamente cuando el agente tiene que trabajar sobre una ruta particular.
 - Una skill trabaja con argumentos de entrada, lo cual son los insumos que este necesita para trabajar.
+- El uso de una skill no limita la instruccion dada en las reglas, de hecho, pueden operar juntas, para el caso, al crear una nueva skill, no solo se consultan las instrucciones de la skill, sino que al llegar a trabajar con herramientos.py, tambien carga y trabaja con las reglas de asistente.md.
 
 ---
 
@@ -625,6 +626,6 @@ identidad que ya tienen las otras herramientas (pendiente para la Fase 3, cuando
 **Concepto para aprender:** devolver los estados con 0 evita que Claude tenga que deducir que "no aparece"
 significa "ninguno". Cuanto menos tenga que inferir el modelo, menos se equivoca.
 
-- Se crea esta skill con el comando '/nuevo-tool contar_pedidos_por_estado "Cuenta cuántos pedidos hay en cada estado"'. Esta es la informacion necesaria para que el agente pueda trabajar con esta skill.
+- Se crea esta skill con el comando '/nueva-herramienta contar_pedidos_por_estado "Cuenta cuántos pedidos hay en cada estado"'. Esta es la informacion necesaria para que el agente pueda trabajar con esta skill.
 - Esta es una skill puesto que es una instruccion que se usa solo en los momentos que yo como usuario deseo que el agente cree de manera autonoma una herramienta bajo los lineamientos dados.
-- La skill esta bien construida con sus restricciones puesto que al ingresarle '/nuevo-tool "contar pedidos" "prueba"' al agente, este rechaza el comando puesto que el nombre incumple las restricciones listadas en el .md.
+- La skill esta bien construida con sus restricciones puesto que al ingresarle '/nueva-herramienta "contar pedidos" "prueba"' al agente, este rechaza el comando puesto que el nombre incumple las restricciones listadas en el .md.
