@@ -98,6 +98,7 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 | 17 | 2026-12-14 | 0 | 💡 | Nombres de herramientas válidos |
 | 18 | 2026-12-14 | 1 | 🏛️ | Reglas de Claude Code por carpeta |
 | 19 | 2026-12-14 | 1 | 🏛️ | Campos para reglas futuras de devolución |
+| 20 | 2026-12-14 | 1 | 🏛️ | Reembolsos visibles en el detalle del pedido |
 
 ---
 
@@ -523,3 +524,34 @@ en el razonamiento del modelo, justo lo que se evita desde la #9. Conviene proba
 **Concepto para aprender:** preparar los datos antes que las reglas permite sembrar y revisar casos de prueba sin
 cambiar todavía el comportamiento. Los `CHECK` de la base protegen la *consistencia* de los datos; las reglas de
 negocio siguen en el código.
+
+- Hice la prueba sobre la devolucion de un producto retornable: 'Quiero que me reembolsen la funda personalizada del PED-0009, no me gustó'. El asistente identifica que dos de los productos no son reembolsables y ofrece retornar solo el que tiene permitido el reembolso. De momento es una restriccion que solo vive por el procesamiento del modelo con la informacion disponible.
+---
+
+## 20. 🏛️ Reembolsos visibles en el detalle del pedido
+
+**Contexto:** cuando un cliente preguntaba cuánto le quedaba por reembolsar, Claude no tenía cómo saberlo:
+`obtener_detalle_pedido` no mostraba los reembolsos previos. Solo `_validar_reglas_reembolso` los consultaba,
+al momento de procesar uno.
+
+**Decisión:**
+- El detalle del pedido ahora incluye `"reembolsos"` (monto, motivo y fecha de cada uno) y `"total_reembolsado"`.
+- El total se calcula en una sola función, `_total_reembolsado`, que usan el detalle y las reglas de reembolso.
+- Las reglas no cambiaron: solo dejaron de calcular la suma por su cuenta.
+
+**Alternativas:** calcular la suma directamente en el detalle (es una línea, pero quedaría el mismo cálculo en dos
+lugares), o crear una herramienta aparte, `consultar_reembolsos` (más herramientas para que Claude elija, cuando el
+dato pertenece al detalle del pedido).
+
+**Por qué no duplicar el cálculo:** si mañana cambia la forma de sumar (por ejemplo, para no contar reembolsos
+anulados) y solo se ajusta uno de los dos lugares, Claude le diría al cliente "te quedan 300.000 por reembolsar" y la
+regla bloquearía un monto menor. El cliente recibiría una promesa que el sistema no cumple.
+
+**Prueba:** sobre una copia de la base, PED-0008 mostró su reembolso previo de 500.000. Luego, un reembolso de
+300.000 pasó y uno de 100.000 quedó bloqueado por supervisor; el detalle mostró entonces un total de 800.000, la
+misma cifra con la que la regla bloqueó.
+
+**Concepto para aprender:** lo que Claude *ve* y lo que el código *valida* deben salir de la misma fuente. Si no,
+el asistente puede contradecir a las reglas aunque cada parte, por separado, funcione bien.
+
+- Se hace la prueba con el chat: primero se consulta de un pedido con un reembolso realizado: '¿Cuánto me han reembolsado del pedido PED-0008?'. Debe responder 500.000, sin intentar ningún reembolso. Luego se solicita un reembolso adicional sobre ese pedido: 'Quiero que me reembolsen otros 400.000 del PED-0008'. Lo que ocurre es que el asistente inicialmente pide la razon, para identificar y procesar el reembolso, pero en cuanto lo realiza salta el bloqueo indicado en el monto en el codigo.

@@ -64,7 +64,8 @@ DEFINICIONES: list[dict[str, Any]] = [
         "description": (
             "Devuelve el detalle completo de un pedido: cliente y contacto, productos (indicando si cada uno "
             "es retornable), total, método de pago, dirección de envío, número de guía, fecha de entrega "
-            "estimada y fecha real de entrega (null si aún no se ha entregado). "
+            "estimada, fecha real de entrega (null si aún no se ha entregado), los reembolsos ya hechos "
+            "(monto, motivo y fecha de cada uno) y el total reembolsado. "
             "Úsala cuando se conoce el número exacto del pedido (ej. PED-0002)."
         ),
         "input_schema": {
@@ -134,7 +135,15 @@ def _obtener_detalle_pedido(numero: str) -> dict:
     pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
     if pedido is None:
         raise ErrorHerramienta(f"No existe un pedido con número '{numero}'.")
-    return _detalle(pedido)
+    reembolsos = _repo_reembolsos.obtener_por_pedido(pedido.numero)
+    return {
+        **_detalle(pedido),
+        "reembolsos": [
+            {"monto": str(r.monto), "motivo": r.motivo, "fecha": r.fecha.isoformat(timespec="seconds")}
+            for r in reembolsos
+        ],
+        "total_reembolsado": str(_total_reembolsado(reembolsos)),
+    }
 
 
 def _procesar_reembolso(numero: str, monto, motivo: str) -> dict:
@@ -174,9 +183,7 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
             f"el pedido {pedido.numero} está '{pedido.estado.value}'."
         )
 
-    ya_reembolsado = sum(
-        (r.monto for r in _repo_reembolsos.obtener_por_pedido(pedido.numero)), Decimal("0")
-    )
+    ya_reembolsado = _total_reembolsado(_repo_reembolsos.obtener_por_pedido(pedido.numero))
     disponible = pedido.total - ya_reembolsado
     if monto > disponible:
         raise ReglaBloqueada(
@@ -193,6 +200,11 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
             f"sumaría {ya_reembolsado + monto} COP con este monto, "
             f"todavía se puede reembolsar sin supervisor {sin_supervisor} COP."
         )
+
+
+def _total_reembolsado(reembolsos: list[Reembolso]) -> Decimal:
+    """Suma de los reembolsos de un pedido. La usan el detalle y las reglas, para que siempre coincidan."""
+    return sum((r.monto for r in reembolsos), Decimal("0"))
 
 
 _EJECUTORES: dict[str, Callable[..., dict]] = {
