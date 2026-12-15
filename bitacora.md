@@ -1304,6 +1304,20 @@ terminal es una forma más.
 - Quedó anotado como pendiente de seguridad de la Fase 3 en `CLAUDE.md` (sección "Convenciones", junto a la regla
   de negocio en código).
 
+**Límite de esa solución: solo frena a Claude Code.** El `deny` y el hook son configuración de Claude Code. No frenan
+a otro programa ni a otra persona con acceso al archivo `andina.db`. En un sistema real, la protección de fondo está
+en **la propia base de datos**:
+- un **usuario de solo lectura** para quien no deba escribir;
+- un **servicio** que sea el único autorizado a escribir (aquí sería el que pasa por `herramientas.py`).
+
+Es otra capa de **defensa en profundidad**: cada capa (reglas en código, permisos de Claude Code, base de datos)
+frena lo que las otras no ven.
+
+Matiz para Andina: **SQLite no tiene usuarios ni permisos propios**. Quien puede abrir el archivo puede escribir en
+él. Con SQLite, lo más cercano es controlar los permisos del archivo en el sistema operativo, o abrir la conexión en
+modo solo lectura (`mode=ro`) donde no se deba escribir. Los usuarios de solo lectura de verdad llegan con una base
+de datos con servidor (por ejemplo, PostgreSQL).
+
 **Mientras tanto:** es aceptable porque todo es local y `andina.db` se regenera con `scripts/seed.py`. La regla de
 trabajo es no escribir en `andina.db` desde la terminal: los reembolsos se hacen por las herramientas.
 
