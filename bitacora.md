@@ -99,6 +99,8 @@ Por qué importa: este tipo de hueco, una regla que se esquiva partiendo la acci
 | 18 | 2026-12-14 | 1 | 🏛️ | Reglas de Claude Code por carpeta |
 | 19 | 2026-12-14 | 1 | 🏛️ | Campos para reglas futuras de devolución |
 | 20 | 2026-12-14 | 1 | 🏛️ | Reembolsos visibles en el detalle del pedido |
+| 21 | 2026-12-14 | 1 | 🏛️ | Skill /nueva-herramienta |
+| 22 | 2026-12-14 | 1 | 🧪 | Herramienta contar_pedidos_por_estado |
 
 ---
 
@@ -562,3 +564,67 @@ el asistente puede contradecir a las reglas aunque cada parte, por separado, fun
 `disponible_sin_supervisor`, calculado con la misma función que usa la regla. Así Claude podría avisar al cliente antes de intentar. La regla en código seguiría siendo la que protege. Queda para la Fase 3.
 
 **Concepto:** Claude solo sabe lo que el código le cuenta, incluidos los límites del negocio.
+
+---
+
+## 21. 🏛️ Skill /nueva-herramienta
+
+**Contexto:** para agregar una herramienta al asistente hay que tocar varios lugares (`DEFINICIONES`, `_EJECUTORES`,
+a veces los repositorios, y la bitácora) y es fácil olvidar alguno.
+
+**Decisión:** crear la skill `.claude/skills/nueva-herramienta/SKILL.md`, que se invoca con
+`/nueva-herramienta [nombre] [qué hace]` y guía el proceso en 8 pasos. Entre ellos:
+- valida el nombre antes de tocar archivos;
+- exige que la descripción diga cuándo usar la herramienta en lugar de otra parecida;
+- si la herramienta cambia datos, se detiene a preguntar por las reglas de negocio.
+
+Lleva `disable-model-invocation: true`, así que solo el usuario puede activarla: Claude Code no la usará por su
+cuenta cuando crea que hace falta una herramienta. Se iba a llamar `nuevo-tool`, pero se cambió a
+`nueva-herramienta` para cumplir la regla de nombres en español de `CLAUDE.md`.
+
+**Tres formas de darle instrucciones a Claude Code:**
+
+| | Cuándo se carga | Para qué sirve |
+|---|---|---|
+| `CLAUDE.md` | Siempre, al iniciar la sesión | Lo que aplica a todo el proyecto |
+| Regla con `paths` | Al leer un archivo que coincide | Lo que aplica a una carpeta |
+| Skill | Al invocarla (`/nombre`) o, si se permite, cuando Claude la considera útil | Un procedimiento de varios pasos |
+
+**Por qué la skill no repite las reglas:** al leer `asistente/herramientas.py` (paso 2) se carga sola
+`.claude/rules/asistente.md`. Repetir su contenido haría que, con el tiempo, las dos copias digan cosas distintas.
+La única excepción es la validación del nombre: ocurre antes de abrir `asistente/`, cuando la regla todavía no
+está cargada.
+
+**Concepto para aprender:** una regla dice *cómo debe ser* el código; una skill dice *qué pasos seguir* para hacer
+algo. Se complementan: la skill lleva a Claude Code a los archivos, y los archivos cargan las reglas.
+
+- En el proceso de entender que es una skill y como funciona, es la manera de estandarizar instrucciones (con sus respectivos nombres y descripciones) para que el agente opere de una determinada tarea ante una necesidad (segun la instruccion) o ya sea que el usuario pida explicitamente su uso con /nombre.
+- Se asemeja a una regla en tanto le da al agente las herramientas/guias para trabajar, pero se diferencian en que la skill es llamada cuando el usuario la llama o su descripcion indica que es necesario su uso; por otro lado, una regla opera unicamente cuando el agente tiene que trabajar sobre una ruta particular.
+- Una skill trabaja con argumentos de entrada, lo cual son los insumos que este necesita para trabajar.
+
+---
+
+## 22. 🧪 Herramienta contar_pedidos_por_estado
+
+**Contexto:** primera herramienta creada con la skill `/nueva-herramienta`. Si el cliente pregunta "¿cuántos pedidos
+tengo pendientes?", Claude tenía que usar `buscar_pedidos` y contar la lista él mismo.
+
+**Decisión:** nueva herramienta de solo lectura `contar_pedidos_por_estado(texto, desde, hasta)` que devuelve
+`{"total": N, "por_estado": {...}}`, con **todos** los estados aunque tengan 0. Reutiliza `consultar_pedidos`
+del servicio con el mismo filtro `texto` que `buscar_pedidos`, así que no hizo falta un método nuevo en los
+repositorios. La descripción de `buscar_pedidos` ahora remite a la nueva para los conteos.
+
+**Alternativas:**
+- Dejar que Claude cuente con `buscar_pedidos`: funciona, pero gasta más tokens y un modelo pequeño puede contar mal.
+- Un método `contar_por_estado` en el repositorio (con `GROUP BY` en SQL): más eficiente, pero obliga a tocar la
+  interfaz y las dos implementaciones. Con pocos pedidos no se justifica.
+
+**Qué se descubrió:** sin `texto`, la herramienta cuenta los pedidos de **toda la tienda**. Es el mismo hueco de
+identidad que ya tienen las otras herramientas (pendiente para la Fase 3, cuando se use el `cliente_id` de la sesión).
+
+**Concepto para aprender:** devolver los estados con 0 evita que Claude tenga que deducir que "no aparece"
+significa "ninguno". Cuanto menos tenga que inferir el modelo, menos se equivoca.
+
+- Se crea esta skill con el comando '/nuevo-tool contar_pedidos_por_estado "Cuenta cuántos pedidos hay en cada estado"'. Esta es la informacion necesaria para que el agente pueda trabajar con esta skill.
+- Esta es una skill puesto que es una instruccion que se usa solo en los momentos que yo como usuario deseo que el agente cree de manera autonoma una herramienta bajo los lineamientos dados.
+- La skill esta bien construida con sus restricciones puesto que al ingresarle '/nuevo-tool "contar pedidos" "prueba"' al agente, este rechaza el comando puesto que el nombre incumple las restricciones listadas en el .md.

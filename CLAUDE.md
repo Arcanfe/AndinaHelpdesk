@@ -25,6 +25,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 
 ```
 .claude/rules/    # Reglas para Claude Code que se cargan según la carpeta
+.claude/skills/   # Skills de Claude Code (ej. /nueva-herramienta)
 pedidos/
   modelos.py      # Cliente, Pedido, ItemPedido, EstadoPedido
   repositorio.py  # RepositorioPedidos (interfaz) + implementación en memoria con datos de ejemplo
@@ -81,7 +82,7 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 | Fase | Alcance | Estado |
 |------|---------|--------|
 | 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | ✅ Terminada |
-| 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/`, comando `/nuevo-tool`, una skill) | 🔄 En curso |
+| 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skill `/nueva-herramienta`) | 🔄 En curso |
 | 2+ | Por definir por el usuario | ⏳ |
 
 ## Decisiones tomadas

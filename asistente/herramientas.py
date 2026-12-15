@@ -39,7 +39,8 @@ DEFINICIONES: list[dict[str, Any]] = [
             "(número, fecha, cliente, estado, total). Úsala cuando el cliente quiere ver sus "
             "pedidos y da un dato para ubicarlos (nombre, email, teléfono o parte del número de "
             "pedido). Envía siempre ese dato en 'texto'; el estado y el rango de fechas son "
-            "opcionales y sirven para acotar el resultado."
+            "opcionales y sirven para acotar el resultado. Si el cliente solo quiere saber cuántos "
+            "pedidos tiene en cada estado, usa contar_pedidos_por_estado."
         ),
         "input_schema": {
             "type": "object",
@@ -74,6 +75,29 @@ DEFINICIONES: list[dict[str, Any]] = [
                 "numero": {"type": "string", "description": "Número del pedido, ej. PED-0002."},
             },
             "required": ["numero"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "contar_pedidos_por_estado",
+        "description": (
+            "Cuenta cuántos pedidos hay en cada estado (pendiente, pagado, enviado, entregado, cancelado, "
+            "devuelto) y devuelve el conteo por estado, incluidos los que tienen 0, y el total. "
+            "Úsala cuando el cliente pregunta cuántos pedidos tiene o cuántos hay en cierto estado "
+            "(ej. '¿cuántos pedidos tengo pendientes?'). No devuelve los pedidos: para verlos usa "
+            "buscar_pedidos, y para el detalle de uno usa obtener_detalle_pedido. Envía siempre en 'texto' "
+            "el dato del cliente (nombre, email o teléfono); el rango de fechas es opcional."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "texto": {
+                    "type": "string",
+                    "description": "Dato del cliente (parcial, sin distinguir mayúsculas): nombre, email, teléfono o parte del número de pedido.",
+                },
+                "desde": {"type": "string", "description": "Fecha inicial inclusiva, formato YYYY-MM-DD."},
+                "hasta": {"type": "string", "description": "Fecha final inclusiva, formato YYYY-MM-DD."},
+            },
             "additionalProperties": False,
         },
     },
@@ -129,6 +153,19 @@ def _buscar_pedidos(texto=None, estado=None, desde=None, hasta=None) -> dict:
         repositorio=_repo_pedidos,
     )
     return {"cantidad": len(pedidos), "pedidos": [_resumen(p) for p in pedidos]}
+
+
+def _contar_pedidos_por_estado(texto=None, desde=None, hasta=None) -> dict:
+    pedidos = consultar_pedidos(
+        texto=texto,
+        desde=_fecha(desde, "desde"),
+        hasta=_fecha(hasta, "hasta"),
+        repositorio=_repo_pedidos,
+    )
+    conteo = {e.value: 0 for e in EstadoPedido}
+    for p in pedidos:
+        conteo[p.estado.value] += 1
+    return {"total": len(pedidos), "por_estado": conteo}
 
 
 def _obtener_detalle_pedido(numero: str) -> dict:
@@ -210,6 +247,7 @@ def _total_reembolsado(reembolsos: list[Reembolso]) -> Decimal:
 _EJECUTORES: dict[str, Callable[..., dict]] = {
     "buscar_pedidos": _buscar_pedidos,
     "obtener_detalle_pedido": _obtener_detalle_pedido,
+    "contar_pedidos_por_estado": _contar_pedidos_por_estado,
     "procesar_reembolso": _procesar_reembolso,
 }
 
