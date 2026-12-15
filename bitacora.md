@@ -659,4 +659,7 @@ código va con freno de mano (solo el usuario la invoca). Una que solo lee puede
 herramientas limitadas para que no pueda hacer más de lo que promete.
 
 - El hecho de usar context: fork de manera practica y directa ('/revisar-herramienta contar_pedidos_por_estado'), lleva a que en la terminal (cuando esta actuando el agente bajo esta skill), aparezca un mensaje 'Running in the background as @revisar-herramienta'. Adicional, en efecto, al final solo llega el resultado y conclusiones de lo que revisa el agente.
+- Para el caso de contar_pedidos_por_estado, los hallazgos son: 6 ✅ · 6 ⚠️  · 0 ❌
 - Por otro lado, el hecho de indicar para que el agente decida por su cuenta el usar esta skill, lleva a que detecte de manera autonoma que debe usar esta guia para actuar. Para un mensaje/solicitud como '¿Puedes revisar si procesar_reembolso cumple las convenciones del proyecto?', en la terminal, claude code indica su uso como 'La revisión de procesar_reembolso ya empezó en segundo plano con el skill /revisar-herramienta'.
+-  Para el caso de procesar_reembolso, los hallazgos son: 9 ✅ · 7 ⚠️  (2 ya conocidos) · 1 ❌. Con la mencion:
+   - ❌ La descripción está incompleta (asistente/herramientas.py:106-109). No dice qué devuelve la herramienta ni nombra ninguna otra. Arreglo propuesto: agregar qué devuelve y pedir que antes se use obtener_detalle_pedido para ver el estado, el total y lo ya reembolsado.
