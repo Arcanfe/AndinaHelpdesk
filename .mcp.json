@@ -2,7 +2,7 @@
   "mcpServers": {
     "andina": {
       "type": "stdio",
-      "command": "python",
+      "command": "${ANDINA_PYTHON:-python}",
       "args": ["-m", "mcp_server"]
     }
   }

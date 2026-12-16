@@ -127,6 +127,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 37 | 2026-12-15 | 2 | 🏛️ | Evaluación de selección de herramientas |
 | 38 | 2026-12-15 | 2 | 🧪 | Experimento: descripciones que se solapan |
 | 39 | 2026-12-15 | 2 | 🧪 | Experimento: nombre vago con descripción buena |
+| 40 | 2026-12-15 | 2 | 💥 | Qué Python arranca el servidor MCP: ANDINA_PYTHON |
 
 ---
 
@@ -1618,3 +1619,27 @@ este experimento, fallan las 3 pruebas nuevas, una por cada lugar desalineado, m
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Se demuestra en efecto que el nombre puede dar una referencia, pero lo que mas aprecia el modelo es una buena descripcion para saber que herramientas usar, como y cuando.
+
+---
+
+## 40. 💥 Qué Python arranca el servidor MCP: ANDINA_PYTHON
+
+**El problema:** era el riesgo de portabilidad anotado en #28. `.mcp.json` ejecutaba `"command": "python"`, es decir,
+el primer `python` del `PATH`. Si en otro computador, o con un entorno virtual, ese no es el Python que tiene
+instaladas las dependencias, el servidor falla al arrancar. En `/mcp` aparece `andina` como fallido, con
+`No module named mcp`.
+
+**La solución:** `"command": "${ANDINA_PYTHON:-python}"`. Claude Code expande variables de entorno en `.mcp.json`, y
+`:-python` es el valor por defecto:
+- si `ANDINA_PYTHON` no está definida, se usa `python`, igual que antes (para este computador nada cambia);
+- si está definida, se usa ese intérprete, sin editar el archivo.
+
+La variable debe definirse **antes de abrir Claude Code**. El ejemplo para Windows y Mac/Linux, y cómo reconocer el
+problema, quedaron en `CLAUDE.md` (sección "Stack y ejecución", servidor MCP).
+
+**Alternativa descartada:** escribir la ruta fija del intérprete en `.mcp.json` (por ejemplo,
+`C:\Users\...\python.exe`). Funciona en un solo computador. Además, el archivo va a git, así que cada persona lo
+"arreglaría" para su máquina y se lo rompería a las demás. La variable deja el archivo igual para todos y cada uno
+pone su ruta fuera de él. Es la misma idea de "sin secretos ni rutas personales en `.mcp.json`" de la Fase 2.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

@@ -20,6 +20,17 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   de las herramientas.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
+  - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
+    no está definida, usa el `python` del `PATH` (como siempre). Si está definida, usa ese intérprete. Sirve cuando
+    las dependencias (`requirements.txt`) están instaladas en un Python que no es el primero del `PATH`, por ejemplo
+    un entorno virtual.
+  - Ejemplo en Windows (PowerShell): `$env:ANDINA_PYTHON = "C:\ruta\al\proyecto\.venv\Scripts\python.exe"`
+  - Ejemplo en Mac/Linux: `export ANDINA_PYTHON="/ruta/al/proyecto/.venv/bin/python"`
+  - Debe definirse **antes de abrir Claude Code**, en la misma terminal (o de forma permanente en el sistema):
+    Claude Code lee la variable al arrancar el servidor.
+  - **Cómo reconocer el problema:** si `/mcp` muestra `andina` como fallido y el error dice `No module named mcp`
+    (o `No module named ...` de otra dependencia), Claude Code está usando un Python sin las dependencias. Se arregla
+    definiendo `ANDINA_PYTHON` con el Python correcto, o instalando `requirements.txt` en el Python del `PATH`.
 
 ## Estructura
 
