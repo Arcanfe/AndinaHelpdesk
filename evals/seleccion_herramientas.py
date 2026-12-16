@@ -90,6 +90,9 @@ def imprimir_tabla(filas: list[list[str]]) -> None:
 
 
 def main() -> int:
+    # En Windows, con la salida redirigida, Python usa cp1252 y no puede imprimir ✓ (bitácora #44).
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Evalúa qué herramienta elige Claude en cada caso.")
     parser.add_argument("--repeticiones", type=int, default=3, help="intentos por caso (por defecto 3)")
     args = parser.parse_args()

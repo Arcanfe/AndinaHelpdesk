@@ -1976,7 +1976,9 @@ le dice a Claude que no afirme haber escalado nada.
   pendiente en `CLAUDE.md`. La alternativa sería fechas relativas a hoy al sembrar.
 - **La evaluación se cayó al imprimir, no al evaluar.** Con la salida redirigida, Python en Windows usa cp1252, que
   no tiene el carácter ✓. Las 45 llamadas ya se habían hecho y el resultado se perdió. Se volvió a correr con
-  `PYTHONIOENCODING=utf-8` (sin tocar el código). Es el mismo problema de codificación que el hook evitó en #43.
+  `PYTHONIOENCODING=utf-8`. Después se corrigió en el script: `main()` configura stdout y stderr en UTF-8
+  (`sys.stdout.reconfigure(encoding="utf-8")`), así que ya no hace falta la variable. Es el mismo problema de
+  codificación que el hook evitó en #43.
 - **Evaluación:** 45/45 = 100 % (meta 90 %). Las descripciones nuevas, que mencionan `disponible_sin_supervisor`,
   el plazo y los retornables sin cifras, no empeoraron la selección.
 
@@ -1993,3 +1995,4 @@ le dice a Claude que no afirme haber escalado nada.
 - Ante los cambios y nuevas restricciones, he podido comprobar que tanto el chat, como las pruebas de codigo como los evals cumplen y respetan correctamente estas nuevas restricciones. Aparte de las pruebas fijas (en los archivos de test y en los evals), el uso de claude code para probar las nuevas validaciones, se comprueba que:
   - Reembolsa 50.000 del PED-0010 porque el parlante falló -> 'No procesé el reembolso porque el PED-0010 está fuera del plazo de 30 días.'
   - Reembolsa 90.000 del PED-0009 -> Lo permite
+- Es util tener presente que la fecha fija es de mucha utilidad para validar las fechas de los demas registros de pedidos.
