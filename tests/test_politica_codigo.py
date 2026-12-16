@@ -9,10 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from asistente.herramientas import LIMITE_REEMBOLSO_SIN_SUPERVISOR
+from asistente.herramientas import LIMITE_REEMBOLSO_SIN_SUPERVISOR, PLAZO_REEMBOLSO_DIAS
 from mcp_server.servidor import CARPETA_RECURSOS, RECURSOS
 
 POLITICA = Path(CARPETA_RECURSOS) / "politica_reembolsos.md"
+FAQS = Path(CARPETA_RECURSOS) / "faqs.md"
+
+
+def plazos_en_texto(texto: str) -> set[int]:
+    """Plazos escritos como '30 días'."""
+    return {int(n) for n in re.findall(r"\b(\d+)\s+días\b", texto)}
 
 
 def montos_en_texto(texto: str) -> set[Decimal]:
@@ -31,6 +37,20 @@ def test_la_politica_no_menciona_otros_montos():
     # Si aparece otra cifra, o es una regla que el código no aplica o es un límite desactualizado.
     montos = montos_en_texto(POLITICA.read_text(encoding="utf-8"))
     assert montos == {LIMITE_REEMBOLSO_SIN_SUPERVISOR}
+
+
+def test_el_plazo_de_la_politica_es_el_del_codigo():
+    plazos = plazos_en_texto(POLITICA.read_text(encoding="utf-8"))
+    assert PLAZO_REEMBOLSO_DIAS in plazos, (
+        f"politica_reembolsos.md menciona los plazos {sorted(plazos)} días, pero el código usa {PLAZO_REEMBOLSO_DIAS}."
+    )
+
+
+@pytest.mark.parametrize("documento", [POLITICA, FAQS], ids=lambda p: p.name)
+def test_los_documentos_no_mencionan_otros_plazos(documento):
+    # Otro "N días" sería una regla que el código no aplica o un plazo desactualizado.
+    plazos = plazos_en_texto(documento.read_text(encoding="utf-8"))
+    assert plazos <= {PLAZO_REEMBOLSO_DIAS}, f"{documento.name} menciona {sorted(plazos)} días."
 
 
 @pytest.mark.parametrize("uri", list(RECURSOS))

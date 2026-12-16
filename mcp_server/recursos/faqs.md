@@ -23,14 +23,22 @@ llegado, con el número de guía puedes hacerle seguimiento con la transportador
 ## ¿Cómo pido un reembolso?
 
 Indica el número del pedido, el monto que quieres que se te reembolse y el motivo. El reembolso se registra si
-cumple la política de reembolsos: el pedido debe estar entregado, el monto no puede superar lo que queda por
-reembolsar del pedido y el motivo es obligatorio.
+cumple la política de reembolsos: el pedido debe estar entregado, la solicitud debe hacerse dentro de los 30 días
+siguientes a la entrega, solo se reembolsa el valor de los productos retornables, el monto no puede superar lo que
+queda por reembolsar del pedido y el motivo es obligatorio. En el detalle de tu pedido puedes ver cuánto se puede
+reembolsar todavía.
 
 ## ¿Por qué no se pudo procesar mi reembolso?
 
-Porque alguna regla de la política lo impide; por ejemplo, el pedido todavía no se ha entregado o el monto supera
-lo que queda por reembolsar. En ese caso no se registra nada y se te informa el motivo. Cuando aplica, se te indica
-cuánto ya se reembolsó y cuánto todavía se puede reembolsar.
+Porque alguna regla de la política lo impide; por ejemplo, el pedido todavía no se ha entregado, ya pasó el plazo
+desde la entrega, el producto no es retornable o el monto supera lo que queda por reembolsar. En ese caso no se
+registra nada y se te informa el motivo. Cuando aplica, se te indica cuánto ya se reembolsó y cuánto todavía se
+puede reembolsar.
+
+## ¿Qué productos no se pueden reembolsar?
+
+Los productos no retornables, por ejemplo los personalizados o los de higiene personal. En el detalle del pedido se
+indica si cada producto es retornable. Por este canal no se reembolsan, aunque lleguen defectuosos.
 
 ## Mi reembolso necesita aprobación de un supervisor, ¿qué puedo hacer?
 

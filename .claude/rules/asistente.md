@@ -46,9 +46,15 @@ paths:
 
 ## Reembolsos: `procesar_reembolso(numero, monto, motivo)`
 
-- Las 3 reglas de negocio están en la sección "Reembolsos" de `CLAUDE.md`. Se implementan en
-  `_validar_reglas_reembolso` (`asistente/herramientas.py`) y se validan en ese mismo orden.
-- El límite de 800.000 COP es la constante `LIMITE_REEMBOLSO_SIN_SUPERVISOR`. Si se supera, se lanza `ReglaBloqueada`.
+- Las 5 reglas de negocio están en la sección "Reembolsos" de `CLAUDE.md`. Se implementan en
+  `_validar_reglas_reembolso` (`asistente/herramientas.py`) y se validan en ese mismo orden: entregado, plazo, total,
+  retornables, supervisor. Todas lanzan `ReglaBloqueada` con el motivo y, cuando aplica, cuánto queda disponible.
+- El límite de 800.000 COP es la constante `LIMITE_REEMBOLSO_SIN_SUPERVISOR`; el plazo es `PLAZO_REEMBOLSO_DIAS`.
+  Si cambia una, se actualiza `mcp_server/recursos/politica_reembolsos.md` (lo revisa `tests/test_politica_codigo.py`).
+- "Hoy" se obtiene **siempre** con `_hoy()`, nunca con `date.today()` directo: las pruebas lo reemplazan por una
+  fecha fija.
+- `_disponible_sin_supervisor` y las reglas comparten `_valor_retornable`, `_dias_desde_entrega` y las constantes:
+  si se agrega una regla, se agrega también ahí, para que el detalle nunca prometa algo que las reglas rechacen.
 - Además se valida: pedido existente, monto > 0 y motivo no vacío. El monto va en pesos enteros, sin centavos.
 - Los reembolsos se guardan en la tabla `reembolsos` mediante `RepositorioReembolsos`.
 - Registrar un reembolso **no** cambia el estado del pedido.

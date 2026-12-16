@@ -7,6 +7,7 @@ y aquí se reemplazan por unos que apuntan a la base temporal (pytest restaura l
 
 import json
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,10 @@ import config
 from asistente import herramientas
 from pedidos import RepositorioPedidosSQL, RepositorioReembolsosSQL
 from scripts.seed import sembrar
+
+# "Hoy" fijo para las reglas de plazo: las pruebas no dependen del día en que se corren.
+# Con esta fecha, los pedidos sembrados están dentro del plazo de reembolso salvo PED-0010 (47 días).
+HOY_PRUEBAS = date(2026, 12, 16)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -41,6 +46,7 @@ def bd(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(config, "RUTA_BD", ruta)
     monkeypatch.setattr(herramientas, "_repo_pedidos", RepositorioPedidosSQL(ruta))
     monkeypatch.setattr(herramientas, "_repo_reembolsos", RepositorioReembolsosSQL(ruta))
+    monkeypatch.setattr(herramientas, "_hoy", lambda: HOY_PRUEBAS)
     return ruta
 
 

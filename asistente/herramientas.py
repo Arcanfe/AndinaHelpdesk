@@ -27,6 +27,7 @@ from pedidos import (
 )
 
 LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
+PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todavía se permite
 
 # Registro de errores internos. Va a stderr: en el MCP, stdout es el canal del protocolo.
 log = logging.getLogger("asistente.herramientas")
@@ -34,6 +35,9 @@ log = logging.getLogger("asistente.herramientas")
 # De dónde salen los datos. Para usar los repositorios en memoria basta con cambiar estas dos líneas.
 _repo_pedidos: RepositorioPedidos = RepositorioPedidosSQL(config.RUTA_BD)
 _repo_reembolsos: RepositorioReembolsos = RepositorioReembolsosSQL(config.RUTA_BD)
+
+# Qué día es hoy para las reglas de plazo. Las pruebas la reemplazan por una fecha fija (tests/conftest.py).
+_hoy: Callable[[], date] = date.today
 
 DEFINICIONES: list[dict[str, Any]] = [
     {
@@ -70,7 +74,9 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Devuelve el detalle completo de un pedido: cliente y contacto, productos (indicando si cada uno "
             "es retornable), total, método de pago, dirección de envío, número de guía, fecha de entrega "
             "estimada, fecha real de entrega (null si aún no se ha entregado), los reembolsos ya hechos "
-            "(monto, motivo y fecha de cada uno) y el total reembolsado. "
+            "(monto, motivo y fecha de cada uno), el total reembolsado, el estado del reembolso "
+            "(estado_reembolso: ninguno, parcial o total) y cuánto se puede reembolsar todavía sin supervisor "
+            "(disponible_sin_supervisor, ya calculado con todas las reglas). "
             "Úsala cuando se conoce el número exacto del pedido (ej. PED-0002)."
         ),
         "input_schema": {
@@ -111,7 +117,9 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Registra un reembolso para un pedido y devuelve la confirmación: ok, mensaje, número del "
             "pedido, monto reembolsado, motivo y fecha del registro. Úsala solo cuando el cliente pida "
             "explícitamente reembolsar un pedido, indicando monto y motivo. Antes de usarla conviene "
-            "consultar obtener_detalle_pedido para ver el estado del pedido, su total y lo ya reembolsado. "
+            "consultar obtener_detalle_pedido para ver el estado del pedido, lo ya reembolsado y "
+            "disponible_sin_supervisor. Solo se reembolsan pedidos entregados, dentro del plazo desde la entrega "
+            "y hasta el valor de los productos retornables. "
             "Si una regla de negocio lo impide, devuelve un error que explica el motivo y no registra nada."
         ),
         "input_schema": {
@@ -273,13 +281,17 @@ def _obtener_detalle_pedido(numero: str) -> dict:
     if pedido is None:
         raise PedidoNoEncontrado(f"No existe un pedido con número '{numero}'.")
     reembolsos = _repo_reembolsos.obtener_por_pedido(pedido.numero)
+    ya_reembolsado = _total_reembolsado(reembolsos)
     return {
         **_detalle(pedido),
         "reembolsos": [
             {"monto": str(r.monto), "motivo": r.motivo, "fecha": r.fecha.isoformat(timespec="seconds")}
             for r in reembolsos
         ],
-        "total_reembolsado": str(_total_reembolsado(reembolsos)),
+        "total_reembolsado": str(ya_reembolsado),
+        # Calculados a partir de la tabla reembolsos; no se guardan en la base (bitácora #42 y #44).
+        "estado_reembolso": _estado_reembolso(pedido, ya_reembolsado),
+        "disponible_sin_supervisor": str(_disponible_sin_supervisor(pedido, ya_reembolsado)),
     }
 
 
@@ -320,12 +332,36 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
             f"el pedido {pedido.numero} está '{pedido.estado.value}'."
         )
 
+    dias = _dias_desde_entrega(pedido)
+    if dias is None:
+        raise ReglaBloqueada(
+            f"El pedido {pedido.numero} figura como entregado, pero no tiene fecha de entrega registrada: no se "
+            f"puede verificar el plazo de {PLAZO_REEMBOLSO_DIAS} días para reembolsos. No se registró el reembolso "
+            f"de {monto} COP. Disponible para reembolso: 0 COP."
+        )
+    if dias > PLAZO_REEMBOLSO_DIAS:
+        raise ReglaBloqueada(
+            f"Los reembolsos solo se pueden pedir dentro de los {PLAZO_REEMBOLSO_DIAS} días siguientes a la "
+            f"entrega. El pedido {pedido.numero} se entregó el {pedido.fecha_entrega.isoformat()} (hace {dias} "
+            f"días). No se registró el reembolso de {monto} COP. Disponible para reembolso: 0 COP."
+        )
+
     ya_reembolsado = _total_reembolsado(_repo_reembolsos.obtener_por_pedido(pedido.numero))
     disponible = pedido.total - ya_reembolsado
     if monto > disponible:
         raise ReglaBloqueada(
             f"El monto ({monto} COP) supera lo que se puede reembolsar del pedido {pedido.numero}: "
             f"total {pedido.total} COP, ya reembolsado {ya_reembolsado} COP, disponible {disponible} COP."
+        )
+
+    retornable = _valor_retornable(pedido)
+    if ya_reembolsado + monto > retornable:
+        disponible_retornable = max(retornable - ya_reembolsado, Decimal("0"))
+        no_retornables = ", ".join(i.producto for i in pedido.items if not i.es_retornable)
+        raise ReglaBloqueada(
+            f"Solo se puede reembolsar el valor de los productos retornables del pedido {pedido.numero}: "
+            f"{retornable} COP (no retornables: {no_retornables}). No se registró el reembolso de {monto} COP. "
+            f"Ya reembolsado {ya_reembolsado} COP, disponible {disponible_retornable} COP."
         )
 
     if ya_reembolsado + monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
@@ -342,6 +378,41 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
 def _total_reembolsado(reembolsos: list[Reembolso]) -> Decimal:
     """Suma de los reembolsos de un pedido. La usan el detalle y las reglas, para que siempre coincidan."""
     return sum((r.monto for r in reembolsos), Decimal("0"))
+
+
+def _valor_retornable(pedido: Pedido) -> Decimal:
+    """Valor de los productos retornables del pedido: el máximo que se puede reembolsar en total."""
+    return sum((i.subtotal for i in pedido.items if i.es_retornable), Decimal("0"))
+
+
+def _dias_desde_entrega(pedido: Pedido) -> int | None:
+    """Días entre la entrega y hoy (`_hoy()`), o None si el pedido no tiene fecha de entrega."""
+    if pedido.fecha_entrega is None:
+        return None
+    return (_hoy() - pedido.fecha_entrega).days
+
+
+def _estado_reembolso(pedido: Pedido, ya_reembolsado: Decimal) -> str:
+    """ninguno / parcial / total, comparando lo reembolsado con el total del pedido. No se guarda en la base."""
+    if ya_reembolsado <= 0:
+        return "ninguno"
+    if ya_reembolsado >= pedido.total:
+        return "total"
+    return "parcial"
+
+
+def _disponible_sin_supervisor(pedido: Pedido, ya_reembolsado: Decimal) -> Decimal:
+    """Lo máximo que todavía se puede reembolsar sin romper ninguna regla de `_validar_reglas_reembolso`.
+
+    Usa las mismas constantes y funciones que las reglas, para que el detalle nunca prometa algo que se rechace.
+    """
+    if pedido.estado != EstadoPedido.ENTREGADO:
+        return Decimal("0")
+    dias = _dias_desde_entrega(pedido)
+    if dias is None or dias > PLAZO_REEMBOLSO_DIAS:
+        return Decimal("0")
+    tope = min(pedido.total, _valor_retornable(pedido), LIMITE_REEMBOLSO_SIN_SUPERVISOR)
+    return max(tope - ya_reembolsado, Decimal("0"))
 
 
 _EJECUTORES: dict[str, Callable[..., dict]] = {

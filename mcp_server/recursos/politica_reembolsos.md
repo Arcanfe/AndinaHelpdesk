@@ -7,9 +7,16 @@ Los montos están en pesos colombianos (COP).
 
 1. **Solo pedidos entregados.** El pedido debe estar en estado `entregado`. Un pedido pendiente, pagado, enviado,
    cancelado o devuelto no se puede reembolsar.
-2. **Nunca más del total del pedido.** La suma de todos los reembolsos de un pedido, contando los que ya se hicieron,
+2. **Dentro de los 30 días siguientes a la entrega.** Se cuenta desde la fecha real de entrega del pedido. El día 30
+   todavía se puede pedir; desde el día siguiente, no. Si el pedido no tiene fecha de entrega registrada, no se
+   puede reembolsar por este canal.
+3. **Nunca más del total del pedido.** La suma de todos los reembolsos de un pedido, contando los que ya se hicieron,
    no puede superar el total del pedido.
-3. **Límite sin supervisor: 800.000 COP por pedido.** Si con el nuevo reembolso lo acumulado en el pedido pasa de
+4. **Solo el valor de los productos retornables.** La suma de todos los reembolsos de un pedido no puede superar el
+   valor de sus productos retornables. Los productos no retornables (por ejemplo, personalizados o de higiene
+   personal) no se reembolsan por este canal, **aunque lleguen defectuosos**. En el detalle del pedido se indica si
+   cada producto es retornable.
+5. **Límite sin supervisor: 800.000 COP por pedido.** Si con el nuevo reembolso lo acumulado en el pedido pasa de
    800.000 COP, el reembolso requiere aprobación de un supervisor y **no se puede procesar por este canal**.
    Sí se puede pedir un monto menor que no supere ese límite.
 
@@ -24,4 +31,5 @@ Los montos están en pesos colombianos (COP).
 - Si el reembolso cumple las reglas, queda registrado con su monto, motivo y fecha.
 - Si alguna regla lo impide, no se registra nada y se informa el motivo. Cuando aplica, el mensaje indica cuánto ya
   se reembolsó y cuánto todavía se puede reembolsar.
-- Registrar un reembolso **no cambia el estado del pedido**.
+- Registrar un reembolso **no cambia el estado del pedido**. El detalle del pedido muestra si tiene reembolsos
+  (ninguno, parcial o total) y cuánto se puede reembolsar todavía sin supervisor, con todas estas reglas aplicadas.

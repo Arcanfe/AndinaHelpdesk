@@ -3,7 +3,8 @@
 - Las pruebas de listar y leer resources no abren ninguna base de datos. Comparten una sola sesión, para no
   arrancar el servidor en cada prueba.
 - La prueba de procesar_reembolso sí usa la base: arranca su propio servidor con ANDINA_RUTA_BD apuntando a la
-  base temporal sembrada de la prueba (fixture `bd` de conftest.py), nunca a andina.db.
+  base temporal sembrada de la prueba (fixture `bd` de conftest.py), nunca a andina.db, y con "hoy" fijo en
+  HOY_PRUEBAS (ARRANQUE_CON_HOY_FIJO), nunca con la fecha real.
 """
 
 import asyncio
@@ -15,6 +16,8 @@ from pathlib import Path
 import pytest
 from mcp import ClientSession, StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
+
+from conftest import HOY_PRUEBAS
 
 RAIZ = Path(__file__).resolve().parent.parent
 RECURSOS = RAIZ / "mcp_server" / "recursos"
@@ -65,11 +68,23 @@ def test_lee_cada_resource(servidor, uri, archivo):
     assert contenido.text == (RECURSOS / archivo).read_text(encoding="utf-8")
 
 
+# Arranque del servidor para pruebas: igual que `python -m mcp_server`, pero con "hoy" fijo. El servidor corre en
+# otro proceso, adonde no llega el monkeypatch de conftest.py; aquí se fija `_hoy` antes de arrancar, con la fecha
+# que llega como argumento. La app no cambia: solo esta prueba arranca el servidor así.
+ARRANQUE_CON_HOY_FIJO = (
+    "import datetime, runpy, sys\n"
+    "from asistente import herramientas\n"
+    "hoy = datetime.date.fromisoformat(sys.argv[1])\n"
+    "herramientas._hoy = lambda: hoy\n"
+    "runpy.run_module('mcp_server', run_name='__main__', alter_sys=True)\n"
+)
+
+
 async def _llamar_con_base(ruta_bd: Path, herramienta: str, datos: dict):
-    """Arranca un servidor MCP nuevo que usa la base indicada y llama a una herramienta."""
+    """Arranca un servidor MCP nuevo con la base indicada y "hoy" = HOY_PRUEBAS, y llama a una herramienta."""
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "mcp_server"],
+        args=["-c", ARRANQUE_CON_HOY_FIJO, HOY_PRUEBAS.isoformat()],
         cwd=str(RAIZ),
         env={"ANDINA_RUTA_BD": str(ruta_bd)},
     )

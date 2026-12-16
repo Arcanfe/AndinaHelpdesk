@@ -89,8 +89,15 @@ docs/
 ## Reembolsos
 
 - Solo pedidos en estado `entregado`.
+- Solo dentro de los 30 días siguientes a `fecha_entrega` (el día 30 se permite, el 31 no; `PLAZO_REEMBOLSO_DIAS`).
 - Nunca más del total del pedido, contando reembolsos previos.
+- Nunca más del valor de los productos retornables del pedido, contando reembolsos previos.
 - Más de 800.000 COP acumulados en el pedido requiere aprobación de un supervisor.
+- El detalle del pedido muestra `estado_reembolso` (`ninguno` / `parcial` / `total`) y `disponible_sin_supervisor`,
+  calculados con las mismas reglas; no se guardan en la base.
+- "Hoy" para el plazo es `_hoy()` en `asistente/herramientas.py`; las pruebas lo fijan en `HOY_PRUEBAS` (`tests/conftest.py`),
+  también en el servidor MCP que arrancan en otro proceso (`ARRANQUE_CON_HOY_FIJO` en `tests/test_servidor_mcp.py`).
+  Ninguna prueba debe depender de la fecha real.
 
 ## Convenciones
 
@@ -120,7 +127,7 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapa 3.1 terminada; la 3.2 empieza cuando el usuario lo indique. Las fases
+**Fase actual: Fase 3 en curso.** Etapas 3.1 y 3.2 terminadas; la 3.3 empieza cuando el usuario lo indique. Las fases
 siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
@@ -140,7 +147,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
 | 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal (hook también para PowerShell) | ✅ Terminada |
-| 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle del pedido | ⏳ |
+| 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle del pedido | ✅ Terminada |
 | 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ⏳ |
 | 3.4 | Agente con el Claude Agent SDK que se conecta al servidor MCP `andina`, con hooks `PreToolUse` y `PostToolUse` | ⏳ |
 | 3.5 | Escalado y handoff en JSON | ⏳ |
@@ -150,9 +157,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 
 **Fuera del alcance de la Fase 3:** interfaz web, canales reales (correo, WhatsApp, etc.) y varios agentes.
 
-**Nota de cierre de la Fase 2:** el resource de política cubre solo **reembolsos**. La parte de **devoluciones** no se
-publicó porque sus reglas (30 días, productos no retornables) todavía no están en código; quedó como pendiente de la
-Fase 3 (ver "Preguntas abiertas").
+**Nota de cierre de la Fase 2:** el resource de política cubría solo **reembolsos**. Las reglas de devolución (30 días,
+productos no retornables) se agregaron en la etapa 3.2, primero en código y después en el texto.
 
 ## Decisiones tomadas
 
@@ -183,13 +189,13 @@ Fase 3 (ver "Preguntas abiertas").
 - Reembolsos: Claude **debe confirmar con el cliente** antes de procesar un reembolso.
 - Reembolsos: un reembolso **no cambia el estado del pedido**. `estado_reembolso` (`ninguno`, `parcial`, `total`)
   se **calcula** a partir de la tabla `reembolsos` y **no se guarda** en la base.
+  `estado_reembolso` compara lo reembolsado con el **total del pedido**, no con el máximo reembolsable.
+- Reembolsos (simplificación, etapa 3.2): un producto **no retornable** no se reembolsa por este canal, **aunque
+  llegue defectuoso**. El caso real (reparar o reembolsar un personalizado dañado) se deberá escalar (etapa 3.5).
+- Reembolsos: un pedido `entregado` sin `fecha_entrega` se bloquea, porque no se puede verificar el plazo.
 
 ## Preguntas abiertas
 
-- Pendiente (Fase 3, etapa 3.2): mostrar `disponible_sin_supervisor` en el detalle del pedido, calculado
-  con `_total_reembolsado`, para que Claude advierta el límite antes de intentar un reembolso.
-
-- Pendiente (Fase 3, etapa 3.2): **política de devoluciones**, en dos partes que van juntas: sus reglas **en código** (plazo de
-  30 días desde la entrega y productos no retornables; los datos ya existen: `es_retornable`, `fecha_entrega`, y
-  `PED-0009` / `PED-0010` en `scripts/seed.py`) y su texto en el resource de política (`mcp_server/recursos/`),
-  describiendo solo lo que el código aplique. Primero el código, después el texto.
+- Pendiente: las fechas del seed son **fijas**. Con la regla de 30 días, los pedidos sembrados van saliendo del plazo
+  en el chat real (PED-0008, desde el 2026-12-20). Las pruebas no se afectan (usan `HOY_PRUEBAS`). Decidido en la
+  etapa 3.2: no cambiar el seed por ahora.

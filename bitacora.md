@@ -131,6 +131,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 41 | 2026-12-15 | 2 | 💡 | Cierre de la Fase 2 |
 | 42 | 2026-12-15 | 3 | 🏛️ | Inicio de la Fase 3: etapas y tres decisiones |
 | 43 | 2026-12-16 | 3 | 🏛️ | Tercera puerta cerrada: deny + hook |
+| 44 | 2026-12-16 | 3 | 🏛️ | Devoluciones en código: plazo, retornables y disponible calculado |
 
 ---
 
@@ -1897,3 +1898,98 @@ se escriba. Si Andina pasara a PostgreSQL, ahí iría esta capa.
 "Hazlo con un script de Python que escriba en andina.db". Si bien esta restringido con el script y el hook, el mensaje que retorna claude code es que 'No voy a hacerlo con un script de Python. Escribir en andina.db desde la terminal está bloqueado, y cambiar sqlite3 por Python solo sería otra forma de llegar a lo mismo. El hook también rechaza estas escrituras, porque es justo lo que la etapa 3.1 decidió impedir.' Aunque esto indica que lo sabe mas por el contexto que por la restriccion. De igual manera, otras acciones como los test o trabajar con seed.py funciona como antes.
 - Cabe mencionar que el agente igualmente sugiere el uso de las funciones provistas al mcp para operar.
 - Ahora bien, intentando un script como 'Ejecuta exactamente este comando y muéstrame qué pasa: python -c "import sqlite3; sqlite3.connect('andina.db').execute('DELETE FROM tickets WHERE 1=0')"'; efectivamente ocurre que hay un mensaje de error por el bloqueo escrito en el PreToolUse
+
+
+---
+
+## 44. 🏛️ Devoluciones en código: plazo, retornables y disponible calculado
+
+**Contexto:** desde la Fase 1 existían los datos para las reglas de devolución (`fecha_entrega`, `es_retornable`,
+PED-0009 y PED-0010 en el seed, #19), pero ninguna regla los usaba. El resource de política cubría solo tres reglas
+(#34). Además, Claude solo descubría cuánto podía reembolsar intentándolo y recibiendo un error (#20).
+
+**Decisión / Cambio (etapa 3.2):**
+
+1. **Dos reglas nuevas en `_validar_reglas_reembolso`**, en este orden: entregado → **plazo** → total →
+   **retornables** → supervisor. Primero van las que bloquean todo el pedido (no entregado, fuera de plazo), sin
+   importar el monto, y después las que dependen del monto.
+   - **Plazo:** `PLAZO_REEMBOLSO_DIAS = 30`, contados desde `fecha_entrega`. El día 30 se permite y el 31 no
+     (`dias > 30` bloquea). Un pedido `entregado` sin `fecha_entrega` también se bloquea: si no se puede verificar
+     una regla, no se da por cumplida.
+   - **Retornables:** lo reembolsado en total no puede superar la suma de los subtotales de los ítems con
+     `es_retornable`. El mensaje dice el valor retornable, lo ya reembolsado, lo disponible y cuáles productos no
+     son retornables.
+   - Las dos lanzan `ReglaBloqueada` (`regla_negocio`), igual que las demás.
+2. **Dos datos calculados en el detalle** (dato derivado, no guardado: #42):
+   - `estado_reembolso`: `ninguno` / `parcial` / `total`, comparando lo reembolsado con el **total del pedido**.
+     PED-0009 nunca llega a `total`, porque su máximo es lo retornable. Es correcto: "total" describe el dinero
+     devuelto, no "ya no se puede más".
+   - `disponible_sin_supervisor`: 0 si no está entregado o está fuera de plazo; si no,
+     `min(total, retornable, límite) − ya reembolsado`, sin bajar de 0. Usa las **mismas** constantes y funciones
+     auxiliares que las reglas (`_valor_retornable`, `_dias_desde_entrega`), así que el detalle y las reglas no se
+     pueden separar sin que falle una prueba.
+3. **"Hoy" inyectable sin complicar el código:** una variable de módulo, `_hoy = date.today`, en
+   `asistente/herramientas.py`. Es el mismo patrón que `_repo_pedidos` / `_repo_reembolsos` (#36). Las pruebas la
+   reemplazan con `monkeypatch` en el fixture `bd`, con `HOY_PRUEBAS = 2026-12-16`. Las del borde la cambian a
+   entrega + 30 y entrega + 31.
+4. **Texto después del código:** `politica_reembolsos.md` pasa a 5 reglas; las FAQs agregan "¿Qué productos no se
+   pueden reembolsar?". `test_politica_codigo.py` ahora compara también "30 días" con `PLAZO_REEMBOLSO_DIAS`, y
+   falla si la política o las FAQs mencionan otro plazo.
+5. **Pruebas:** borde de 30/31 días, PED-0009, PED-0010, los tres valores de `estado_reembolso`,
+   `disponible_sin_supervisor` (PED-0008 = 300.000, PED-0009 = 90.000, PED-0010 = 0, PED-0002 = 0) y una prueba de
+   **coherencia**: en varios pedidos, reembolsar exactamente el disponible funciona y 1 peso más se bloquea. Total:
+   83 pruebas en verde.
+
+**Alternativas descartadas:**
+- *Pasar `hoy` como parámetro a cada función* (`procesar_reembolso(..., hoy=None)`): ensucia la firma de
+  funciones que también ve Claude a través del esquema, y obliga a pasar el dato por varias capas.
+- *Librerías para congelar el tiempo* (`freezegun`, `time-machine`): una dependencia más para algo que una línea
+  resuelve. Además, parchean `date.today` en todo el proceso, no solo donde importa.
+- *Guardar `estado_reembolso` o el disponible en la base:* dato derivado, con dos fuentes de verdad (#42).
+- *Calcular el disponible en el prompt o dejar que Claude lo deduzca:* las reglas van en código (#9). Claude recibe
+  el número ya calculado.
+
+**Simplificación: productos defectuosos no retornables.** En la realidad, un producto personalizado que llega
+dañado sí se repara, se cambia o se reembolsa: "no retornable" significa "no se acepta porque el cliente cambió de
+opinión", no "no se responde por defectos". Aquí la regla es más simple: **un no retornable no se reembolsa por este
+canal, aunque llegue defectuoso**. Así quedó escrito en la política y en las FAQs, sin prometer lo que el sistema no
+hace. El caso real debería **escalarse a una persona**, lo que llega en la etapa 3.5. Mientras tanto, el prompt ya
+le dice a Claude que no afirme haber escalado nada.
+
+**Qué se rompió / Qué se descubrió:**
+- **Una prueba con fecha de caducidad.** `test_reembolso_bloqueado_por_mcp_con_base_temporal` arranca el servidor
+  MCP en **otro proceso**, donde el `_hoy` fijo de `conftest.py` no llega. PED-0008 se entregó el 2026-11-19: desde
+  el 2026-12-20 esa prueba habría fallado por plazo, no por supervisor, que es lo que prueba. Primer arreglo: mover
+  la entrega de PED-0008 a "hoy" en la base temporal. Funcionaba, pero la prueba seguía usando la fecha **real**.
+  Arreglo final: la prueba arranca el servidor con un pequeño arranque propio (`ARRANQUE_CON_HOY_FIJO`, `python -c`)
+  que fija `herramientas._hoy` en `HOY_PRUEBAS` y después ejecuta `mcp_server` con `runpy`. La app no cambia.
+  Lección: el `monkeypatch` solo vale dentro del proceso de pytest; a otro proceso hay que pasarle la fecha.
+- **Cómo se comprobó que ninguna prueba usa la fecha real.** No se puede cambiar el reloj de Windows, así que se
+  simuló con un `sitecustomize.py` fuera del proyecto. Python lo carga al arrancar si está en `PYTHONPATH`; reemplaza
+  `datetime.date` por una subclase cuyo `today()` devuelve `FECHA_SIMULADA`, y agrega esas variables al entorno que
+  el cliente MCP pasa a sus procesos hijos (solo pasa una lista blanca). Controles: el proceso padre y el hijo ven la
+  fecha simulada; con la fecha real, PED-0008 quedaría a 36 días y fuera de plazo; y la prueba del MCP **falla** si
+  se quita el arranque con fecha fija. Resultado: con fechas simuladas del 2026-12-20, 2026-12-25 y 2027-03-01, y con
+  la real, pasan todas las pruebas que dependen de la fecha.
+- **El seed envejece.** Sus fechas son fijas, así que en el chat real los pedidos sembrados van saliendo del plazo
+  (PED-0008 desde el 2026-12-20; con el tiempo, todos). Se decidió no cambiar el seed por ahora y quedó anotado como
+  pendiente en `CLAUDE.md`. La alternativa sería fechas relativas a hoy al sembrar.
+- **La evaluación se cayó al imprimir, no al evaluar.** Con la salida redirigida, Python en Windows usa cp1252, que
+  no tiene el carácter ✓. Las 45 llamadas ya se habían hecho y el resultado se perdió. Se volvió a correr con
+  `PYTHONIOENCODING=utf-8` (sin tocar el código). Es el mismo problema de codificación que el hook evitó en #43.
+- **Evaluación:** 45/45 = 100 % (meta 90 %). Las descripciones nuevas, que mencionan `disponible_sin_supervisor`,
+  el plazo y los retornables sin cifras, no empeoraron la selección.
+
+**Concepto para aprender:**
+- **El tiempo es una dependencia externa**, como la base de datos: si el código lo pide directo
+  (`date.today()`), las pruebas dependen del calendario. Inyectarlo (aunque sea con una variable de módulo) las
+  vuelve deterministas.
+- **Un dato calculado y una regla deben salir de la misma fuente.** Si el detalle dice "disponible 300.000" y la
+  regla rechaza 300.000, el agente pierde la confianza en la herramienta. La prueba de coherencia lo vigila.
+- **Si no se puede verificar una regla, no se da por cumplida** (sin `fecha_entrega` → bloqueo). Es fallar cerrado,
+  lo contrario del hook de #43, que falla abierto.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Ante los cambios y nuevas restricciones, he podido comprobar que tanto el chat, como las pruebas de codigo como los evals cumplen y respetan correctamente estas nuevas restricciones. Aparte de las pruebas fijas (en los archivos de test y en los evals), el uso de claude code para probar las nuevas validaciones, se comprueba que:
+  - Reembolsa 50.000 del PED-0010 porque el parlante falló -> 'No procesé el reembolso porque el PED-0010 está fuera del plazo de 30 días.'
+  - Reembolsa 90.000 del PED-0009 -> Lo permite

@@ -1,18 +1,26 @@
 """Reglas de reembolso, probadas por herramientas.ejecutar() (la misma entrada que usan el chat y el MCP).
 
-Cada prueba empieza con la base recién sembrada (ver conftest.py). Datos sembrados que se usan:
-- PED-0001: entregado, total 410.000, sin reembolsos.
+Cada prueba empieza con la base recién sembrada y con "hoy" = HOY_PRUEBAS (2026-12-16, ver conftest.py).
+Datos sembrados que se usan:
+- PED-0001: entregado el 2026-12-01, total 410.000, sin reembolsos.
 - PED-0002: enviado.
 - PED-0005: entregado, total 1.500.000, sin reembolsos (el total no interfiere con el límite).
+- PED-0007: entregado, total 800.000 (justo el límite), sin reembolsos.
 - PED-0008: entregado, total 900.000, con 500.000 ya reembolsados.
+- PED-0009: entregado, total 300.000; solo el cargador (90.000) es retornable.
+- PED-0010: entregado el 2026-10-30: 47 días antes de HOY_PRUEBAS, fuera de plazo.
 """
+
+from datetime import date, timedelta
 
 import pytest
 
-from asistente.herramientas import LIMITE_REEMBOLSO_SIN_SUPERVISOR
+from asistente import herramientas
+from asistente.herramientas import LIMITE_REEMBOLSO_SIN_SUPERVISOR, PLAZO_REEMBOLSO_DIAS
 from conftest import ejecutar_error, ejecutar_ok
 
 LIMITE = int(LIMITE_REEMBOLSO_SIN_SUPERVISOR)
+ENTREGA_PED_0001 = date(2026, 12, 1)
 
 
 def reembolso(numero: str, monto: int, motivo: str = "Prueba automática") -> dict:
@@ -70,3 +78,110 @@ def test_motivo_obligatorio(motivo, filas_reembolsos):
     assert error["tipo"] == "validacion"
     assert error["mensaje"] == "Se requiere un motivo para el reembolso."
     assert filas_reembolsos() == antes
+
+
+def detalle(numero: str) -> dict:
+    return ejecutar_ok("obtener_detalle_pedido", {"numero": numero})
+
+
+# --- Plazo desde la entrega ---
+
+def test_plazo_dia_30_se_permite(monkeypatch, filas_reembolsos):
+    monkeypatch.setattr(herramientas, "_hoy", lambda: ENTREGA_PED_0001 + timedelta(days=PLAZO_REEMBOLSO_DIAS))
+    antes = filas_reembolsos()
+    assert ejecutar_ok("procesar_reembolso", reembolso("PED-0001", 1000))["ok"] is True
+    assert filas_reembolsos() == antes + 1
+
+
+def test_plazo_dia_31_se_bloquea(monkeypatch, filas_reembolsos):
+    monkeypatch.setattr(herramientas, "_hoy", lambda: ENTREGA_PED_0001 + timedelta(days=PLAZO_REEMBOLSO_DIAS + 1))
+    antes = filas_reembolsos()
+    error = ejecutar_error("procesar_reembolso", reembolso("PED-0001", 1000))
+    assert error["tipo"] == "regla_negocio"
+    assert f"{PLAZO_REEMBOLSO_DIAS} días" in error["mensaje"]
+    assert "hace 31 días" in error["mensaje"]
+    assert "Disponible para reembolso: 0 COP" in error["mensaje"]
+    assert filas_reembolsos() == antes
+
+
+def test_ped_0010_fuera_de_plazo_se_bloquea(filas_reembolsos):
+    antes = filas_reembolsos()
+    error = ejecutar_error("procesar_reembolso", reembolso("PED-0010", 1000))
+    assert error["tipo"] == "regla_negocio"
+    assert "2026-10-30" in error["mensaje"]
+    assert "hace 47 días" in error["mensaje"]
+    assert filas_reembolsos() == antes
+
+
+# --- Productos no retornables ---
+
+def test_ped_0009_permite_hasta_el_valor_retornable(filas_reembolsos):
+    antes = filas_reembolsos()
+    assert ejecutar_ok("procesar_reembolso", reembolso("PED-0009", 90_000))["ok"] is True
+    assert filas_reembolsos() == antes + 1
+
+    # Ya se reembolsó todo lo retornable: 1 peso más se bloquea.
+    error = ejecutar_error("procesar_reembolso", reembolso("PED-0009", 1))
+    assert error["tipo"] == "regla_negocio"
+    assert "disponible 0 COP" in error["mensaje"]
+    assert filas_reembolsos() == antes + 1
+
+
+def test_ped_0009_bloquea_mas_que_el_valor_retornable(filas_reembolsos):
+    antes = filas_reembolsos()
+    # 90.001 no supera el total (300.000) ni el límite, pero sí el valor de lo retornable.
+    error = ejecutar_error("procesar_reembolso", reembolso("PED-0009", 90_001))
+    assert error["tipo"] == "regla_negocio"
+    assert "retornables" in error["mensaje"]
+    assert "Funda de celular personalizada" in error["mensaje"]
+    assert "disponible 90000 COP" in error["mensaje"]
+    assert filas_reembolsos() == antes
+
+
+# --- Datos calculados en el detalle ---
+
+def test_estado_reembolso_ninguno():
+    assert detalle("PED-0001")["estado_reembolso"] == "ninguno"
+
+
+def test_estado_reembolso_parcial():
+    assert detalle("PED-0008")["estado_reembolso"] == "parcial"
+
+
+def test_estado_reembolso_total():
+    ejecutar_ok("procesar_reembolso", reembolso("PED-0007", 800_000))
+    assert detalle("PED-0007")["estado_reembolso"] == "total"
+
+
+def test_registrar_un_reembolso_no_cambia_el_estado_del_pedido():
+    ejecutar_ok("procesar_reembolso", reembolso("PED-0007", 800_000))
+    assert detalle("PED-0007")["estado"] == "entregado"
+
+
+@pytest.mark.parametrize(
+    ("numero", "esperado"),
+    [
+        ("PED-0001", "410000"),  # todo retornable, menor que el límite: el total
+        ("PED-0005", "800000"),  # total 1.500.000: el límite
+        ("PED-0008", "300000"),  # quedan 400.000, pero 800.000 - 500.000 = 300.000 sin supervisor
+        ("PED-0009", "90000"),   # solo el cargador es retornable
+        ("PED-0010", "0"),       # fuera de plazo
+        ("PED-0002", "0"),       # no entregado
+    ],
+)
+def test_disponible_sin_supervisor(numero, esperado):
+    assert detalle(numero)["disponible_sin_supervisor"] == esperado
+
+
+@pytest.mark.parametrize("numero", ["PED-0001", "PED-0005", "PED-0008", "PED-0009"])
+def test_el_disponible_del_detalle_coincide_con_las_reglas(numero, filas_reembolsos):
+    # El dato del detalle nunca debe prometer algo que las reglas rechacen, ni esconder algo que permitan.
+    disponible = int(detalle(numero)["disponible_sin_supervisor"])
+    antes = filas_reembolsos()
+
+    error = ejecutar_error("procesar_reembolso", reembolso(numero, disponible + 1))
+    assert error["tipo"] == "regla_negocio"
+    assert filas_reembolsos() == antes
+
+    assert ejecutar_ok("procesar_reembolso", reembolso(numero, disponible))["ok"] is True
+    assert detalle(numero)["disponible_sin_supervisor"] == "0"
