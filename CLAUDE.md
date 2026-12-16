@@ -115,16 +115,20 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 2.** Las siguientes fases las define el usuario cuando corresponda.
+**Fase actual: Fase 2 terminada.** La Fase 3 y las siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
 | 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | ✅ Terminada |
 | 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skills `/nueva-herramienta` y `/revisar-herramienta`) | ✅ Terminada |
-| 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | 🔄 En curso |
+| 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | ✅ Terminada |
 | 3+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
+
+**Nota de cierre de la Fase 2:** el resource de política cubre solo **reembolsos**. La parte de **devoluciones** no se
+publicó porque sus reglas (30 días, productos no retornables) todavía no están en código; quedó como pendiente de la
+Fase 3 (ver "Preguntas abiertas").
 
 ## Decisiones tomadas
 
@@ -157,3 +161,8 @@ docs/
 
 - Pendiente (Fase 3): mostrar `disponible_sin_supervisor` en el detalle del pedido, calculado
   con `_total_reembolsado`, para que Claude advierta el límite antes de intentar un reembolso.
+
+- Pendiente (Fase 3): **política de devoluciones**, en dos partes que van juntas: sus reglas **en código** (plazo de
+  30 días desde la entrega y productos no retornables; los datos ya existen: `es_retornable`, `fecha_entrega`, y
+  `PED-0009` / `PED-0010` en `scripts/seed.py`) y su texto en el resource de política (`mcp_server/recursos/`),
+  describiendo solo lo que el código aplique. Primero el código, después el texto.

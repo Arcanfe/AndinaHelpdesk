@@ -128,6 +128,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 38 | 2026-12-15 | 2 | 🧪 | Experimento: descripciones que se solapan |
 | 39 | 2026-12-15 | 2 | 🧪 | Experimento: nombre vago con descripción buena |
 | 40 | 2026-12-15 | 2 | 💥 | Qué Python arranca el servidor MCP: ANDINA_PYTHON |
+| 41 | 2026-12-15 | 2 | 💡 | Cierre de la Fase 2 |
 
 ---
 
@@ -1641,5 +1642,90 @@ problema, quedaron en `CLAUDE.md` (sección "Stack y ejecución", servidor MCP).
 `C:\Users\...\python.exe`). Funciona en un solo computador. Además, el archivo va a git, así que cada persona lo
 "arreglaría" para su máquina y se lo rompería a las demás. La variable deja el archivo igual para todos y cada uno
 pone su ruta fuera de él. Es la misma idea de "sin secretos ni rutas personales en `.mcp.json`" de la Fase 2.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+
+---
+
+## 41. 💡 Cierre de la Fase 2
+
+**Objetivo de la fase:** abrir una **segunda puerta** a la lógica del helpdesk, un servidor MCP local, sin duplicar
+nada y sin que ninguna puerta se salte las reglas. Además, comprobar con pruebas que el código y el modelo hacen lo
+que deben.
+
+### Qué se construyó
+
+| Pieza | Dónde | Entradas |
+|---|---|---|
+| Servidor MCP por stdio, con lista blanca de herramientas que salen de `DEFINICIONES` y se ejecutan con `herramientas.ejecutar()` | `mcp_server/servidor.py`, `.mcp.json` | #28, #29 |
+| Las 4 herramientas por MCP, con las mismas reglas de reembolso que el chat | `HERRAMIENTAS_EXPUESTAS` | #29 |
+| Permisos de Claude Code: lectura en `allow`, `procesar_reembolso` en `ask` | `.claude/settings.json` | #30 |
+| Errores estructurados iguales en el chat y en el MCP: `tipo` (`validacion`, `no_encontrado`, `regla_negocio`, `transitorio`, `interno`), `reintentable` y `mensaje` | `asistente/herramientas.py` | #31, #32, #33 |
+| Validación de la entrada contra el `input_schema` antes de ejecutar | `_validar_datos()` | #32, #33, #39 |
+| Resources de solo lectura: `andina://politica-reembolsos` y `andina://faqs` | `mcp_server/recursos/` | #34 |
+| 38 pruebas automáticas sin API, con una base temporal por prueba | `tests/`, `pytest.ini` | #36, #39 |
+| Ruta de la base configurable para pruebas (`ANDINA_RUTA_BD`) | `config.py` | #36 |
+| Evaluación de selección de herramientas con el modelo (15 casos × 3, meta 90 %): 100 % | `evals/seleccion_herramientas.py` | #37 |
+| Una sola definición de la llamada a Claude, compartida por el chat y la evaluación | `pedir_respuesta()` en `asistente/chat.py` | #37 |
+| Intérprete de Python configurable para el MCP (`ANDINA_PYTHON`) | `.mcp.json` | #40 |
+
+### Decisiones principales
+
+- **Otra puerta, no otra copia.** El servidor toma nombre, descripción y esquema de `DEFINICIONES` y ejecuta con
+  `herramientas.ejecutar()`. Las reglas viven en un solo lugar (#28, #29).
+- **API de bajo nivel del SDK, no `FastMCP`:** permite entregar tal cual los `input_schema` existentes (#28).
+- **Listas blancas** para herramientas y resources: nada se publica por accidente (#28, #34).
+- **stdout es del protocolo:** en stdio, todo el registro va a stderr (#28).
+- **`ask` para la herramienta que escribe dinero**, `allow` para las de lectura. Una regla por herramienta, no por
+  servidor (#30).
+- **El tipo de error lo decide la clase de la excepción, en un solo lugar;** las puertas solo llaman a `a_json()` (#31).
+- **Validar antes, no atrapar después:** un `ValueError` puede ser un bug, no un dato mal enviado. Lo inesperado es
+  `interno` y va al registro (#33).
+- **Tools para hacer, resources para leer.** La política en texto describe; el código decide. Las descripciones de
+  los resources no repiten cifras (#34).
+- **Las pruebas no tocan `andina.db`**, y no cambian la app para lograrlo, salvo la variable opcional para el proceso
+  del MCP (#36).
+- **Prueba vs. evaluación:** el código se prueba con `pytest` (gratis, determinista); la elección del modelo se evalúa
+  aparte, con un porcentaje y una meta (#37).
+- **Rutas personales fuera de los archivos compartidos:** `${ANDINA_PYTHON:-python}` en vez de una ruta fija (#40).
+
+### Qué se descubrió en el camino
+
+- Los mensajes de error también son instrucciones para el agente: deben decir cómo corregir, en español y sin
+  nombres internos (#32).
+- Las descripciones pesan más que los nombres para **elegir** una herramienta (#38: 95,6 % con descripción vaga; #39:
+  100 % con nombre vago), pero el nombre es la clave que une definición, ejecutor, MCP, permisos y pruebas (#39).
+- Una evaluación al 100 % puede convivir con un sistema roto: no ejecuta las herramientas (#39). Por eso existen
+  pruebas de consistencia de nombres.
+- **La tercera puerta:** Claude Code con terminal puede escribir en `andina.db` sin pasar por las reglas (#35).
+
+### Qué quedó pendiente para la Fase 3
+
+Anotado en `CLAUDE.md`. El alcance de la Fase 3 lo define el usuario.
+- **Identidad del cliente:** las herramientas aceptan pedidos de cualquier cliente, por el chat y por el MCP.
+- **La tercera puerta:** cerrar la escritura directa en `andina.db` desde la terminal de Claude Code (`deny` o hook),
+  sabiendo que la protección de fondo es la base de datos (#35).
+- **Política de devoluciones:** reglas en código (30 días, productos no retornables) y después su texto en el
+  resource. En la Fase 2 el resource cubre solo reembolsos.
+- **`disponible_sin_supervisor` en el detalle del pedido,** para que Claude avise del límite antes de intentar (#20).
+- **Preguntas abiertas de reembolsos:** ¿confirmar con el cliente antes de ejecutar? ¿Un reembolso total cambia el
+  pedido a `devuelto`?
+- Hallazgo sin decisión: el chat de la terminal no conoce la política (los resources son del MCP) (#34, #37).
+
+### Conceptos de examen practicados
+
+- **MCP:** qué es un servidor MCP (el conector de un sistema), transporte stdio, tools vs. resources vs. prompts, URIs
+  de resources, `list_tools` / `call_tool` / `list_resources` / `read_resource`.
+- **Errores en MCP:** `isError` en el resultado de una herramienta vs. error JSON-RPC al leer un resource; errores
+  estructurados con tipo y si se puede reintentar.
+- **Diseño de herramientas:** nombres y descripciones que desambiguan, frases de desempate, `input_schema` como
+  contrato, mensajes de error que permiten al agente corregirse.
+- **Seguridad y control:** reglas de negocio en código, listas blancas, permisos `allow` / `ask` / `deny` y su orden de
+  evaluación, defensa en profundidad, "una regla protege solo las puertas que pasan por ella".
+- **Configuración de Claude Code:** `.mcp.json` con variables `${VAR:-default}`, `.claude/settings.json` (compartido)
+  vs. `settings.local.json` (personal), `/mcp`, `/permissions`, mencionar resources con `@`.
+- **Pruebas y evaluaciones:** fixtures, aislamiento de la base, pruebas que se pueden romper a propósito para ver que
+  sirven, evaluación con repeticiones y meta, experimentos con hipótesis, medición y restauración.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
