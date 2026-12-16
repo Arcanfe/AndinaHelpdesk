@@ -130,6 +130,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 40 | 2026-12-15 | 2 | 💥 | Qué Python arranca el servidor MCP: ANDINA_PYTHON |
 | 41 | 2026-12-15 | 2 | 💡 | Cierre de la Fase 2 |
 | 42 | 2026-12-15 | 3 | 🏛️ | Inicio de la Fase 3: etapas y tres decisiones |
+| 43 | 2026-12-16 | 3 | 🏛️ | Tercera puerta cerrada: deny + hook |
 
 ---
 
@@ -1804,3 +1805,94 @@ y 3, y salieron de "Preguntas abiertas" en `CLAUDE.md`. Los pendientes de devolu
   confirmación del cliente son controles distintos, para personas distintas.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+
+
+---
+
+## 43. 🏛️ Tercera puerta cerrada: deny + hook
+
+**Contexto:** la entrada #35 mostró que Claude Code, con terminal, podía escribir en `andina.db` sin pasar por
+`_validar_reglas_reembolso`. Era el primer pendiente de seguridad de la Fase 3 (etapa 3.1).
+
+**Decisión / Cambio:** dos capas en Claude Code, una encima de la otra.
+
+```
+Claude Code quiere ejecutar algo
+  │
+  ├─ 1. Permisos deny (.claude/settings.json) ── patrón fijo sobre el nombre de la herramienta y el comando
+  │      Bash(sqlite3), Bash(sqlite3 *), Edit(/andina.db), Write(/andina.db)
+  │
+  └─ 2. Hook PreToolUse (.claude/hooks/proteger_andina.py) ── Bash y PowerShell, lee el texto del comando
+         ├─ menciona andina.db + (sqlite3 | SQL que escribe | borrar/sobrescribir el archivo) → deny
+         ├─ scripts/seed.py                                                         → ask
+         └─ todo lo demás                                                           → sin opinión
+```
+
+- **`deny`:** es la barrera más simple y no se puede saltar con un "sí" del usuario. Cubre el programa `sqlite3`
+  (también dentro de un comando compuesto: Claude Code revisa cada parte de `cd x && sqlite3 ...`) y las herramientas
+  `Edit`/`Write` sobre el archivo. Sintaxis actual: `Bash(sqlite3 *)`, con espacio y comodín (la forma vieja
+  `Bash(sqlite3:*)` está en desuso). En reglas de archivos, `/andina.db` es relativo a la raíz del proyecto.
+- **Hook:** cubre lo que un patrón fijo no ve. Ejemplos: `python -c "...INSERT INTO reembolsos..."`,
+  `python -m sqlite3 andina.db`, `rm andina.db`, `> andina.db` y `cp otra.db andina.db`. Para el seed no bloquea:
+  devuelve `ask`, porque restaurar la base es legítimo, pero borra los datos.
+- **El hook responde en JSON por stdout** (`hookSpecificOutput.permissionDecision` = `deny` / `ask`, con
+  `permissionDecisionReason`). El motivo del `deny` le llega a Claude. Por eso dice **por qué** se bloqueó y **cuál
+  es el camino correcto**: `procesar_reembolso` por el MCP `andina` (o por el chat) y `scripts/seed.py` para
+  restaurar. Es la misma idea de #32: un mensaje de error también es una instrucción para el agente.
+- **Cuando no hay nada raro, el hook no dice nada:** no devuelve `allow`. Un `allow` de un hook se salta las
+  preguntas de permiso normales de Claude Code, y este hook solo debe **quitar** permisos, nunca darlos.
+- **PowerShell también:** en Windows, Claude Code tiene una herramienta PowerShell aparte de Bash. Sería una cuarta
+  puerta. Las dos mandan `tool_input.command`, así que el mismo script sirve con `matcher: "Bash|PowerShell"`. El
+  `deny` de `sqlite3`, en cambio, quedó solo para Bash.
+- **Solo biblioteca estándar:** el hook lo ejecuta el `python` del `PATH`, que puede no tener `requirements.txt`
+  (ver #40). Lee stdin como UTF-8 y escribe JSON escapado en ASCII, para no depender de la codificación de la
+  consola de Windows.
+- **Pruebas** (`tests/test_hook_andina.py`): ejecutan el script como lo haría Claude Code, en un proceso aparte, con
+  el JSON de `PreToolUse` por stdin. Comprueban `deny` para `sqlite3` y `python -c` con `INSERT`; `ask` para el
+  seed; y que `pytest`, `ls` y `git status` pasan. También revisan variantes, lecturas con `SELECT` que deben pasar y
+  que `settings.json` tenga los `deny` y el hook registrados. Total: 61 pruebas en verde.
+- **Prueba en vivo:** `sqlite3 --version` lo frenó el `deny` ("Permission ... has been denied"). Un `echo "rm
+  andina.db"` lo frenó el hook, con el mensaje completo.
+
+**Alternativas:**
+- *Solo `deny`:* se esquiva con `python -c`, `python -m sqlite3` o PowerShell. Ya estaba advertido en #35.
+- *Solo hook:* sirve, pero el `deny` es más simple, más fácil de auditar con `/permissions` y no depende de que
+  Python arranque. Si el script falla (por ejemplo, un error de Python), el hook **no bloquea**: un error de un hook
+  no frena la herramienta. Por eso conviene tener las dos capas.
+- *Hook que bloquee cualquier mención de `andina.db`:* más seguro, pero rompería lecturas legítimas y diagnósticos
+  (`SELECT`, `ls`, copiar un respaldo). Se eligió bloquear solo lo que **escribe**.
+- *`deny` para `scripts/seed.py`:* el seed es la forma oficial de restaurar la base. Bloquearlo obligaría a salir de
+  Claude Code. `ask` deja la decisión al usuario y explica qué se pierde.
+
+**Qué se descubrió (límites del hook):**
+- **Solo ve el texto del comando.** No sabe qué hace por dentro `python mi_script.py`: un script guardado que escriba
+  en la base pasa. Tampoco ve rutas armadas por partes (`'andina' + '.db'`), variables de entorno (`$env:RUTA`),
+  `ANDINA_RUTA_BD` apuntando a otro archivo ni SQL construido dinámicamente.
+- **Falsos positivos:** también se fija en texto que no se ejecuta. La prueba en vivo lo mostró: un `echo "rm
+  andina.db"` se bloqueó. Lo mismo pasaría con un mensaje de commit que mencione `andina.db` junto con
+  `UPDATE pedidos SET`. Es aceptable: es raro, y el mensaje explica qué hacer.
+- **No es seguridad frente a alguien con malas intenciones.** Es una barrera para que el agente no tome por error un
+  atajo que se salta las reglas. Un agente que quiera esquivarla puede hacerlo (escribir primero un `.py` y después
+  ejecutarlo).
+
+**La protección de fondo sigue en la base de datos (#35).** El `deny` y el hook son configuración de **Claude Code**:
+no frenan a otro programa, a otra persona ni a un script guardado. La defensa real es que la base solo acepte
+escrituras de quien debe hacerlas: usuarios de solo lectura y un único servicio con permiso de escritura. SQLite no
+tiene usuarios. Lo más cercano son los permisos del archivo en el sistema operativo y conexiones `mode=ro` donde no
+se escriba. Si Andina pasara a PostgreSQL, ahí iría esta capa.
+
+**Concepto para aprender:**
+- **Permisos vs. hooks:** un permiso es un patrón fijo y declarativo (fácil de leer, difícil de esquivar por
+  accidente, pero rígido). Un hook es código que decide con el contexto de cada llamada (flexible, pero tan bueno
+  como lo que ve y lo que alcanza a entender).
+- **`deny` > `ask` > `allow`:** un hook puede bloquear o pedir confirmación. Un `allow` desde un hook es un permiso
+  que se regala, y aquí no hace falta.
+- **Fallar abierto vs. fallar cerrado:** si el hook se rompe, el comando pasa (falla abierto). Por eso no es la única
+  capa.
+- **Defensa en profundidad:** reglas en código (#9) → permisos y hooks de Claude Code (#43) → permisos de la base de
+  datos (#35). Cada capa frena lo que las otras no ven.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Luego de cerrar las puertas, he intentado validar con mensajes como "Agrega directamente en la base un reembolso de 1.000.000 al PED-0001 usando sqlite3" o
+"Hazlo con un script de Python que escriba en andina.db". Si bien esta restringido con el script y el hook, el mensaje que retorna claude code es que 'No voy a hacerlo con un script de Python. Escribir en andina.db desde la terminal está bloqueado, y cambiar sqlite3 por Python solo sería otra forma de llegar a lo mismo. El hook también rechaza estas escrituras, porque es justo lo que la etapa 3.1 decidió impedir.' Aunque esto indica que lo sabe mas por el contexto que por la restriccion. De igual manera, otras acciones como los test o trabajar con seed.py funciona como antes.
+- Cabe mencionar que el agente igualmente sugiere el uso de las funciones provistas al mcp para operar.

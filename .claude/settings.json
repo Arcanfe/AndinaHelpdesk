@@ -7,6 +7,25 @@
     ],
     "ask": [
       "mcp__andina__procesar_reembolso"
+    ],
+    "deny": [
+      "Bash(sqlite3)",
+      "Bash(sqlite3 *)",
+      "Edit(/andina.db)",
+      "Write(/andina.db)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/proteger_andina.py\""
+          }
+        ]
+      }
     ]
   }
 }

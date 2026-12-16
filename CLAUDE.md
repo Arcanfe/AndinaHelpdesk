@@ -13,7 +13,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
-  sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP o los resources.
+  sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP, los resources o el hook.
 - Evaluación de selección de herramientas: `python evals/seleccion_herramientas.py [--repeticiones N]`.
   ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; ~45 llamadas a Haiku con 3 repeticiones).
   No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA`) o las descripciones
@@ -37,6 +37,9 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 ```
 .claude/rules/    # Reglas para Claude Code que se cargan según la carpeta
 .claude/skills/   # Skills de Claude Code (ej. /nueva-herramienta)
+.claude/hooks/
+  proteger_andina.py # Hook PreToolUse (Bash y PowerShell): bloquea escrituras en andina.db; pide permiso para el seed
+.claude/settings.json # Permisos (allow / ask / deny) y registro de hooks; compartido en git
 pedidos/
   modelos.py      # Cliente, Pedido, ItemPedido, EstadoPedido
   repositorio.py  # RepositorioPedidos (interfaz) + implementación en memoria con datos de ejemplo
@@ -66,6 +69,7 @@ tests/
   test_servidor_mcp.py     # Cliente MCP por stdio: herramientas, resources y URI desconocida
   test_politica_codigo.py  # El .md de la política coincide con el código; descripciones sin cifras
   test_nombres_herramientas.py # Nombres alineados: DEFINICIONES, _EJECUTORES, HERRAMIENTAS_EXPUESTAS, settings.json
+  test_hook_andina.py      # Hook proteger_andina: deny / ask / pasa, con el JSON de Claude Code; deny y hook en settings
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 15 casos: ¿Claude elige la herramienta correcta? Usa la API (cuesta); no es pytest
@@ -96,10 +100,11 @@ docs/
   y se pasan al servicio con `repositorio=`.
 - **Dinero:** siempre en `Decimal`, nunca `float`.
 - **Reglas de negocio:** siempre en código, nunca solo en el prompt.
-  - ⚠️ **Pendiente de seguridad (Fase 3): la tercera puerta.** Las reglas solo protegen lo que pasa por
-    `asistente/herramientas.py` (chat y MCP). Claude Code tiene terminal y puede abrir `andina.db` (con `sqlite3` o
-    Python) y escribir reembolsos sin pasar por `_validar_reglas_reembolso`. Se cierra en la Fase 3 con un permiso
-    `deny` en `.claude/settings.json` o un hook. Mientras tanto, no escribir en `andina.db` desde la terminal.
+  - **Tercera puerta (cerrada en la etapa 3.1, bitácora #35 y #43):** no se escribe en `andina.db` desde la terminal;
+    los cambios pasan por las herramientas (MCP o chat). Lo hacen cumplir los `deny` de `.claude/settings.json`
+    (`sqlite3`, `Edit`/`Write` sobre `andina.db`) y el hook `.claude/hooks/proteger_andina.py` (Bash y PowerShell:
+    bloquea escrituras, pide permiso para `scripts/seed.py`). El hook solo ve el texto del comando: no reemplaza la
+    protección de fondo, que estaría en la base de datos.
 - Los pedidos se identifican ante el cliente por `numero` (ej. `PED-0001`).
 - **Identidad del cliente:** las herramientas usan el `cliente_id` de la sesión verificada, **nunca** uno enviado por Claude.
   - ⚠️ **Pendiente (Fase 3):** hoy no se cumple. `buscar_pedidos` puede devolver pedidos de cualquier cliente, y
@@ -115,8 +120,8 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Iniciada solo en documentación: ninguna etapa ha empezado todavía; la 3.1 empieza
-cuando el usuario lo indique. Las fases siguientes las define el usuario cuando corresponda.
+**Fase actual: Fase 3 en curso.** Etapa 3.1 terminada; la 3.2 empieza cuando el usuario lo indique. Las fases
+siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -134,7 +139,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
-| 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal | ⏳ |
+| 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal (hook también para PowerShell) | ✅ Terminada |
 | 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle del pedido | ⏳ |
 | 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ⏳ |
 | 3.4 | Agente con el Claude Agent SDK que se conecta al servidor MCP `andina`, con hooks `PreToolUse` y `PostToolUse` | ⏳ |
