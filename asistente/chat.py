@@ -28,6 +28,26 @@ Hablas directamente con los clientes: les ayudas a consultar sus pedidos y a res
 - Si no puedes resolver algo con las herramientas, dilo con claridad. No afirmes que escalaste el caso, que avisaste a un supervisor ni que alguien lo contactará: todavía no puedes hacerlo."""
 
 
+def prompt_sistema() -> str:
+    """El prompt de sistema completo que recibe Claude: SISTEMA + la fecha de hoy."""
+    return f"{SISTEMA}\n\nFecha de hoy: {date.today().isoformat()}."
+
+
+def pedir_respuesta(cliente: anthropic.Anthropic, mensajes: list[dict[str, Any]]):
+    """Una llamada a Claude con los parámetros del chat (modelo, prompt, herramientas, effort).
+
+    Es la única definición de esos parámetros: la usan el chat y la evaluación de evals/, para que no se separen.
+    """
+    return cliente.messages.create(
+        model=config.ANTHROPIC_MODEL,
+        max_tokens=16000,
+        system=prompt_sistema(),
+        tools=herramientas.DEFINICIONES,
+        output_config={"effort": "low"},
+        messages=mensajes,
+    )
+
+
 class AsistenteHelpdesk:
     def __init__(
         self,
@@ -46,17 +66,9 @@ class AsistenteHelpdesk:
     def enviar(self, mensaje: str) -> str:
         """Envía un mensaje del cliente y devuelve la respuesta final de Claude."""
         self._historial.append({"role": "user", "content": mensaje})
-        sistema = f"{SISTEMA}\n\nFecha de hoy: {date.today().isoformat()}."
 
         for _ in range(MAX_PASOS_POR_MENSAJE):
-            respuesta = self._cliente.messages.create(
-                model=config.ANTHROPIC_MODEL,
-                max_tokens=16000,
-                system=sistema,
-                tools=herramientas.DEFINICIONES,
-                output_config={"effort": "low"},
-                messages=self._historial,
-            )
+            respuesta = pedir_respuesta(self._cliente, self._historial)
             # Se guarda el contenido completo (no solo el texto) para conservar el contexto.
             self._historial.append({"role": "assistant", "content": respuesta.content})
 

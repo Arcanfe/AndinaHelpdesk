@@ -14,6 +14,10 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
   sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP o los resources.
+- Evaluación de selección de herramientas: `python evals/seleccion_herramientas.py [--repeticiones N]`.
+  ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; ~45 llamadas a Haiku con 3 repeticiones).
+  No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA`) o las descripciones
+  de las herramientas.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
 
@@ -35,7 +39,8 @@ scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
-  chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz)
+  chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz);
+                  # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
 mcp_server/
   __main__.py     # Entrada: python -m mcp_server
   servidor.py     # Servidor MCP (stdio): publica herramientas de DEFINICIONES y ejecuta con herramientas.ejecutar();
@@ -50,6 +55,8 @@ tests/
   test_servidor_mcp.py     # Cliente MCP por stdio: herramientas, resources y URI desconocida
   test_politica_codigo.py  # El .md de la política coincide con el código; descripciones sin cifras
 pytest.ini        # testpaths = tests, pythonpath = .
+evals/
+  seleccion_herramientas.py # 15 casos: ¿Claude elige la herramienta correcta? Usa la API (cuesta); no es pytest
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal

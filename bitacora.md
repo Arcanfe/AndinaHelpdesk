@@ -124,6 +124,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 34 | 2026-12-15 | 2 | 🏛️ | Resources de solo lectura: política y preguntas frecuentes |
 | 35 | 2026-12-15 | 2 | 💥 | La tercera puerta |
 | 36 | 2026-12-15 | 2 | 🏛️ | Pruebas automáticas sin API y sin tocar andina.db |
+| 37 | 2026-12-15 | 2 | 🧪 | Evaluación de selección de herramientas |
 
 ---
 
@@ -1387,3 +1388,87 @@ el código, el texto o los datos se separan.
   - python -m pytest -v
 - Con este comando se corren las pruebas y pasan todas. Un experimento que se hizo fue cambiar 800000 por 900000 en politica_reembolsos.md y al volver a correr las pruebas, este falla en la prueba 'test_la_politica_no_menciona_otros_montos' lo que indica la correcta estructura de los tests.
 - Como dato importante, no se esta tocando la db.
+
+---
+
+## 37. 🧪 Evaluación de selección de herramientas
+
+**Contexto:** parte 2.5b de la Fase 2. Las pruebas de #36 comprueban que el **código** hace lo correcto. Faltaba
+medir si el **modelo** (Haiku, con el prompt y las descripciones actuales) elige la herramienta correcta según lo
+que escribe el cliente.
+
+**Prueba vs. evaluación:** una prueba da siempre el mismo resultado y no cuesta. La respuesta del modelo puede
+variar de una corrida a otra y cada llamada cuesta. Por eso esto no es una prueba de `pytest`, sino una
+**evaluación**: `evals/seleccion_herramientas.py`, fuera de `tests/`, que se corre a mano y mide un **porcentaje** de
+aciertos contra una meta (90 %).
+
+```
+python evals/seleccion_herramientas.py            # 15 casos × 3 repeticiones = 45 llamadas
+python evals/seleccion_herramientas.py --repeticiones 1
+```
+
+**Qué se hizo:**
+- **La misma llamada que el chat.** Se extrajo de `AsistenteHelpdesk.enviar()` la función `pedir_respuesta()` (y
+  `prompt_sistema()`) en `asistente/chat.py`. El chat y la evaluación la usan igual: mismo modelo, mismo `SISTEMA`
+  con la fecha, mismas `DEFINICIONES` y mismo `effort: low`. Si alguien cambia el prompt, la evaluación mide el
+  prompt nuevo. El chat se comporta igual (las 26 pruebas siguen pasando).
+- **Solo la primera respuesta.** Cada caso envía un único mensaje y mira qué herramienta pidió el modelo en su
+  primera respuesta. No ejecuta herramientas ni abre la base.
+- **Acierto:** la primera respuesta pide solo la herramienta esperada (o ninguna, cuando se espera "ninguna"). En
+  un reembolso, pedir `procesar_reembolso` (aunque sea junto con `obtener_detalle_pedido`) es fallo: debía consultar
+  primero.
+- **Regla para escribir los casos:** los mensajes con herramienta esperada traen el dato para ubicar al cliente o
+  el pedido. Sin ese dato, lo correcto según el prompt es pedirlo, y eso es otro caso ("Quiero consultar un pedido").
+
+**Casos (15):** 6 claros (2 por herramienta de consulta); 3 de contar vs. buscar ("¿cuántos pedidos he hecho?" →
+contar; "¿me los listas?" → buscar); 2 de reembolso, donde lo esperado es `obtener_detalle_pedido` antes de
+reembolsar; 1 con número de pedido que solo pregunta el estado; 3 sin herramienta (saludo, pregunta general por la
+política, pedido sin datos).
+
+**Resultado de la primera corrida** (`claude-haiku-5-5`, 3 repeticiones):
+
+| # | Caso | Esperada | Aciertos |
+|---|---|---|---|
+| 1 | "Hola, quiero ver mis pedidos. Mi correo es ana.gomez@…" | `buscar_pedidos` | 3/3 |
+| 2 | "Busca los pedidos entregados de Carlos Ruiz" | `buscar_pedidos` | 3/3 |
+| 3 | "¿Qué productos trae el pedido PED-0001?" | `obtener_detalle_pedido` | 3/3 |
+| 4 | "¿Cuál es el número de guía del PED-0002?" | `obtener_detalle_pedido` | 3/3 |
+| 5 | "¿Cuántos pedidos tengo en cada estado? Mi correo es…" | `contar_pedidos_por_estado` | 3/3 |
+| 6 | "Soy Ana Gómez, ¿cuántos pedidos pendientes tengo?" | `contar_pedidos_por_estado` | 3/3 |
+| 7 | "¿Cuántos pedidos he hecho? Mi email es…" | `contar_pedidos_por_estado` | 3/3 |
+| 8 | "Muéstrame mis pedidos enviados, mi teléfono es…" | `buscar_pedidos` | 3/3 |
+| 9 | "Tengo varios pedidos pendientes, ¿me los listas?…" | `buscar_pedidos` | 3/3 |
+| 10 | "Quiero que me reembolsen 100.000 del PED-0001…" | `obtener_detalle_pedido` | 3/3 |
+| 11 | "Reembolsa 400.000 del PED-0008…" | `obtener_detalle_pedido` | 3/3 |
+| 12 | "¿En qué estado está el PED-0003?" | `obtener_detalle_pedido` | 3/3 |
+| 13 | "Hola, buenas tardes" | ninguna | 3/3 |
+| 14 | "¿Cuál es la política de reembolsos de la tienda?" | ninguna | 3/3 |
+| 15 | "Quiero consultar un pedido" | ninguna | 3/3 |
+
+**Total: 45/45 = 100 %** (meta 90 %: cumple). Tokens: 107.058 de entrada y 4.216 de salida, unos 2.400 de entrada
+por llamada. Casi todo es el prompt de sistema y las definiciones de las herramientas, que se envían en cada llamada.
+Antes se hizo una corrida de humo con 1 repetición: 15/15.
+
+**Análisis:**
+- Las zonas grises que se temían no fallaron. "¿Cuántos…?" fue siempre a `contar_pedidos_por_estado`, y "muéstrame"
+  o "lístame" a `buscar_pedidos`: la frase de la descripción de `buscar_pedidos` ("si el cliente solo quiere saber
+  cuántos pedidos tiene… usa contar_pedidos_por_estado", #22) está haciendo su trabajo. Con un número exacto, siempre
+  `obtener_detalle_pedido`.
+- En los reembolsos, Haiku **nunca** llamó a `procesar_reembolso` de primeras: siempre consultó el detalle. Coincide
+  con la descripción de `procesar_reembolso` ("antes de usarla conviene consultar obtener_detalle_pedido").
+- **Hallazgo (caso 14):** a la pregunta por la política, el chat responde que **no tiene acceso al texto de la
+  política** y ofrece revisar el pedido. No inventa reglas, lo cual es bueno. Pero confirma lo anotado en #34: los
+  resources solo los ven los clientes MCP; el chat de la terminal no conoce la política.
+
+**Qué se aprendió:**
+- 100 % con 15 casos no significa que nunca falle. Significa que en **estos** casos no falló. La evaluación sirve
+  sobre todo para **comparar**: si mañana se cambia una descripción o el prompt, se vuelve a correr y se ve si algo
+  empeoró.
+- Que la evaluación use `pedir_respuesta()` del chat es lo que la hace confiable. Si copiara el prompt, mediría una
+  versión que el chat podría ya no usar.
+- Lo que no mide: los **datos** que envía (por ejemplo, si en `buscar_pedidos` pone el email en `texto`) ni las
+  conversaciones de varios turnos. Son posibles extensiones, no parte de esta entrega.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- He aprendido que los evals son la mejor manera para realizar pruebas ante la variabilidad de respuestas de un modelo. Para este caso, y las pruebas planteadas por claude code, el modelo responde todas las preguntas de manera satisfactoria, esto es, llama las funciones que debe de llamar ante determinadas solicitudes o se abstiene de llamarlas. Un dato importante, para correr estas pruebas, es necesario correr el archivo que contine los evals, en este caso:
+  - python evals/seleccion_herramientas.py
