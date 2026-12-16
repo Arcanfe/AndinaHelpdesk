@@ -178,9 +178,11 @@ def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
     Un resultado vacío (por ejemplo, 0 pedidos) no es un error.
     """
     ejecutor = _EJECUTORES.get(nombre)
-    if ejecutor is None:
+    definicion = next((d for d in DEFINICIONES if d["name"] == nombre), None)
+    if ejecutor is None or definicion is None:
+        # Sin ejecutor o sin definición, para quien llama la herramienta no existe (mismo mensaje en los dos casos).
         raise ErrorHerramienta(f"La herramienta '{nombre}' no existe.")
-    _validar_datos(nombre, entrada)
+    _validar_datos(definicion["input_schema"], entrada)
     try:
         resultado = ejecutor(**entrada)
     except ErrorHerramienta:
@@ -195,13 +197,12 @@ def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
     return json.dumps(resultado, ensure_ascii=False)
 
 
-def _validar_datos(nombre: str, entrada: dict[str, Any]) -> None:
+def _validar_datos(esquema: dict[str, Any], entrada: dict[str, Any]) -> None:
     """Revisa los nombres de los datos contra el input_schema de DEFINICIONES.
 
     Así el error dice qué dato sobra o falta y cuáles son válidos, en vez del texto de Python en inglés
     (que además mostraba el nombre interno de la función).
     """
-    esquema = next(d["input_schema"] for d in DEFINICIONES if d["name"] == nombre)
     validos = list(esquema.get("properties", {}))
 
     desconocidos = [c for c in entrada if c not in validos]

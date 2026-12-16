@@ -54,6 +54,7 @@ tests/
   test_tipos_error.py      # validacion, no_encontrado, regla_negocio, transitorio, interno; vacío no es error
   test_servidor_mcp.py     # Cliente MCP por stdio: herramientas, resources y URI desconocida
   test_politica_codigo.py  # El .md de la política coincide con el código; descripciones sin cifras
+  test_nombres_herramientas.py # Nombres alineados: DEFINICIONES, _EJECUTORES, HERRAMIENTAS_EXPUESTAS, settings.json
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 15 casos: ¿Claude elige la herramienta correcta? Usa la API (cuesta); no es pytest

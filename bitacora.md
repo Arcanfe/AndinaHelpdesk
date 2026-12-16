@@ -1608,5 +1608,13 @@ lo comprueba. Queda como pendiente; no se arregló en este experimento.
   de las dos vio que el chat ya no podía contar. Faltan pruebas que comprueben que **cada nombre de `DEFINICIONES`
   tiene su ejecutor** (y viceversa) y que **cada herramienta expuesta existe**.
 
+**Pendientes cerrados:** se agregó `tests/test_nombres_herramientas.py`, que comprueba que `DEFINICIONES` y
+`_EJECUTORES` tienen exactamente los mismos nombres, que cada nombre de `HERRAMIENTAS_EXPUESTAS` existe y que cada
+regla `mcp__andina__…` de `.claude/settings.json` apunta a una herramienta que existe. Además, `ejecutar()` ahora busca
+la definición antes de validar: si falta el ejecutor **o** la definición, responde
+`ErrorHerramienta("La herramienta '…' no existe.")` (tipo `validacion`), y `_validar_datos()` recibe el esquema ya
+encontrado, así que el `StopIteration` ya no puede escaparse. Resultado: 38 pruebas pasan. Al repetir el renombre de
+este experimento, fallan las 3 pruebas nuevas, una por cada lugar desalineado, más la del MCP.
+
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Se demuestra en efecto que el nombre puede dar una referencia, pero lo que mas aprecia el modelo es una buena descripcion para saber que herramientas usar, como y cuando.
