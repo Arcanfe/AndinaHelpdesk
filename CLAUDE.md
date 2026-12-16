@@ -115,16 +115,35 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 2 terminada.** La Fase 3 y las siguientes las define el usuario cuando corresponda.
+**Fase actual: Fase 3 en curso.** Iniciada solo en documentación: ninguna etapa ha empezado todavía; la 3.1 empieza
+cuando el usuario lo indique. Las fases siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
 | 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | ✅ Terminada |
 | 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skills `/nueva-herramienta` y `/revisar-herramienta`) | ✅ Terminada |
 | 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | ✅ Terminada |
-| 3+ | Por definir por el usuario | ⏳ |
+| 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | 🔄 En curso |
+| 4+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
+
+### Etapas de la Fase 3
+
+Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
+
+| Etapa | Alcance | Estado |
+|-------|---------|--------|
+| 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal | ⏳ |
+| 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle del pedido | ⏳ |
+| 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ⏳ |
+| 3.4 | Agente con el Claude Agent SDK que se conecta al servidor MCP `andina`, con hooks `PreToolUse` y `PostToolUse` | ⏳ |
+| 3.5 | Escalado y handoff en JSON | ⏳ |
+| 3.6 | Sesiones | ⏳ |
+| 3.7 | Evaluación de 20 casos (meta: 80 % resueltos en el primer contacto) | ⏳ |
+| 3.8 | Cierre de la fase | ⏳ |
+
+**Fuera del alcance de la Fase 3:** interfaz web, canales reales (correo, WhatsApp, etc.) y varios agentes.
 
 **Nota de cierre de la Fase 2:** el resource de política cubre solo **reembolsos**. La parte de **devoluciones** no se
 publicó porque sus reglas (30 días, productos no retornables) todavía no están en código; quedó como pendiente de la
@@ -154,15 +173,18 @@ Fase 3 (ver "Preguntas abiertas").
   `asistente/herramientas.py`. Ninguna puerta de entrada se salta las reglas.
 - MCP: los resources son `andina://politica-reembolsos` y `andina://faqs` (`text/markdown`). Si una regla de
   reembolso cambia en el código, se actualiza también `politica_reembolsos.md`: el texto describe, el código decide.
+- Fase 3: el agente nuevo se construye con el **Claude Agent SDK** y se conecta al servidor MCP `andina`.
+  `chat.py` (y `asistente/chat.py`) se **conserva como referencia**: no se borra ni se reemplaza.
+- Reembolsos: Claude **debe confirmar con el cliente** antes de procesar un reembolso.
+- Reembolsos: un reembolso **no cambia el estado del pedido**. `estado_reembolso` (`ninguno`, `parcial`, `total`)
+  se **calcula** a partir de la tabla `reembolsos` y **no se guarda** en la base.
 
 ## Preguntas abiertas
 
-- Reembolsos: ¿Claude debe confirmar con el cliente antes de ejecutarlo? ¿Un reembolso total cambia el pedido a `devuelto`?
-
-- Pendiente (Fase 3): mostrar `disponible_sin_supervisor` en el detalle del pedido, calculado
+- Pendiente (Fase 3, etapa 3.2): mostrar `disponible_sin_supervisor` en el detalle del pedido, calculado
   con `_total_reembolsado`, para que Claude advierta el límite antes de intentar un reembolso.
 
-- Pendiente (Fase 3): **política de devoluciones**, en dos partes que van juntas: sus reglas **en código** (plazo de
+- Pendiente (Fase 3, etapa 3.2): **política de devoluciones**, en dos partes que van juntas: sus reglas **en código** (plazo de
   30 días desde la entrega y productos no retornables; los datos ya existen: `es_retornable`, `fecha_entrega`, y
   `PED-0009` / `PED-0010` en `scripts/seed.py`) y su texto en el resource de política (`mcp_server/recursos/`),
   describiendo solo lo que el código aplique. Primero el código, después el texto.

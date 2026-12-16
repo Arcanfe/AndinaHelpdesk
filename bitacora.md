@@ -129,6 +129,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 39 | 2026-12-15 | 2 | 🧪 | Experimento: nombre vago con descripción buena |
 | 40 | 2026-12-15 | 2 | 💥 | Qué Python arranca el servidor MCP: ANDINA_PYTHON |
 | 41 | 2026-12-15 | 2 | 💡 | Cierre de la Fase 2 |
+| 42 | 2026-12-15 | 3 | 🏛️ | Inicio de la Fase 3: etapas y tres decisiones |
 
 ---
 
@@ -1727,5 +1728,79 @@ Anotado en `CLAUDE.md`. El alcance de la Fase 3 lo define el usuario.
   vs. `settings.local.json` (personal), `/mcp`, `/permissions`, mencionar resources con `@`.
 - **Pruebas y evaluaciones:** fixtures, aislamiento de la base, pruebas que se pueden romper a propósito para ver que
   sirven, evaluación con repeticiones y meta, experimentos con hipótesis, medición y restauración.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 42. 🏛️ Inicio de la Fase 3: etapas y tres decisiones
+
+**Contexto:** la Fase 2 dejó un servidor MCP con las reglas de reembolso en código, pero con pendientes claros (#41):
+la tercera puerta (#35), la identidad del cliente, la política de devoluciones y dos preguntas abiertas sobre
+reembolsos. Además, el chat de la terminal es un bucle manual (#6) que no usa el servidor MCP.
+
+**Decisión / Cambio:** la Fase 3 arranca **solo en documentación** (`CLAUDE.md`), sin código. Se define por etapas,
+y cada una empieza cuando el usuario la inicia:
+
+| Etapa | Alcance |
+|---|---|
+| 3.1 | Tercera puerta: `deny` y hook en Claude Code |
+| 3.2 | Devoluciones en código y en la política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle |
+| 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión, nombres repetidos |
+| 3.4 | Agente con el Claude Agent SDK conectado al MCP `andina`, con hooks `PreToolUse` y `PostToolUse` |
+| 3.5 | Escalado y handoff en JSON |
+| 3.6 | Sesiones |
+| 3.7 | Evaluación de 20 casos (meta: 80 % resueltos en el primer contacto) |
+| 3.8 | Cierre |
+
+**Fuera del alcance:** interfaz web, canales reales y varios agentes.
+
+El orden tiene una lógica: primero se cierran los huecos de seguridad y de reglas (3.1 a 3.3) sobre la lógica que ya
+existe, y **después** se construye el agente nuevo (3.4) encima. Así el agente nace usando herramientas que ya
+respetan las reglas y la identidad, en vez de heredar los huecos.
+
+Se tomaron tres decisiones:
+
+**1. El agente nuevo usa el Claude Agent SDK; `chat.py` se conserva como referencia.**
+El Agent SDK trae el bucle de herramientas, la conexión a servidores MCP y los hooks (`PreToolUse`, `PostToolUse`)
+ya hechos. El agente se conecta al servidor MCP `andina`, así que usa la misma puerta (y las mismas reglas) que
+Claude Code.
+- *Alternativa descartada: seguir ampliando el bucle manual de `asistente/chat.py`.* Habría que escribir a mano lo que
+  el SDK ya resuelve (hooks, conexión MCP, sesiones), y el chat seguiría llamando a las herramientas directo, sin
+  pasar por el MCP.
+- *Alternativa descartada: borrar `chat.py` y reemplazarlo.* Se pierde la referencia de cómo funciona el bucle "por
+  dentro" (#6), que es material de aprendizaje, y la evaluación de la Fase 2 depende de `pedir_respuesta()` (#37).
+
+**2. Claude debe confirmar con el cliente antes de procesar un reembolso.**
+Un reembolso mueve dinero y no se deshace con un mensaje. Confirmar ("¿Confirmas el reembolso de X COP del pedido
+PED-…?") evita reembolsos por malentendidos, por ejemplo cuando el cliente solo preguntaba si podía pedirlo.
+- *Alternativa descartada: ejecutar apenas el cliente lo pide.* Más rápido, pero una frase ambigua termina en un
+  movimiento de dinero real.
+- *Alternativa descartada: confiar solo en el `ask` de `.claude/settings.json` (#30).* Ese permiso protege a quien usa
+  Claude Code, no al cliente del helpdesk: en el agente nuevo no hay nadie de la tienda aprobando cada llamada. La
+  confirmación tiene que ser con el cliente, dentro de la conversación (y, como toda regla, en lo posible respaldada
+  en código, no solo en el prompt, #9).
+
+**3. Un reembolso no cambia el estado del pedido: `estado_reembolso` se calcula y no se guarda.**
+`estado_reembolso` (`ninguno`, `parcial`, `total`) sale de comparar la suma de la tabla `reembolsos` con el total del
+pedido, cada vez que se consulta. El `estado` del pedido sigue describiendo la logística (`entregado`, etc.).
+- *Alternativa descartada: cambiar el pedido a `devuelto` con un reembolso total.* Mezcla dos cosas distintas: si el
+  producto volvió (logística) y cuánto dinero se devolvió (finanzas). Además, la regla "solo pedidos `entregado`"
+  rechazaría cualquier operación posterior sobre ese pedido.
+- *Alternativa descartada: guardar `estado_reembolso` como columna en `pedidos`.* Es un dato derivado: guardarlo crea
+  dos fuentes de verdad que se pueden desincronizar (por ejemplo, si un reembolso se escribe por la tercera puerta,
+  #35). Calcularlo garantiza que siempre coincide con la tabla `reembolsos`.
+
+**Qué se descubrió:** las dos preguntas abiertas de reembolsos de la Fase 2 quedaron respondidas con las decisiones 2
+y 3, y salieron de "Preguntas abiertas" en `CLAUDE.md`. Los pendientes de devoluciones y de
+`disponible_sin_supervisor` siguen ahí, marcados para la etapa 3.2.
+
+**Concepto para aprender:**
+- **Dividir una fase en etapas pequeñas y ordenadas por dependencia:** primero lo que protege (seguridad, reglas,
+  identidad), después lo que se apoya en eso (el agente).
+- **Dato derivado vs. dato guardado:** si un valor se puede calcular a partir de otros, guardarlo es una copia que
+  puede mentir. Se calcula, salvo que haya una razón fuerte (rendimiento, historia) para guardarlo.
+- **Confirmación con humano en acciones irreversibles** (*human in the loop*): el permiso de la herramienta y la
+  confirmación del cliente son controles distintos, para personas distintas.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
