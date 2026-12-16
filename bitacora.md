@@ -126,6 +126,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 36 | 2026-12-15 | 2 | 🏛️ | Pruebas automáticas sin API y sin tocar andina.db |
 | 37 | 2026-12-15 | 2 | 🏛️ | Evaluación de selección de herramientas |
 | 38 | 2026-12-15 | 2 | 🧪 | Experimento: descripciones que se solapan |
+| 39 | 2026-12-15 | 2 | 🧪 | Experimento: nombre vago con descripción buena |
 
 ---
 
@@ -1536,3 +1537,76 @@ apunta directo al nombre.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Entiendo que la descripcion es importante, con este experimento se valida que los tests operaban correctamente y mas alla que el 100% que se consiguio en #37 en parte tienen su razon de ser. Ante pruebas/evals donde el porcentaje de acierto era tan alto, se comprueba que al realizar cambios sobre lo que funcionaba, es lo que puede hacer que el agente falle en la seleccion de como actuar.
+
+---
+
+## 39. 🧪 Experimento: nombre vago con descripción buena
+
+**Contexto:** parte 2.6, experimento 2. Es el espejo de #38: allá se dejó el **nombre bueno con una descripción
+vaga**; aquí, el **nombre vago con la descripción buena**. **El cambio no se guardó en git.**
+
+**Qué se cambió (temporalmente):**
+- En `DEFINICIONES`, `contar_pedidos_por_estado` pasó a llamarse **`consultar_pedidos_2`**, sin tocar su descripción.
+- En la descripción de `buscar_pedidos`, "usa contar_pedidos_por_estado" pasó a "usa consultar_pedidos_2".
+- En `evals/seleccion_herramientas.py`, solo el valor esperado de los casos 5, 6 y 7. Ningún mensaje cambió.
+
+Después se restauró con `git checkout -- asistente/herramientas.py evals/seleccion_herramientas.py`.
+
+**Resultados de la evaluación** (`claude-haiku-5-5`, 15 casos × 3 repeticiones):
+
+| Momento | Aciertos | Porcentaje |
+|---|---|---|
+| Antes (#37, #38 restaurado) | 45/45 | 100 % |
+| Durante (nombre vago, descripción buena) | 45/45 | **100 %** |
+| Después (restaurado) | 45/45 | 100 % |
+
+**Qué casos fallaron:** ninguno. Los casos 5, 6 y 7 ("¿cuántos…?") eligieron `consultar_pedidos_2` en los 9 intentos.
+
+**Comparación con #38: ¿pesa más el nombre o la descripción?**
+
+| Experimento | Nombre | Descripción | Resultado |
+|---|---|---|---|
+| #38 | Bueno (`contar_pedidos_por_estado`) | Vaga ("Consulta pedidos de un cliente.") | 95,6 %: fallaron los casos 6 y 7 |
+| #39 | Vago (`consultar_pedidos_2`) | Buena (la original) | 100 % |
+
+En estos casos **pesa más la descripción**. Con una descripción que dice qué hace ("cuenta cuántos pedidos hay en
+cada estado"), cuándo usarla ("cuando el cliente pregunta cuántos pedidos tiene") y cuándo no ("no devuelve los
+pedidos: para verlos usa buscar_pedidos"), el modelo eligió bien aunque el nombre no dijera nada. Además, la frase de
+desempate en `buscar_pedidos` apuntaba al nombre nuevo. En #38, el buen nombre solo amortiguó la mala descripción.
+
+Matiz: son 15 casos y 3 repeticiones, con un solo modelo. Es una tendencia clara, no una ley. Lo práctico es que los
+dos importan: el nombre es lo primero que se lee y la descripción es la que desempata.
+
+**Pero la evaluación no ve lo que se rompe.** El 100 % mide solo que el modelo **elige** la herramienta. No la
+ejecuta. Al correr `python -m pytest` sin restaurar, y al revisar el resto del código (sin cambiarlo):
+
+**Lo que se rompe al renombrar una herramienta:**
+
+| Lugar | Qué pasa |
+|---|---|
+| `_EJECUTORES` (`asistente/herramientas.py`) | Sigue con la clave `contar_pedidos_por_estado`. Claude pide `consultar_pedidos_2` y `ejecutar()` responde "La herramienta 'consultar_pedidos_2' no existe." **En el chat, contar pedidos fallaría siempre**, aunque la evaluación diga 100 %. La regla de `asistente.md` ya lo advierte: el nombre de la definición y la clave en `_EJECUTORES` deben ser iguales. |
+| `HERRAMIENTAS_EXPUESTAS` (`mcp_server/servidor.py`) | Sigue con el nombre viejo. Como el servidor publica solo las definiciones cuyo nombre está en la lista blanca, la herramienta **desaparece del MCP sin ningún error**: quedan 3. |
+| `tests/test_servidor_mcp.py` | `test_lista_las_4_herramientas` **falla**: espera 4 herramientas y el MCP publica 3. Fue la **única** prueba que falló (1 de 26). |
+| `.claude/settings.json` | La regla `allow` `mcp__andina__contar_pedidos_por_estado` queda apuntando a un nombre que ya no existe. Si la herramienta se publicara con el nombre nuevo, Claude Code pediría permiso para usarla. No es peligroso, pero la configuración queda desactualizada. |
+| `evals/seleccion_herramientas.py` | Hubo que cambiar a mano los valores esperados. |
+| `CLAUDE.md`, `bitacora.md` | Mencionan el nombre viejo. |
+| Historial de una conversación ya empezada | Si el historial trae llamadas con el nombre viejo, el modelo podría volver a pedirlo. |
+
+**Hallazgo (error escondido):** si alguien llama a `ejecutar("contar_pedidos_por_estado", ...)` con el nombre
+viejo, el ejecutor existe pero la definición no. Entonces `_validar_datos()` busca la definición con `next(...)` y
+lanza **`StopIteration`**, una excepción que no es `ErrorHerramienta`. Esa excepción se escapa del manejo de errores de
+#31 a #33: en el chat rompería la conversación y por MCP llegaría como un error crudo del SDK. Hoy no pasa, porque
+los nombres coinciden, pero muestra que el código **supone** que `DEFINICIONES` y `_EJECUTORES` están alineados y no
+lo comprueba. Queda como pendiente; no se arregló en este experimento.
+
+**Qué se aprendió:**
+- Para elegir la herramienta, la descripción pesa más que el nombre (en estos casos).
+- Para **que funcione**, el nombre pesa muchísimo: es la clave que une la definición, el ejecutor, la lista blanca
+  del MCP, los permisos de Claude Code, las pruebas y la evaluación. Renombrar una herramienta es un cambio en
+  muchos lugares, no en uno.
+- Cada comprobación ve una cosa distinta: la evaluación vio "100 %"; pytest vio que el MCP perdió una herramienta; ninguna
+  de las dos vio que el chat ya no podía contar. Faltan pruebas que comprueben que **cada nombre de `DEFINICIONES`
+  tiene su ejecutor** (y viceversa) y que **cada herramienta expuesta existe**.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Se demuestra en efecto que el nombre puede dar una referencia, pero lo que mas aprecia el modelo es una buena descripcion para saber que herramientas usar, como y cuando.
