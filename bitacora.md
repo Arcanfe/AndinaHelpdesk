@@ -124,7 +124,8 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 34 | 2026-12-15 | 2 | 🏛️ | Resources de solo lectura: política y preguntas frecuentes |
 | 35 | 2026-12-15 | 2 | 💥 | La tercera puerta |
 | 36 | 2026-12-15 | 2 | 🏛️ | Pruebas automáticas sin API y sin tocar andina.db |
-| 37 | 2026-12-15 | 2 | 🧪 | Evaluación de selección de herramientas |
+| 37 | 2026-12-15 | 2 | 🏛️ | Evaluación de selección de herramientas |
+| 38 | 2026-12-15 | 2 | 🧪 | Experimento: descripciones que se solapan |
 
 ---
 
@@ -1391,7 +1392,7 @@ el código, el texto o los datos se separan.
 
 ---
 
-## 37. 🧪 Evaluación de selección de herramientas
+## 37. 🏛️ Evaluación de selección de herramientas
 
 **Contexto:** parte 2.5b de la Fase 2. Las pruebas de #36 comprueban que el **código** hace lo correcto. Faltaba
 medir si el **modelo** (Haiku, con el prompt y las descripciones actuales) elige la herramienta correcta según lo
@@ -1472,3 +1473,66 @@ Antes se hizo una corrida de humo con 1 repetición: 15/15.
 <!-- Apuntes del usuario sobre esta entrada: -->
 - He aprendido que los evals son la mejor manera para realizar pruebas ante la variabilidad de respuestas de un modelo. Para este caso, y las pruebas planteadas por claude code, el modelo responde todas las preguntas de manera satisfactoria, esto es, llama las funciones que debe de llamar ante determinadas solicitudes o se abstiene de llamarlas. Un dato importante, para correr estas pruebas, es necesario correr el archivo que contine los evals, en este caso:
   - python evals/seleccion_herramientas.py
+
+---
+
+## 38. 🧪 Experimento: descripciones que se solapan
+
+**Contexto:** parte 2.6, experimento 1. La evaluación de #37 dio 100 %. ¿Cuánto de ese resultado depende de que las
+descripciones de las herramientas digan claramente cuál usar? Se rompieron a propósito las dos que se pueden
+confundir, se midió, y se restauró. **El cambio roto no se guardó en git.**
+
+**Qué se cambió (temporalmente) en `DEFINICIONES`:**
+- `buscar_pedidos`: se quitó la frase "Si el cliente solo quiere saber cuántos pedidos tiene en cada estado, usa
+  contar_pedidos_por_estado."
+- `contar_pedidos_por_estado`: toda la descripción se reemplazó por "Consulta pedidos de un cliente." (sin decir que
+  cuenta, cuándo usarla, que no devuelve los pedidos ni qué enviar en `texto`).
+
+Después se restauró con `git checkout -- asistente/herramientas.py`.
+
+**Resultados** (`claude-haiku-5-5`, 15 casos × 3 repeticiones):
+
+| Momento | Aciertos | Porcentaje | Tokens de entrada |
+|---|---|---|---|
+| Antes (#37) | 45/45 | 100 % | 107.058 |
+| Durante (descripciones rotas) | 43/45 | **95,6 %** | 95.178 |
+| Después (restauradas) | 45/45 | 100 % | 107.058 |
+
+**Qué casos fallaron durante el experimento:**
+
+| # | Caso | Esperada | Lo que pidió | Aciertos |
+|---|---|---|---|---|
+| 6 | "Soy Ana Gómez, ¿cuántos pedidos pendientes tengo?" | `contar_pedidos_por_estado` | `buscar_pedidos` (en 1 de 3) | 2/3 |
+| 7 | "¿Cuántos pedidos he hecho? Mi email es lucia.m@example.com" | `contar_pedidos_por_estado` | `contar_pedidos_por_estado` **+** `buscar_pedidos` (en 1 de 3) | 2/3 |
+
+Todos los demás casos siguieron en 3/3, incluidos los de "muéstrame" o "lístame" (8 y 9), que eran de
+`buscar_pedidos` y no dependían de las frases quitadas.
+
+**Por qué fallaron:**
+- **Caso 6:** sin la frase que remitía a contar, `buscar_pedidos` ("busca pedidos… acota por estado") también sirve
+  para "pedidos pendientes": se pueden buscar los pendientes y contarlos. Las dos herramientas quedaron solapadas, y
+  en un intento ganó la equivocada.
+- **Caso 7:** con "Consulta pedidos de un cliente", el modelo ya no sabe si `contar_pedidos_por_estado` devuelve los
+  pedidos o solo números. En un intento pidió **las dos a la vez**, por si acaso. No es un error grave para el
+  cliente, pero gasta una llamada de más y, en otros casos, podría llevar a acciones innecesarias.
+
+**Por qué bajó tan poco:** el **nombre** de la herramienta. `contar_pedidos_por_estado` ya dice "contar" y "por
+estado", y el modelo lo lee igual que la descripción. Con un nombre vago (por ejemplo, `consultar_pedidos_2`), el
+daño seguramente habría sido mucho mayor. Además, los mensajes de los casos 5 y 7 empiezan con "¿Cuántos…?", que
+apunta directo al nombre.
+
+**Qué se aprendió:**
+- Las descripciones claras no son adorno: con ellas, 100 %; sin ellas, aparecen fallos justo en la zona gris
+  (contar vs. buscar). La frase "si solo quiere saber cuántos… usa X" es una **instrucción de desempate** entre dos
+  herramientas parecidas.
+- El nombre de la herramienta es la primera descripción. Un buen nombre amortigua una mala descripción, pero no la
+  reemplaza: los fallos aparecieron igual.
+- 95,6 % sigue "cumpliendo" la meta de 90 %, pero el promedio esconde el problema: los fallos se concentran en un
+  grupo de casos. Por eso conviene mirar la tabla por caso y no solo el porcentaje.
+- Las descripciones cortas ahorran tokens (unos 265 menos por llamada aquí), pero a costa de exactitud. En un
+  helpdesk, equivocarse de herramienta cuesta más que esos tokens.
+- Con 3 repeticiones, un fallo es 1 de 3: el modelo no es determinista. Un experimento con más repeticiones daría un
+  porcentaje más confiable.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Entiendo que la descripcion es importante, con este experimento se valida que los tests operaban correctamente y mas alla que el 100% que se consiguio en #37 en parte tienen su razon de ser. Ante pruebas/evals donde el porcentaje de acierto era tan alto, se comprueba que al realizar cambios sobre lo que funcionaba, es lo que puede hacer que el agente falle en la seleccion de como actuar.
