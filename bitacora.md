@@ -132,6 +132,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 42 | 2026-12-15 | 3 | 🏛️ | Inicio de la Fase 3: etapas y tres decisiones |
 | 43 | 2026-12-16 | 3 | 🏛️ | Tercera puerta cerrada: deny + hook |
 | 44 | 2026-12-16 | 3 | 🏛️ | Devoluciones en código: plazo, retornables y disponible calculado |
+| 45 | 2026-12-17 | 3 | 🏛️ | Identidad del cliente: verificación y sesión en el código |
 
 ---
 
@@ -1996,3 +1997,109 @@ le dice a Claude que no afirme haber escalado nada.
   - Reembolsa 50.000 del PED-0010 porque el parlante falló -> 'No procesé el reembolso porque el PED-0010 está fuera del plazo de 30 días.'
   - Reembolsa 90.000 del PED-0009 -> Lo permite
 - Es util tener presente que la fecha fija es de mucha utilidad para validar las fechas de los demas registros de pedidos.
+
+---
+
+## 45. 🏛️ Identidad del cliente: verificación y sesión en el código
+
+**Contexto:** hasta la etapa 3.2, cualquier conversación podía ver y reembolsar pedidos de **cualquier** cliente.
+`buscar_pedidos` buscaba por el nombre, email o teléfono que enviaba Claude, y `obtener_detalle_pedido` /
+`procesar_reembolso` aceptaban cualquier número de pedido. Con dos clientes llamados "Ana Gómez" (seed, #13), un
+nombre ni siquiera identificaba a una persona. Era el pendiente de seguridad de `CLAUDE.md` para chat y MCP.
+
+**Decisión / Cambio (etapa 3.3):**
+
+1. **Herramienta `verificar_identidad(email, numero_pedido)`.** Busca el pedido y compara el email de su dueño (sin
+   mayúsculas ni espacios). Si coincide, el **código** guarda `cliente_id` y `nombre` en la sesión y responde con el
+   nombre. Si no, responde `validacion`: "Los datos no coinciden. Pide al cliente que revise su email y el número
+   de pedido. Intentos restantes: N." El mensaje es **el mismo** si el email no existe, si el pedido no existe o si
+   el pedido es de otro cliente. Al tercer fallo la verificación queda bloqueada en esa sesión (`regla_negocio`,
+   aunque después lleguen los datos correctos). Faltar un dato es un error de esquema y no cuenta como intento.
+2. **La sesión vive en el código** (`asistente/sesion.py`): `Sesion(cliente_id, nombre, intentos_fallidos)`.
+   - `ejecutar(nombre, entrada, sesion)`: la sesión es un parámetro **obligatorio**, sin valor por defecto.
+   - **Chat:** `AsistenteHelpdesk` crea una por conversación; `/nuevo` crea otra.
+   - **MCP:** `_SESION` a nivel de módulo en `servidor.py`, una por proceso. Cada cliente MCP arranca su propio
+     servidor por stdio, así que no se comparte entre clientes.
+   - Los ejecutores reciben la sesión como primer argumento. Claude no puede tocarla: ningún `input_schema` tiene
+     `cliente_id`, y `_validar_datos` rechaza "Dato desconocido: 'cliente_id'".
+3. **La comprobación es central, en `ejecutar()`:** existe la herramienta → esquema → **identidad** → ejecutor.
+   Toda herramienta exige un cliente verificado, salvo las de `_SIN_IDENTIDAD = {"verificar_identidad"}`. Una
+   herramienta nueva queda protegida sin que nadie se acuerde de protegerla (falla cerrado).
+4. **Tipo de error nuevo `identidad_requerida`**, no reintentable. Su mensaje es una instrucción para Claude (#32):
+   "pídele el email con el que compró y el número de uno de sus pedidos, y usa verificar_identidad". Si la sesión
+   está bloqueada, lo dice y no invita a reintentar.
+5. **Las herramientas solo ven al cliente verificado:** `_pedidos_del_cliente` filtra por `cliente_id` y
+   `_pedido_del_cliente` responde `no_encontrado` si el pedido no existe **o es de otro cliente**, con el mismo
+   mensaje. `buscar_pedidos` y `contar_pedidos_por_estado` ya no reciben `texto`: el cliente sale de la sesión, y
+   un dato "nombre" solo invitaba a Claude a buscar por nombre. `pedidos/servicio.py` no cambió.
+6. **Prompt del chat:** pedir email **y** número de pedido antes de cualquier consulta; no identificar a nadie por
+   su nombre ni adivinar con homónimos; si los datos no coinciden, no decir cuál falló; si quedó bloqueada, no
+   insistir. Las FAQs (`faqs.md`) decían que se podía consultar "con el email, nombre o teléfono": se corrigieron
+   para no prometer algo que el sistema ya no hace, y se agregó "¿Por qué me dicen que los datos no coinciden?".
+7. **Datos para probar a mano:** `docs/datos-de-prueba.md`, con el email y los pedidos de cada cliente del seed
+   (incluidas las dos Ana Gómez). No se importa en `CLAUDE.md`, y `tests/test_datos_de_prueba.py` verifica cada fila
+   contra el seed, para que el documento no se desactualice.
+
+**Alternativas descartadas:**
+- *`cliente_id` como dato de entrada de las herramientas:* Claude lo enviaría, y lo que envía Claude puede salir de
+  un error o de un cliente que pide "muéstrame los pedidos del cliente 4". La identidad la decide el código.
+- *Una sesión global dentro de `herramientas.py`:* el chat y el MCP la compartirían en las pruebas, y nada
+  obligaría a cada puerta a decidir de quién es la sesión. Como parámetro obligatorio, olvidarla es un error visible.
+- *Comprobar la identidad dentro de cada ejecutor:* funciona hasta que alguien agrega una herramienta y se olvida.
+- *Verificar solo con el nombre:* hay dos Ana Gómez. *Solo con el email:* cualquiera que conozca el correo de otra
+  persona entra. Email + número de pedido exige dos datos que normalmente solo tiene el cliente.
+- *Mensajes precisos ("el email no está registrado", "ese pedido no existe"):* ayudan al cliente honesto, pero
+  también a quien prueba datos: permiten saber qué correos y qué pedidos existen (enumeración).
+- *"No autorizado" para el pedido de otro cliente:* confirma que ese pedido existe. `no_encontrado` no da esa pista.
+- *Modo administrador o token de superacceso en las herramientas:* rompe el aislamiento para todos. Un "atajo" para
+  el personal se convierte en la forma más fácil de saltarse la identidad. Si algún día hace falta, irá en
+  herramientas separadas, con su propia verificación.
+- *Dejar `texto` como filtro opcional:* con el cliente ya fijado sobraba, y su descripción hablaba de nombres y emails.
+
+**Pruebas:** 117 en verde (las de reglas ahora actúan como el dueño de cada pedido, con `sesion_de()`, que verifica
+con la herramienta real). Nuevas: verificación correcta e incorrecta, un único mensaje para todos los fallos y sin
+pistas, bloqueo tras 3 intentos (y que una sesión nueva no hereda el bloqueo), las dos Ana Gómez aisladas,
+`no_encontrado` para el pedido ajeno igual que para uno inexistente, reembolso sin verificar →
+`identidad_requerida` sin filas nuevas, y `cliente_id` rechazado como dato. Por la puerta MCP: el reembolso sin
+verificar responde `identidad_requerida`, y el caso del supervisor ahora verifica primero en el mismo proceso, lo
+que comprueba que la sesión del servidor recuerda al cliente entre llamadas.
+
+**Evaluación:** el flujo cambió, así que los casos también. Antes, un mensaje con un número de pedido debía ir
+directo a `obtener_detalle_pedido`; ahora, sin verificar, debe pedir los datos. Casos nuevos (19 × 3):
+- sin verificar y sin los dos datos → ninguna herramienta (incluidos "Soy Ana Gómez..." y un mensaje con solo el
+  email);
+- sin verificar, con email + pedido → `verificar_identidad`;
+- verificado (un intercambio previo fijo, `HISTORIAL_VERIFICADO`) → los casos de antes de buscar, contar y detalle.
+Resultado: **57/57 = 100 %** (antes 45/45 = 100 %). Se corrió sin `PYTHONIOENCODING`: el arreglo de UTF-8 en
+`main()` (#44) funciona.
+
+**Qué se rompió / Qué se descubrió:**
+- **El hook de #43 bloqueó a Claude Code** mientras editaba `test_servidor_mcp.py` con un script de Python: el texto
+  del comando nombraba la base del proyecto y traía un `UPDATE` (el de la base temporal de la prueba). Es el falso
+  positivo que #43 anticipaba. La edición se hizo con la herramienta de edición de archivos. Detalle: el hook trata
+  `del` como comando de borrar, y en español "del" aparece en casi cualquier frase, así que un comando con texto en
+  español que nombre la base tiene muchas probabilidades de bloquearse.
+- **Las pruebas existentes no se podían dejar igual:** todas llamaban a las herramientas sin sesión. Se resolvió
+  con un ayudante que verifica de verdad (`sesion_de()`), en vez de fabricar una sesión con `cliente_id` a mano: así
+  las pruebas de reglas también pasan por la puerta de identidad.
+
+**Límites (aceptados por ahora):**
+- **Email + número de pedido no es autenticación real:** son datos que se conocen y se pueden compartir o filtrar
+  (un correo de confirmación reenviado basta). Lo real sería un código por correo o SMS, o un inicio de sesión;
+  queda fuera del alcance (Fase 3: sin canales reales).
+- **El contador de intentos vive en la sesión:** `/nuevo` en el chat o reiniciar el servidor MCP lo pone en cero.
+  Un límite real se guardaría por email o por origen, en la base, con espera entre intentos.
+- **En Claude Code, el MCP `andina` ahora exige verificar** antes de consultar, con los datos de
+  `docs/datos-de-prueba.md`. La sesión dura lo que dura el proceso del servidor.
+
+**Concepto para aprender:**
+- **La identidad la pone el sistema, no el modelo.** Lo que Claude escribe en una llamada es una entrada más, como
+  un formulario: no sirve para decidir quién es el usuario.
+- **Fallar cerrado por defecto:** la lista de excepciones (`_SIN_IDENTIDAD`) es corta y explícita; todo lo demás
+  queda protegido.
+- **Mensajes de error y enumeración:** el mismo mensaje para "no existe" y "no es tuyo" (y para cualquier dato mal)
+  es una decisión de seguridad, no de redacción.
+- **Contexto por conversación:** la sesión es el estado que no va en el prompt. Cada puerta decide cuánto dura
+  (conversación en el chat, proceso en el MCP).
+
+<!-- Apuntes del usuario sobre esta entrada: -->

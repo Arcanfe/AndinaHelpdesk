@@ -20,17 +20,23 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
 from asistente import herramientas
+from asistente.sesion import Sesion
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="[andina-mcp] %(levelname)s %(message)s")
 log = logging.getLogger("andina-mcp")
 
 # Lista blanca: solo estas herramientas se publican y se pueden llamar por MCP.
 HERRAMIENTAS_EXPUESTAS: tuple[str, ...] = (
+    "verificar_identidad",
     "buscar_pedidos",
     "obtener_detalle_pedido",
     "contar_pedidos_por_estado",
     "procesar_reembolso",
 )
+
+
+# Una sesión por proceso: cada cliente MCP arranca su propio servidor por stdio, así que no se comparte entre clientes.
+_SESION = Sesion()
 
 
 def _definiciones_expuestas() -> list[dict]:
@@ -57,7 +63,7 @@ async def _llamar_herramienta(ctx, params: types.CallToolRequestParams) -> types
         log.warning("herramienta no expuesta: %s", nombre)
         return _error(herramientas.ErrorHerramienta(f"La herramienta '{nombre}' no está disponible en este servidor."))
     try:
-        resultado = herramientas.ejecutar(nombre, params.arguments or {})
+        resultado = herramientas.ejecutar(nombre, params.arguments or {}, _SESION)
     except herramientas.ErrorHerramienta as e:
         log.info("%s -> error %s: %s", nombre, e.tipo, e)
         return _error(e)

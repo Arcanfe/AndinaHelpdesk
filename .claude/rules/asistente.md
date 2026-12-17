@@ -23,7 +23,8 @@ paths:
   | Clase | `tipo` | `reintentable` | Cuándo |
   |---|---|---|---|
   | `ErrorHerramienta` | `validacion` | no | Dato mal escrito o faltante, argumento desconocido, herramienta inexistente |
-  | `PedidoNoEncontrado` | `no_encontrado` | no | El pedido no existe |
+  | `PedidoNoEncontrado` | `no_encontrado` | no | El pedido no existe **o es de otro cliente** (mismo mensaje) |
+  | `IdentidadRequerida` | `identidad_requerida` | no | La sesión no tiene cliente verificado; el mensaje dice qué datos pedir |
   | `ReglaBloqueada` | `regla_negocio` | no | Una regla de negocio impide la operación |
   | `ErrorTransitorio` | `transitorio` | **sí** | La base de datos no está disponible |
   | `ErrorInterno` | `interno` | no | Cualquier otra excepción: un error de programación de la app |
@@ -43,6 +44,17 @@ paths:
   va al registro (`log.exception`, por stderr).
 - **Un resultado vacío no es error:** 0 pedidos se devuelve como resultado normal (`{"cantidad": 0, ...}`).
 - Con `ReglaBloqueada`, el asistente avisa a la interfaz con `al_bloquear_regla` y la terminal muestra `[regla] BLOQUEADO`.
+
+## Identidad y sesión
+
+- `ejecutar(nombre, entrada, sesion)`: la sesión (`asistente/sesion.py`) es **obligatoria** y la crea la puerta
+  (chat: una por conversación; MCP: una por proceso). Nunca hay sesión global en `herramientas.py`.
+- Los ejecutores reciben la sesión como primer argumento: `def _mi_herramienta(sesion, ...)`.
+- **Toda herramienta exige un cliente verificado**, salvo las de `_SIN_IDENTIDAD` (hoy solo `verificar_identidad`).
+  La comprobación es central, en `ejecutar()`: una herramienta nueva queda protegida sin hacer nada.
+- Ningún `input_schema` recibe `cliente_id`. Los pedidos se obtienen con `_pedidos_del_cliente` /
+  `_pedido_del_cliente`, nunca con `consultar_pedidos` / `obtener_pedido` directo en un ejecutor.
+- Sin modo administrador ni token de superacceso: el acceso del personal, si se necesita, irá en herramientas aparte.
 
 ## Reembolsos: `procesar_reembolso(numero, monto, motivo)`
 

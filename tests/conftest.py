@@ -14,7 +14,8 @@ import pytest
 
 import config
 from asistente import herramientas
-from pedidos import RepositorioPedidosSQL, RepositorioReembolsosSQL
+from asistente.sesion import Sesion
+from pedidos import RepositorioPedidosSQL, RepositorioReembolsosSQL, obtener_pedido
 from scripts.seed import sembrar
 
 # "Hoy" fijo para las reglas de plazo: las pruebas no dependen del día en que se corren.
@@ -61,13 +62,22 @@ def filas_reembolsos(bd):
     return contar
 
 
-def ejecutar_ok(nombre: str, datos: dict) -> dict:
+def ejecutar_ok(nombre: str, datos: dict, sesion: Sesion) -> dict:
     """Ejecuta una herramienta que debe funcionar y devuelve su resultado como dict."""
-    return json.loads(herramientas.ejecutar(nombre, datos))
+    return json.loads(herramientas.ejecutar(nombre, datos, sesion))
 
 
-def ejecutar_error(nombre: str, datos: dict) -> dict:
+def ejecutar_error(nombre: str, datos: dict, sesion: Sesion) -> dict:
     """Ejecuta una herramienta que debe fallar y devuelve el contenido de {"error": ...} del JSON de error."""
     with pytest.raises(herramientas.ErrorHerramienta) as info:
-        herramientas.ejecutar(nombre, datos)
+        herramientas.ejecutar(nombre, datos, sesion)
     return json.loads(info.value.a_json())["error"]
+
+
+def sesion_de(numero_pedido: str) -> Sesion:
+    """Sesión verificada como el dueño del pedido, usando la herramienta real verificar_identidad."""
+    dueno = obtener_pedido(numero_pedido, repositorio=herramientas._repo_pedidos).cliente
+    sesion = Sesion()
+    ejecutar_ok("verificar_identidad", {"email": dueno.email, "numero_pedido": numero_pedido}, sesion)
+    assert sesion.cliente_id == dueno.id
+    return sesion

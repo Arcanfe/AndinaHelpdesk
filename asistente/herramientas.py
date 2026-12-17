@@ -26,6 +26,8 @@ from pedidos import (
     obtener_pedido,
 )
 
+from .sesion import MAX_INTENTOS_VERIFICACION, Sesion
+
 LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
 PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todavía se permite
 
@@ -41,22 +43,36 @@ _hoy: Callable[[], date] = date.today
 
 DEFINICIONES: list[dict[str, Any]] = [
     {
-        "name": "buscar_pedidos",
+        "name": "verificar_identidad",
         "description": (
-            "Busca pedidos de la tienda y devuelve un resumen de cada uno "
-            "(número, fecha, cliente, estado, total). Úsala cuando el cliente quiere ver sus "
-            "pedidos y da un dato para ubicarlos (nombre, email, teléfono o parte del número de "
-            "pedido). Envía siempre ese dato en 'texto'; el estado y el rango de fechas son "
-            "opcionales y sirven para acotar el resultado. Si el cliente solo quiere saber cuántos "
-            "pedidos tiene en cada estado, usa contar_pedidos_por_estado."
+            "Verifica la identidad del cliente con el email con el que compró y el número de uno de sus pedidos. "
+            "Si coinciden, la conversación queda asociada a ese cliente y devuelve su nombre; si no, devuelve un "
+            "error 'Los datos no coinciden' sin decir cuál dato falló. Úsala antes de cualquier otra herramienta, "
+            "en cuanto el cliente dé los dos datos; si falta alguno, pídeselo primero. Nunca identifiques al "
+            "cliente solo por su nombre. Tras varios intentos fallidos, la verificación se bloquea en la conversación."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "texto": {
-                    "type": "string",
-                    "description": "Dato a buscar (parcial, sin distinguir mayúsculas) en número de pedido, nombre, email o teléfono del cliente.",
-                },
+                "email": {"type": "string", "description": "Email con el que el cliente hizo sus compras."},
+                "numero_pedido": {"type": "string", "description": "Número de uno de sus pedidos, ej. PED-0001."},
+            },
+            "required": ["email", "numero_pedido"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "buscar_pedidos",
+        "description": (
+            "Lista los pedidos del cliente verificado y devuelve un resumen de cada uno "
+            "(número, fecha, cliente, estado, total). Úsala cuando el cliente quiere ver sus pedidos. "
+            "El estado y el rango de fechas son opcionales y sirven para acotar el resultado. Si el cliente "
+            "solo quiere saber cuántos pedidos tiene en cada estado, usa contar_pedidos_por_estado. "
+            "Requiere haber verificado la identidad con verificar_identidad."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
                 "estado": {
                     "type": "string",
                     "enum": [e.value for e in EstadoPedido],
@@ -71,13 +87,14 @@ DEFINICIONES: list[dict[str, Any]] = [
     {
         "name": "obtener_detalle_pedido",
         "description": (
-            "Devuelve el detalle completo de un pedido: cliente y contacto, productos (indicando si cada uno "
+            "Devuelve el detalle completo de un pedido del cliente verificado: cliente y contacto, productos (indicando si cada uno "
             "es retornable), total, método de pago, dirección de envío, número de guía, fecha de entrega "
             "estimada, fecha real de entrega (null si aún no se ha entregado), los reembolsos ya hechos "
             "(monto, motivo y fecha de cada uno), el total reembolsado, el estado del reembolso "
             "(estado_reembolso: ninguno, parcial o total) y cuánto se puede reembolsar todavía sin supervisor "
             "(disponible_sin_supervisor, ya calculado con todas las reglas). "
-            "Úsala cuando se conoce el número exacto del pedido (ej. PED-0002)."
+            "Úsala cuando se conoce el número exacto del pedido (ej. PED-0002). Un pedido que no es del cliente "
+            "verificado responde como no encontrado. Requiere haber verificado la identidad."
         ),
         "input_schema": {
             "type": "object",
@@ -91,20 +108,16 @@ DEFINICIONES: list[dict[str, Any]] = [
     {
         "name": "contar_pedidos_por_estado",
         "description": (
-            "Cuenta cuántos pedidos hay en cada estado (pendiente, pagado, enviado, entregado, cancelado, "
-            "devuelto) y devuelve el conteo por estado, incluidos los que tienen 0, y el total. "
-            "Úsala cuando el cliente pregunta cuántos pedidos tiene o cuántos hay en cierto estado "
+            "Cuenta cuántos pedidos tiene el cliente verificado en cada estado (pendiente, pagado, enviado, "
+            "entregado, cancelado, devuelto) y devuelve el conteo por estado, incluidos los que tienen 0, y el "
+            "total. Úsala cuando el cliente pregunta cuántos pedidos tiene o cuántos hay en cierto estado "
             "(ej. '¿cuántos pedidos tengo pendientes?'). No devuelve los pedidos: para verlos usa "
-            "buscar_pedidos, y para el detalle de uno usa obtener_detalle_pedido. Envía siempre en 'texto' "
-            "el dato del cliente (nombre, email o teléfono); el rango de fechas es opcional."
+            "buscar_pedidos, y para el detalle de uno usa obtener_detalle_pedido. El rango de fechas es "
+            "opcional. Requiere haber verificado la identidad."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "texto": {
-                    "type": "string",
-                    "description": "Dato del cliente (parcial, sin distinguir mayúsculas): nombre, email, teléfono o parte del número de pedido.",
-                },
                 "desde": {"type": "string", "description": "Fecha inicial inclusiva, formato YYYY-MM-DD."},
                 "hasta": {"type": "string", "description": "Fecha final inclusiva, formato YYYY-MM-DD."},
             },
@@ -114,7 +127,7 @@ DEFINICIONES: list[dict[str, Any]] = [
     {
         "name": "procesar_reembolso",
         "description": (
-            "Registra un reembolso para un pedido y devuelve la confirmación: ok, mensaje, número del "
+            "Registra un reembolso para un pedido del cliente verificado y devuelve la confirmación: ok, mensaje, número del "
             "pedido, monto reembolsado, motivo y fecha del registro. Úsala solo cuando el cliente pida "
             "explícitamente reembolsar un pedido, indicando monto y motivo. Antes de usarla conviene "
             "consultar obtener_detalle_pedido para ver el estado del pedido, lo ya reembolsado y "
@@ -166,6 +179,28 @@ class ReglaBloqueada(ErrorHerramienta):
     tipo = "regla_negocio"
 
 
+class IdentidadRequerida(ErrorHerramienta):
+    """La herramienta necesita un cliente verificado y la sesión no lo tiene. Reintentar igual no sirve."""
+
+    tipo = "identidad_requerida"
+
+
+MENSAJE_IDENTIDAD_REQUERIDA = (
+    "Primero hay que verificar la identidad del cliente: pídele el email con el que compró y el número de uno de "
+    "sus pedidos (ej. PED-0001), y usa verificar_identidad."
+)
+MENSAJE_VERIFICACION_BLOQUEADA = (
+    "La verificación de identidad quedó bloqueada en esta conversación por demasiados intentos fallidos. "
+    "No se pueden consultar ni modificar pedidos en esta conversación."
+)
+MENSAJE_DATOS_NO_COINCIDEN = (
+    "Los datos no coinciden. Pide al cliente que revise su email y el número de pedido. Intentos restantes: {restantes}."
+)
+
+# Herramientas que se pueden usar sin cliente verificado. Todas las demás lo exigen (una nueva queda protegida).
+_SIN_IDENTIDAD = {"verificar_identidad"}
+
+
 class ErrorTransitorio(ErrorHerramienta):
     """Falla temporal (por ejemplo, la base de datos no está disponible). Se puede reintentar."""
 
@@ -179,9 +214,10 @@ class ErrorInterno(ErrorHerramienta):
     tipo = "interno"
 
 
-def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
+def ejecutar(nombre: str, entrada: dict[str, Any], sesion: Sesion) -> str:
     """Ejecuta la herramienta pedida por Claude y devuelve el resultado como texto JSON.
 
+    `sesion` es la de la conversación (chat) o la del proceso (MCP): la crea la puerta, nunca Claude.
     Si falla, lanza ErrorHerramienta (o una subclase); quien llama la convierte con `a_json()`.
     Un resultado vacío (por ejemplo, 0 pedidos) no es un error.
     """
@@ -191,8 +227,10 @@ def ejecutar(nombre: str, entrada: dict[str, Any]) -> str:
         # Sin ejecutor o sin definición, para quien llama la herramienta no existe (mismo mensaje en los dos casos).
         raise ErrorHerramienta(f"La herramienta '{nombre}' no existe.")
     _validar_datos(definicion["input_schema"], entrada)
+    if nombre not in _SIN_IDENTIDAD and not sesion.verificada:
+        raise IdentidadRequerida(MENSAJE_VERIFICACION_BLOQUEADA if sesion.bloqueada else MENSAJE_IDENTIDAD_REQUERIDA)
     try:
-        resultado = ejecutor(**entrada)
+        resultado = ejecutor(sesion, **entrada)
     except ErrorHerramienta:
         raise  # Errores esperados: ya traen su tipo.
     except (sqlite3.Error, ErrorBaseDatos) as e:
@@ -252,34 +290,43 @@ def _es_del_tipo(valor: Any, tipo: str) -> bool:
 # --- Ejecutores ---------------------------------------------------------------
 
 
-def _buscar_pedidos(texto=None, estado=None, desde=None, hasta=None) -> dict:
-    pedidos = consultar_pedidos(
-        texto=texto,
-        estado=estado,
-        desde=_fecha(desde, "desde"),
-        hasta=_fecha(hasta, "hasta"),
-        repositorio=_repo_pedidos,
-    )
+def _verificar_identidad(sesion: Sesion, email: str, numero_pedido: str) -> dict:
+    if sesion.bloqueada:
+        raise ReglaBloqueada(MENSAJE_VERIFICACION_BLOQUEADA)
+    pedido = obtener_pedido(numero_pedido, repositorio=_repo_pedidos)
+    if pedido is None or pedido.cliente.email.strip().lower() != email.strip().lower():
+        # Mismo mensaje si el pedido no existe, si es de otro cliente o si el email no es: no da pistas.
+        # Un fallo no borra una identidad ya verificada.
+        sesion.intentos_fallidos += 1
+        if sesion.bloqueada:
+            raise ErrorHerramienta(f"Los datos no coinciden. {MENSAJE_VERIFICACION_BLOQUEADA}")
+        restantes = MAX_INTENTOS_VERIFICACION - sesion.intentos_fallidos
+        raise ErrorHerramienta(MENSAJE_DATOS_NO_COINCIDEN.format(restantes=restantes))
+    sesion.cliente_id = pedido.cliente.id
+    sesion.nombre = pedido.cliente.nombre
+    sesion.intentos_fallidos = 0
+    return {
+        "verificado": True,
+        "nombre": pedido.cliente.nombre,
+        "mensaje": f"Identidad verificada: {pedido.cliente.nombre}. Ya se pueden consultar sus pedidos.",
+    }
+
+
+def _buscar_pedidos(sesion: Sesion, estado=None, desde=None, hasta=None) -> dict:
+    pedidos = _pedidos_del_cliente(sesion, estado=estado, desde=_fecha(desde, "desde"), hasta=_fecha(hasta, "hasta"))
     return {"cantidad": len(pedidos), "pedidos": [_resumen(p) for p in pedidos]}
 
 
-def _contar_pedidos_por_estado(texto=None, desde=None, hasta=None) -> dict:
-    pedidos = consultar_pedidos(
-        texto=texto,
-        desde=_fecha(desde, "desde"),
-        hasta=_fecha(hasta, "hasta"),
-        repositorio=_repo_pedidos,
-    )
+def _contar_pedidos_por_estado(sesion: Sesion, desde=None, hasta=None) -> dict:
+    pedidos = _pedidos_del_cliente(sesion, desde=_fecha(desde, "desde"), hasta=_fecha(hasta, "hasta"))
     conteo = {e.value: 0 for e in EstadoPedido}
     for p in pedidos:
         conteo[p.estado.value] += 1
     return {"total": len(pedidos), "por_estado": conteo}
 
 
-def _obtener_detalle_pedido(numero: str) -> dict:
-    pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
-    if pedido is None:
-        raise PedidoNoEncontrado(f"No existe un pedido con número '{numero}'.")
+def _obtener_detalle_pedido(sesion: Sesion, numero: str) -> dict:
+    pedido = _pedido_del_cliente(sesion, numero)
     reembolsos = _repo_reembolsos.obtener_por_pedido(pedido.numero)
     ya_reembolsado = _total_reembolsado(reembolsos)
     return {
@@ -295,10 +342,8 @@ def _obtener_detalle_pedido(numero: str) -> dict:
     }
 
 
-def _procesar_reembolso(numero: str, monto, motivo: str) -> dict:
-    pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
-    if pedido is None:
-        raise PedidoNoEncontrado(f"No existe un pedido con número '{numero}'.")
+def _procesar_reembolso(sesion: Sesion, numero: str, monto, motivo: str) -> dict:
+    pedido = _pedido_del_cliente(sesion, numero)
     try:
         monto = Decimal(str(monto))
     except InvalidOperation:
@@ -415,7 +460,22 @@ def _disponible_sin_supervisor(pedido: Pedido, ya_reembolsado: Decimal) -> Decim
     return max(tope - ya_reembolsado, Decimal("0"))
 
 
+def _pedidos_del_cliente(sesion: Sesion, **filtros) -> list[Pedido]:
+    """Pedidos del cliente verificado de la sesión, con los filtros de consultar_pedidos."""
+    pedidos = consultar_pedidos(repositorio=_repo_pedidos, **filtros)
+    return [p for p in pedidos if p.cliente.id == sesion.cliente_id]
+
+
+def _pedido_del_cliente(sesion: Sesion, numero: str) -> Pedido:
+    """El pedido, solo si es del cliente verificado. Uno ajeno responde igual que uno inexistente."""
+    pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
+    if pedido is None or pedido.cliente.id != sesion.cliente_id:
+        raise PedidoNoEncontrado(f"No existe un pedido con número '{numero}'.")
+    return pedido
+
+
 _EJECUTORES: dict[str, Callable[..., dict]] = {
+    "verificar_identidad": _verificar_identidad,
     "buscar_pedidos": _buscar_pedidos,
     "obtener_detalle_pedido": _obtener_detalle_pedido,
     "contar_pedidos_por_estado": _contar_pedidos_por_estado,

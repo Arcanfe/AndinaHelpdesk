@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from asistente import herramientas
+from asistente.sesion import Sesion
 from conftest import ejecutar_error
 from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
 
@@ -64,8 +65,8 @@ def test_cada_permiso_de_settings_apunta_a_una_herramienta_que_existe(lista, nom
 
 def test_ejecutor_sin_definicion_responde_error_claro(monkeypatch):
     # Antes de cerrar el pendiente de #39, este caso escapaba con StopIteration.
-    monkeypatch.setitem(herramientas._EJECUTORES, "solo_ejecutor", lambda **datos: {})
-    error = ejecutar_error("solo_ejecutor", {})
+    monkeypatch.setitem(herramientas._EJECUTORES, "solo_ejecutor", lambda sesion, **datos: {})
+    error = ejecutar_error("solo_ejecutor", {}, Sesion())
     assert error == {
         "tipo": "validacion",
         "reintentable": False,

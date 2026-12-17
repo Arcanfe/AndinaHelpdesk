@@ -2,8 +2,15 @@
 
 ## ¿Cómo consulto el estado de mi pedido?
 
-Indica el número de tu pedido (por ejemplo, `PED-0001`) o el email, nombre o teléfono con el que compraste. Con ese
-dato se ubican tus pedidos y se muestra el estado de cada uno.
+Primero se verifica tu identidad: indica el **email** con el que compraste **y** el **número de uno de tus pedidos**
+(por ejemplo, `PED-0001`). Con los dos datos verificados se muestran tus pedidos y el estado de cada uno. Tu nombre
+no basta, porque puede haber otros clientes con el mismo nombre.
+
+## ¿Por qué me dicen que los datos no coinciden?
+
+Porque el email y el número de pedido no corresponden al mismo cliente. Revisa los dos datos. Por seguridad no se
+indica cuál de los dos no coincide, y después de varios intentos fallidos la verificación se bloquea en esa
+conversación.
 
 ## ¿Qué significa cada estado?
 

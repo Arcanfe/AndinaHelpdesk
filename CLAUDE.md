@@ -53,6 +53,7 @@ scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
+  sesion.py       # Sesion: cliente verificado e intentos fallidos (una por conversación o por proceso MCP)
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz);
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
 mcp_server/
@@ -70,6 +71,8 @@ tests/
   test_politica_codigo.py  # El .md de la política coincide con el código; descripciones sin cifras
   test_nombres_herramientas.py # Nombres alineados: DEFINICIONES, _EJECUTORES, HERRAMIENTAS_EXPUESTAS, settings.json
   test_hook_andina.py      # Hook proteger_andina: deny / ask / pasa, con el JSON de Claude Code; deny y hook en settings
+  test_identidad.py        # Verificación, mensajes sin pistas, bloqueo, las dos Ana Gómez, identidad_requerida
+  test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 15 casos: ¿Claude elige la herramienta correcta? Usa la API (cuesta); no es pytest
@@ -80,6 +83,7 @@ main.py           # Demo manual sin IA
 bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 docs/
   forma-de-trabajo.md # Forma de trabajo con Claude Code (importada en CLAUDE.md con @)
+  datos-de-prueba.md  # Email y pedidos de cada cliente del seed, para verificar a mano (no se importa aquí)
 ```
 
 ## Chat y herramientas de Claude
@@ -113,11 +117,15 @@ docs/
     bloquea escrituras, pide permiso para `scripts/seed.py`). El hook solo ve el texto del comando: no reemplaza la
     protección de fondo, que estaría en la base de datos.
 - Los pedidos se identifican ante el cliente por `numero` (ej. `PED-0001`).
-- **Identidad del cliente:** las herramientas usan el `cliente_id` de la sesión verificada, **nunca** uno enviado por Claude.
-  - ⚠️ **Pendiente (Fase 3):** hoy no se cumple. `buscar_pedidos` puede devolver pedidos de cualquier cliente, y
-    `obtener_detalle_pedido` y `procesar_reembolso` aceptan el número de pedido de cualquier cliente.
-  - ⚠️ **Pendiente de seguridad (Fase 3):** el servidor MCP también expone los datos de todos los clientes, igual
-    que el chat. Solo es aceptable en local; se resuelve con la verificación de identidad de la Fase 3.
+- **Identidad del cliente (etapa 3.3, bitácora #45):** las herramientas usan el `cliente_id` de la sesión verificada,
+  **nunca** uno enviado por Claude.
+  - `verificar_identidad(email, numero_pedido)` guarda el cliente en la `Sesion` (chat: una por conversación; MCP:
+    una por proceso). Si no coincide: "Los datos no coinciden", sin decir cuál falló. 3 intentos fallidos bloquean la
+    verificación en esa sesión.
+  - Sin verificación, las demás herramientas responden `identidad_requerida`. Un pedido de otro cliente responde
+    `no_encontrado`, igual que uno inexistente. `buscar_pedidos` y `contar_pedidos_por_estado` solo ven al cliente
+    verificado (ya no reciben `texto`).
+  - Datos para probar a mano: `docs/datos-de-prueba.md`.
 
 ## Configuración y secretos
 
@@ -127,7 +135,7 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapas 3.1 y 3.2 terminadas; la 3.3 empieza cuando el usuario lo indique. Las fases
+**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.3 terminadas; la 3.4 empieza cuando el usuario lo indique. Las fases
 siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
@@ -148,7 +156,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 |-------|---------|--------|
 | 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal (hook también para PowerShell) | ✅ Terminada |
 | 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle del pedido | ✅ Terminada |
-| 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ⏳ |
+| 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ✅ Terminada |
 | 3.4 | Agente con el Claude Agent SDK que se conecta al servidor MCP `andina`, con hooks `PreToolUse` y `PostToolUse` | ⏳ |
 | 3.5 | Escalado y handoff en JSON | ⏳ |
 | 3.6 | Sesiones | ⏳ |
@@ -193,6 +201,11 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Reembolsos (simplificación, etapa 3.2): un producto **no retornable** no se reembolsa por este canal, **aunque
   llegue defectuoso**. El caso real (reparar o reembolsar un personalizado dañado) se deberá escalar (etapa 3.5).
 - Reembolsos: un pedido `entregado` sin `fecha_entrega` se bloquea, porque no se puede verificar el plazo.
+- Identidad: se verifica con **email + número de uno de sus pedidos**; nunca solo con el nombre (hay homónimos).
+- Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
+  algún día se necesita, irá en herramientas separadas.
+- Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de
+  intentos vive en la sesión, así que `/nuevo` o reiniciar el servidor MCP lo reinicia.
 
 ## Preguntas abiertas
 

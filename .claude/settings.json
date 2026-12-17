@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "mcp__andina__verificar_identidad",
       "mcp__andina__buscar_pedidos",
       "mcp__andina__obtener_detalle_pedido",
       "mcp__andina__contar_pedidos_por_estado"

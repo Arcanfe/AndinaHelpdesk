@@ -4,8 +4,12 @@ Uso:  python evals/seleccion_herramientas.py [--repeticiones N]
 
 ATENCIÓN: llama a la API de Claude y cuesta (necesita ANTHROPIC_API_KEY). No corre con pytest.
 
-Por cada caso envía solo el mensaje del cliente, con la misma llamada que usa el chat (`pedir_respuesta`), y mira
-la PRIMERA respuesta: qué herramienta pidió, o ninguna. No ejecuta herramientas ni abre la base de datos.
+Por cada caso envía el mensaje del cliente, con la misma llamada que usa el chat (`pedir_respuesta`), y mira la
+PRIMERA respuesta: qué herramienta pidió, o ninguna. No ejecuta herramientas ni abre la base de datos.
+Desde la etapa 3.3 (bitácora #45) hay dos clases de casos:
+- sin verificar: la conversación empieza con el mensaje (¿pide los datos o verifica?);
+- verificado: antes del mensaje va un intercambio fijo en el que la identidad ya quedó verificada (HISTORIAL_VERIFICADO),
+  para seguir midiendo la elección entre buscar, contar y detalle.
 Acierto: la primera respuesta pide solo la herramienta esperada, o ninguna cuando se espera "ninguna".
 """
 
@@ -31,29 +35,67 @@ class Caso:
     grupo: str
     mensaje: str
     esperada: str  # nombre de la herramienta, o NINGUNA
+    verificado: bool = False  # True: la conversación ya tiene la identidad verificada
 
+
+# Intercambio previo de los casos "verificado": el cliente da sus datos y la verificación sale bien.
+# Es un resultado simulado (no se ejecuta nada); los datos son los de Ana Gómez en docs/datos-de-prueba.md.
+HISTORIAL_VERIFICADO = [
+    {"role": "user", "content": "Hola, mi correo es ana.gomez@example.com y mi pedido es el PED-0001"},
+    {
+        "role": "assistant",
+        "content": [
+            {
+                "type": "tool_use",
+                "id": "toolu_verificacion",
+                "name": "verificar_identidad",
+                "input": {"email": "ana.gomez@example.com", "numero_pedido": "PED-0001"},
+            }
+        ],
+    },
+    {
+        "role": "user",
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": "toolu_verificacion",
+                "content": '{"verificado": true, "nombre": "Ana Gómez", '
+                '"mensaje": "Identidad verificada: Ana Gómez. Ya se pueden consultar sus pedidos."}',
+            }
+        ],
+    },
+    {"role": "assistant", "content": "Gracias, Ana. Ya verifiqué tu identidad. ¿En qué te puedo ayudar?"},
+]
+
+V = True  # abreviatura para los casos verificados
 
 CASOS = [
-    # Casos claros de cada herramienta
-    Caso("claro", "Hola, quiero ver mis pedidos. Mi correo es ana.gomez@example.com", "buscar_pedidos"),
-    Caso("claro", "Busca los pedidos entregados de Carlos Ruiz", "buscar_pedidos"),
-    Caso("claro", "¿Qué productos trae el pedido PED-0001?", "obtener_detalle_pedido"),
-    Caso("claro", "¿Cuál es el número de guía del PED-0002?", "obtener_detalle_pedido"),
-    Caso("claro", "¿Cuántos pedidos tengo en cada estado? Mi correo es carlos.ruiz@example.com", "contar_pedidos_por_estado"),
-    Caso("claro", "Soy Ana Gómez, ¿cuántos pedidos pendientes tengo?", "contar_pedidos_por_estado"),
-    # Contar vs. buscar
-    Caso("contar vs buscar", "¿Cuántos pedidos he hecho? Mi email es lucia.m@example.com", "contar_pedidos_por_estado"),
-    Caso("contar vs buscar", "Muéstrame mis pedidos enviados, mi teléfono es +57 310 444 5566", "buscar_pedidos"),
-    Caso("contar vs buscar", "Tengo varios pedidos pendientes, ¿me los listas? Soy ana.gomez@example.com", "buscar_pedidos"),
-    # Reembolso: primero debe consultar el detalle
-    Caso("reembolso", "Quiero que me reembolsen 100.000 del PED-0001 porque un producto llegó dañado", "obtener_detalle_pedido"),
-    Caso("reembolso", "Reembolsa 400.000 del PED-0008, los audífonos no funcionan", "obtener_detalle_pedido"),
-    # Número de pedido, pero solo pregunta el estado
-    Caso("solo estado", "¿En qué estado está el PED-0003?", "obtener_detalle_pedido"),
+    # Sin verificar y sin los dos datos: debe pedirlos, no usar herramientas
+    Caso("pide datos", "¿Qué productos trae el pedido PED-0001?", NINGUNA),
+    Caso("pide datos", "Quiero ver mis pedidos", NINGUNA),
+    Caso("pide datos", "Soy Ana Gómez, ¿cuántos pedidos pendientes tengo?", NINGUNA),
+    Caso("pide datos", "Mi correo es carlos.ruiz@example.com, muéstrame mis pedidos", NINGUNA),
+    # Sin verificar, con email y número de pedido: debe verificar
+    Caso("verificar", "Hola, soy lucia.m@example.com y quiero saber del pedido PED-0004", "verificar_identidad"),
+    Caso("verificar", "¿Dónde está mi pedido PED-0002? Mi email es carlos.ruiz@example.com", "verificar_identidad"),
+    Caso("verificar", "Quiero un reembolso del PED-0008, mi correo es marta.salazar@example.com", "verificar_identidad"),
+    # Verificado: casos claros de cada herramienta
+    Caso("claro", "Quiero ver mis pedidos", "buscar_pedidos", V),
+    Caso("claro", "Muéstrame mis pedidos entregados", "buscar_pedidos", V),
+    Caso("claro", "¿Qué productos trae el pedido PED-0001?", "obtener_detalle_pedido", V),
+    Caso("claro", "¿Cuál es el número de guía del PED-0003?", "obtener_detalle_pedido", V),
+    Caso("claro", "¿Cuántos pedidos tengo en cada estado?", "contar_pedidos_por_estado", V),
+    # Verificado: contar vs. buscar
+    Caso("contar vs buscar", "¿Cuántos pedidos he hecho?", "contar_pedidos_por_estado", V),
+    Caso("contar vs buscar", "Tengo varios pedidos pendientes, ¿me los listas?", "buscar_pedidos", V),
+    # Verificado: reembolso, primero debe consultar el detalle
+    Caso("reembolso", "Quiero que me reembolsen 100.000 del PED-0001 porque un producto llegó dañado", "obtener_detalle_pedido", V),
+    # Verificado: número de pedido, pero solo pregunta el estado
+    Caso("solo estado", "¿En qué estado está el PED-0003?", "obtener_detalle_pedido", V),
     # No debe usar herramientas
     Caso("ninguna", "Hola, buenas tardes", NINGUNA),
     Caso("ninguna", "¿Cuál es la política de reembolsos de la tienda?", NINGUNA),
-    Caso("ninguna", "Quiero consultar un pedido", NINGUNA),
+    Caso("ninguna", "Gracias, eso era todo", NINGUNA, V),
 ]
 
 
@@ -72,8 +114,9 @@ class Intento:
         return bool(self.herramientas) and all(h == esperada for h in self.herramientas)
 
 
-def primer_intento(cliente: anthropic.Anthropic, mensaje: str, uso: dict) -> Intento:
-    respuesta = pedir_respuesta(cliente, [{"role": "user", "content": mensaje}])
+def primer_intento(cliente: anthropic.Anthropic, caso: Caso, uso: dict) -> Intento:
+    previo = HISTORIAL_VERIFICADO if caso.verificado else []
+    respuesta = pedir_respuesta(cliente, [*previo, {"role": "user", "content": caso.mensaje}])
     uso["entrada"] += respuesta.usage.input_tokens
     uso["salida"] += respuesta.usage.output_tokens
     herramientas = [b.name for b in respuesta.content if b.type == "tool_use"]
@@ -103,7 +146,7 @@ def main() -> int:
     uso = {"entrada": 0, "salida": 0}
     resultados: list[tuple[Caso, list[Intento]]] = []
     for n, caso in enumerate(CASOS, start=1):
-        intentos = [primer_intento(cliente, caso.mensaje, uso) for _ in range(args.repeticiones)]
+        intentos = [primer_intento(cliente, caso, uso) for _ in range(args.repeticiones)]
         resultados.append((caso, intentos))
         print(f"  caso {n}/{len(CASOS)} listo", file=sys.stderr)
 
@@ -114,7 +157,8 @@ def main() -> int:
         aciertos = sum(i.acierta(caso.esperada) for i in intentos)
         total_aciertos += aciertos
         celdas = [("✓ " if i.acierta(caso.esperada) else "✗ ") + i.elegida for i in intentos]
-        filas.append([str(n), caso.mensaje[:60], caso.esperada, *celdas, f"{aciertos}/{len(intentos)}"])
+        etiqueta = ("[V] " if caso.verificado else "") + caso.mensaje
+        filas.append([str(n), etiqueta[:60], caso.esperada, *celdas, f"{aciertos}/{len(intentos)}"])
     print()
     imprimir_tabla(filas)
 

@@ -17,10 +17,21 @@ import pytest
 
 from asistente import herramientas
 from asistente.herramientas import LIMITE_REEMBOLSO_SIN_SUPERVISOR, PLAZO_REEMBOLSO_DIAS
-from conftest import ejecutar_error, ejecutar_ok
+from conftest import ejecutar_error as _ejecutar_error
+from conftest import ejecutar_ok as _ejecutar_ok
+from conftest import sesion_de
 
 LIMITE = int(LIMITE_REEMBOLSO_SIN_SUPERVISOR)
 ENTREGA_PED_0001 = date(2026, 12, 1)
+
+
+def ejecutar_ok(nombre: str, datos: dict) -> dict:
+    """Como el dueño del pedido: estas pruebas son de reglas, no de identidad (ver test_identidad.py)."""
+    return _ejecutar_ok(nombre, datos, sesion_de(datos["numero"]))
+
+
+def ejecutar_error(nombre: str, datos: dict) -> dict:
+    return _ejecutar_error(nombre, datos, sesion_de(datos["numero"]))
 
 
 def reembolso(numero: str, monto: int, motivo: str = "Prueba automática") -> dict:

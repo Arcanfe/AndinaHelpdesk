@@ -45,9 +45,9 @@ def servidor() -> dict:
     return asyncio.run(_consultar_servidor())
 
 
-def test_lista_las_4_herramientas(servidor):
+def test_lista_las_5_herramientas(servidor):
     nombres = {h.name for h in servidor["herramientas"]}
-    assert nombres == {"buscar_pedidos", "obtener_detalle_pedido", "contar_pedidos_por_estado", "procesar_reembolso"}
+    assert nombres == {"verificar_identidad", "buscar_pedidos", "obtener_detalle_pedido", "contar_pedidos_por_estado", "procesar_reembolso"}
 
 
 def test_lista_los_2_resources(servidor):
@@ -80,8 +80,11 @@ ARRANQUE_CON_HOY_FIJO = (
 )
 
 
-async def _llamar_con_base(ruta_bd: Path, herramienta: str, datos: dict):
-    """Arranca un servidor MCP nuevo con la base indicada y "hoy" = HOY_PRUEBAS, y llama a una herramienta."""
+async def _llamar_con_base(ruta_bd: Path, *llamadas: tuple[str, dict]) -> list:
+    """Arranca UN servidor MCP con la base indicada y "hoy" = HOY_PRUEBAS, y hace las llamadas en orden.
+
+    Todas van al mismo proceso, así que comparten su sesión (una por proceso). Devuelve los resultados.
+    """
     params = StdioServerParameters(
         command=sys.executable,
         args=["-c", ARRANQUE_CON_HOY_FIJO, HOY_PRUEBAS.isoformat()],
@@ -91,7 +94,26 @@ async def _llamar_con_base(ruta_bd: Path, herramienta: str, datos: dict):
     async with stdio_client(params) as (lectura, escritura):
         async with ClientSession(lectura, escritura) as sesion:
             await sesion.initialize()
-            return await sesion.call_tool(herramienta, datos)
+            return [await sesion.call_tool(herramienta, datos) for herramienta, datos in llamadas]
+
+
+def _error_de(resultado) -> dict:
+    assert resultado.is_error is True
+    return json.loads(resultado.content[0].text)["error"]
+
+
+REEMBOLSO_PED_0008 = ("procesar_reembolso", {"numero": "PED-0008", "monto": 400000, "motivo": "Prueba MCP"})
+VERIFICAR_MARTA = ("verificar_identidad", {"email": "marta.salazar@example.com", "numero_pedido": "PED-0008"})
+
+
+def test_reembolso_sin_verificar_por_mcp_pide_identidad(bd, filas_reembolsos):
+    antes = filas_reembolsos()
+    (resultado,) = asyncio.run(_llamar_con_base(bd, REEMBOLSO_PED_0008))
+    error = _error_de(resultado)
+    assert error["tipo"] == "identidad_requerida"
+    assert error["reintentable"] is False
+    assert "verificar_identidad" in error["mensaje"]
+    assert filas_reembolsos() == antes
 
 
 def test_reembolso_bloqueado_por_mcp_con_base_temporal(bd, filas_reembolsos):
@@ -101,13 +123,13 @@ def test_reembolso_bloqueado_por_mcp_con_base_temporal(bd, filas_reembolsos):
         con.execute("UPDATE reembolsos SET monto = 450000 WHERE pedido_numero = 'PED-0008'")
     antes = filas_reembolsos()
 
+    # Verificar y reembolsar en el mismo proceso: la sesión del servidor recuerda a Marta entre llamadas.
     # 450.000 + 400.000 = 850.000: no supera el total (900.000), pero sí el límite de 800.000.
-    resultado = asyncio.run(
-        _llamar_con_base(bd, "procesar_reembolso", {"numero": "PED-0008", "monto": 400000, "motivo": "Prueba MCP"})
-    )
+    verificacion, resultado = asyncio.run(_llamar_con_base(bd, VERIFICAR_MARTA, REEMBOLSO_PED_0008))
 
-    assert resultado.is_error is True
-    error = json.loads(resultado.content[0].text)["error"]
+    assert verificacion.is_error is False
+    assert json.loads(verificacion.content[0].text)["nombre"] == "Marta Salazar"
+    error = _error_de(resultado)
     assert error["tipo"] == "regla_negocio"
     assert error["reintentable"] is False
     assert "supervisor" in error["mensaje"]

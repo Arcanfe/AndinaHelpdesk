@@ -12,6 +12,7 @@ import config
 from base_datos import verificar
 
 from . import herramientas
+from .sesion import Sesion
 
 MAX_PASOS_POR_MENSAJE = 10  # Evita bucles infinitos de herramientas
 
@@ -20,8 +21,10 @@ Hablas directamente con los clientes: les ayudas a consultar sus pedidos y a res
 
 - Responde en español, con un tono amable, breve y claro. No menciones herramientas ni detalles internos del sistema.
 - Usa siempre las herramientas para obtener datos de pedidos. Nunca inventes pedidos, estados, fechas ni montos.
-- Si te falta información para ubicar el pedido, pídele al cliente su número de pedido (ej. PED-0001) o el email con el que compró.
-- Si no encuentras el pedido, dilo y pídele que verifique el dato.
+- Antes de consultar o hacer cualquier cosa con pedidos, verifica la identidad del cliente: pídele el email con el que compró y el número de uno de sus pedidos (ej. PED-0001). Necesitas los dos datos.
+- No identifiques a nadie por su nombre: puede haber varios clientes con el mismo nombre. No adivines ni supongas de quién se trata.
+- Si los datos no coinciden, pídele que los revise, sin decir cuál dato falló. Si la verificación quedó bloqueada, díselo con amabilidad y no insistas.
+- Solo hablas de los pedidos del cliente verificado. Si no encuentras un pedido, dilo y pídele que revise el número.
 - Los montos están en pesos colombianos (COP).
 - Si detectas algo relevante para el caso (por ejemplo, una entrega estimada ya vencida), infórmaselo al cliente.
 - Si una acción queda bloqueada, explícale al cliente el motivo con los datos que devuelve la herramienta (por ejemplo, cuánto ya se reembolsó y cuánto queda disponible) y ofrécele la alternativa que sí se puede. No la ejecutes hasta que el cliente la acepte. Si no hay alternativa, dilo.
@@ -57,11 +60,13 @@ class AsistenteHelpdesk:
         verificar(config.RUTA_BD)
         self._cliente = anthropic.Anthropic(api_key=config.requerir_api_key())
         self._historial: list[dict[str, Any]] = []
+        self._sesion = Sesion()  # Una por conversación: quién es el cliente verificado
         self._al_usar_herramienta = al_usar_herramienta
         self._al_bloquear_regla = al_bloquear_regla
 
     def reiniciar(self) -> None:
         self._historial = []
+        self._sesion = Sesion()  # Conversación nueva: hay que volver a verificar
 
     def enviar(self, mensaje: str) -> str:
         """Envía un mensaje del cliente y devuelve la respuesta final de Claude."""
@@ -93,7 +98,7 @@ class AsistenteHelpdesk:
             if self._al_usar_herramienta:
                 self._al_usar_herramienta(bloque.name, bloque.input)
             try:
-                contenido = herramientas.ejecutar(bloque.name, bloque.input)
+                contenido = herramientas.ejecutar(bloque.name, bloque.input, self._sesion)
                 resultados.append({"type": "tool_result", "tool_use_id": bloque.id, "content": contenido})
             except herramientas.ErrorHerramienta as e:
                 # Mismo JSON de error que el servidor MCP: {"error": {"tipo", "reintentable", "mensaje"}}.
