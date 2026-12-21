@@ -11,11 +11,14 @@ Datos sembrados que se usan:
 - PED-0010: entregado el 2026-10-30: 47 días antes de HOY_PRUEBAS, fuera de plazo.
 """
 
+from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
 from asistente import herramientas
+from pedidos.servicio import obtener_pedido
 from asistente.herramientas import LIMITE_REEMBOLSO_SIN_SUPERVISOR, PLAZO_REEMBOLSO_DIAS
 from conftest import ejecutar_error as _ejecutar_error
 from conftest import ejecutar_ok as _ejecutar_ok
@@ -180,14 +183,14 @@ def test_registrar_un_reembolso_no_cambia_el_estado_del_pedido():
         ("PED-0002", "0"),       # no entregado
     ],
 )
-def test_disponible_sin_supervisor(numero, esperado):
-    assert detalle(numero)["disponible_sin_supervisor"] == esperado
+def test_disponible_para_reembolso(numero, esperado):
+    assert detalle(numero)["disponible_para_reembolso"] == esperado
 
 
 @pytest.mark.parametrize("numero", ["PED-0001", "PED-0005", "PED-0008", "PED-0009"])
 def test_el_disponible_del_detalle_coincide_con_las_reglas(numero, filas_reembolsos):
     # El dato del detalle nunca debe prometer algo que las reglas rechacen, ni esconder algo que permitan.
-    disponible = int(detalle(numero)["disponible_sin_supervisor"])
+    disponible = int(detalle(numero)["disponible_para_reembolso"])
     antes = filas_reembolsos()
 
     error = ejecutar_error("procesar_reembolso", reembolso(numero, disponible + 1))
@@ -195,4 +198,81 @@ def test_el_disponible_del_detalle_coincide_con_las_reglas(numero, filas_reembol
     assert filas_reembolsos() == antes
 
     assert ejecutar_ok("procesar_reembolso", reembolso(numero, disponible))["ok"] is True
-    assert detalle(numero)["disponible_sin_supervisor"] == "0"
+    assert detalle(numero)["disponible_para_reembolso"] == "0"
+
+
+# --- Motivo cuando no hay disponible (bitácora #47) ---
+# Con disponible 0, el detalle dice cuál regla lo impide, para que Claude no lo adivine por el nombre de un campo.
+
+@pytest.mark.parametrize("numero", ["PED-0001", "PED-0005", "PED-0008", "PED-0009"])
+def test_con_disponible_no_hay_motivo(numero):
+    datos = detalle(numero)
+    assert int(datos["disponible_para_reembolso"]) > 0
+    assert datos["motivo_no_disponible"] is None
+
+
+def test_motivo_no_entregado():
+    datos = detalle("PED-0002")
+    assert datos["disponible_para_reembolso"] == "0"
+    assert datos["motivo_no_disponible"] == "no entregado: el pedido está 'enviado'"
+
+
+def test_motivo_fuera_de_plazo():
+    datos = detalle("PED-0010")
+    assert datos["disponible_para_reembolso"] == "0"
+    assert datos["motivo_no_disponible"] == "fuera de plazo: se entregó el 2026-10-30, el plazo venció el 2026-11-29"
+
+
+def test_ped_0008_fuera_de_plazo_no_dice_supervisor(monkeypatch):
+    # El caso que se encontró al probar el agente: PED-0008 fuera de plazo se explicó como falta de supervisor.
+    monkeypatch.setattr(herramientas, "_hoy", lambda: date(2026, 12, 21))
+    datos = detalle("PED-0008")
+    assert datos["disponible_para_reembolso"] == "0"
+    assert datos["motivo_no_disponible"] == "fuera de plazo: se entregó el 2026-11-19, el plazo venció el 2026-12-19"
+    assert "supervisor" not in datos["motivo_no_disponible"]
+
+
+def test_motivo_productos_no_retornables():
+    ejecutar_ok("procesar_reembolso", reembolso("PED-0009", 90_000))
+    datos = detalle("PED-0009")
+    assert datos["disponible_para_reembolso"] == "0"
+    assert datos["motivo_no_disponible"].startswith("productos no retornables:")
+    assert "Funda de celular personalizada" in datos["motivo_no_disponible"]
+
+
+def test_motivo_limite_sin_supervisor():
+    ejecutar_ok("procesar_reembolso", reembolso("PED-0008", 300_000))
+    datos = detalle("PED-0008")
+    assert datos["disponible_para_reembolso"] == "0"
+    assert datos["motivo_no_disponible"].startswith("límite sin supervisor alcanzado:")
+
+
+def test_motivo_total_ya_reembolsado():
+    ejecutar_ok("procesar_reembolso", reembolso("PED-0007", 800_000))
+    datos = detalle("PED-0007")
+    assert datos["disponible_para_reembolso"] == "0"
+    assert datos["motivo_no_disponible"].startswith("total ya reembolsado:")
+
+
+def test_motivo_sin_fecha_de_entrega():
+    # Ningún pedido sembrado está entregado sin fecha; se prueba la función con una copia del pedido.
+    pedido = replace(obtener_pedido("PED-0001", repositorio=herramientas._repo_pedidos), fecha_entrega=None)
+    disponible, motivo = herramientas._disponibilidad(pedido, Decimal("0"))
+    assert disponible == 0
+    assert motivo.startswith("sin fecha de entrega:")
+
+
+def test_reembolsable_hasta():
+    assert detalle("PED-0001")["reembolsable_hasta"] == (
+        ENTREGA_PED_0001 + timedelta(days=PLAZO_REEMBOLSO_DIAS)
+    ).isoformat()
+    assert detalle("PED-0002")["reembolsable_hasta"] is None  # sin fecha de entrega
+
+
+def test_el_ultimo_dia_de_reembolsable_hasta_se_permite(monkeypatch, filas_reembolsos):
+    # reembolsable_hasta es el día 30, que se permite: el detalle y la regla dicen lo mismo.
+    hasta = date.fromisoformat(detalle("PED-0001")["reembolsable_hasta"])
+    monkeypatch.setattr(herramientas, "_hoy", lambda: hasta)
+    assert ejecutar_ok("procesar_reembolso", reembolso("PED-0001", 1000))["ok"] is True
+    monkeypatch.setattr(herramientas, "_hoy", lambda: hasta + timedelta(days=1))
+    assert detalle("PED-0001")["motivo_no_disponible"].startswith("fuera de plazo:")

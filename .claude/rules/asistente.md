@@ -70,8 +70,11 @@ paths:
   Si cambia una, se actualiza `mcp_server/recursos/politica_reembolsos.md` (lo revisa `tests/test_politica_codigo.py`).
 - "Hoy" se obtiene **siempre** con `_hoy()`, nunca con `date.today()` directo: las pruebas lo reemplazan por una
   fecha fija.
-- `_disponible_sin_supervisor` y las reglas comparten `_valor_retornable`, `_dias_desde_entrega` y las constantes:
-  si se agrega una regla, se agrega también ahí, para que el detalle nunca prometa algo que las reglas rechacen.
+- `_disponibilidad` (que da `disponible_para_reembolso` y `motivo_no_disponible` del detalle) y las reglas comparten
+  `_valor_retornable`, `_dias_desde_entrega` y las constantes, y van en el mismo orden: si se agrega una regla, se
+  agrega también ahí, con su motivo, para que el detalle nunca prometa algo que las reglas rechacen ni dé otro motivo.
+- Un campo que Claude lee se nombra por **lo que es**, no por una de las reglas que lo calculan: Claude saca
+  conclusiones del nombre (bitácora #47).
 - Además se valida: pedido existente, monto > 0 y motivo no vacío. El monto va en pesos enteros, sin centavos.
 - Los reembolsos se guardan en la tabla `reembolsos` mediante `RepositorioReembolsos`.
 - Registrar un reembolso **no** cambia el estado del pedido.

@@ -104,8 +104,9 @@ docs/
 - Nunca más del total del pedido, contando reembolsos previos.
 - Nunca más del valor de los productos retornables del pedido, contando reembolsos previos.
 - Más de 800.000 COP acumulados en el pedido requiere aprobación de un supervisor.
-- El detalle del pedido muestra `estado_reembolso` (`ninguno` / `parcial` / `total`) y `disponible_sin_supervisor`,
-  calculados con las mismas reglas; no se guardan en la base.
+- El detalle del pedido muestra `estado_reembolso` (`ninguno` / `parcial` / `total`), `disponible_para_reembolso`,
+  `motivo_no_disponible` (null si hay disponible; si es 0, la regla que lo impide) y `reembolsable_hasta` (último día
+  del plazo; null sin fecha de entrega), calculados con las mismas reglas; no se guardan en la base (bitácora #47).
 - "Hoy" para el plazo es `_hoy()` en `asistente/herramientas.py`; las pruebas lo fijan en `HOY_PRUEBAS` (`tests/conftest.py`),
   también en el servidor MCP que arrancan en otro proceso (`ARRANQUE_CON_HOY_FIJO` en `tests/test_servidor_mcp.py`).
   Ninguna prueba debe depender de la fecha real.
@@ -162,7 +163,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
 | 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal (hook también para PowerShell) | ✅ Terminada |
-| 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle del pedido | ✅ Terminada |
+| 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_para_reembolso` (antes `disponible_sin_supervisor`, #47), su motivo y `estado_reembolso` calculados en el detalle del pedido | ✅ Terminada |
 | 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ✅ Terminada |
 | 3.4a | Agente básico con el Claude Agent SDK que se conecta al servidor MCP `andina` por stdio, con mínimo privilegio (solo sus 5 herramientas, sin configuraciones del proyecto ni del usuario), sin hooks | ✅ Terminada |
 | 3.4b | Hooks `PreToolUse` y `PostToolUse` en el agente | ⏳ |

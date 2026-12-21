@@ -32,4 +32,6 @@ Los montos están en pesos colombianos (COP).
 - Si alguna regla lo impide, no se registra nada y se informa el motivo. Cuando aplica, el mensaje indica cuánto ya
   se reembolsó y cuánto todavía se puede reembolsar.
 - Registrar un reembolso **no cambia el estado del pedido**. El detalle del pedido muestra si tiene reembolsos
-  (ninguno, parcial o total) y cuánto se puede reembolsar todavía sin supervisor, con todas estas reglas aplicadas.
+  (ninguno, parcial o total), cuánto se puede reembolsar todavía por este canal (con todas estas reglas aplicadas)
+  y la fecha límite para pedirlo. Si no se puede reembolsar nada, indica cuál regla lo impide: no entregado, fuera
+  de plazo, productos no retornables, total ya reembolsado o límite sin supervisor alcanzado.

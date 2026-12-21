@@ -33,7 +33,7 @@ Indica el número del pedido, el monto que quieres que se te reembolse y el moti
 cumple la política de reembolsos: el pedido debe estar entregado, la solicitud debe hacerse dentro de los 30 días
 siguientes a la entrega, solo se reembolsa el valor de los productos retornables, el monto no puede superar lo que
 queda por reembolsar del pedido y el motivo es obligatorio. En el detalle de tu pedido puedes ver cuánto se puede
-reembolsar todavía.
+reembolsar todavía, hasta qué fecha y, si ya no se puede, por qué.
 
 ## ¿Por qué no se pudo procesar mi reembolso?
 

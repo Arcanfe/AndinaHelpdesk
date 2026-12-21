@@ -134,6 +134,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 44 | 2026-12-16 | 3 | 🏛️ | Devoluciones en código: plazo, retornables y disponible calculado |
 | 45 | 2026-12-17 | 3 | 🏛️ | Identidad del cliente: verificación y sesión en el código |
 | 46 | 2026-12-21 | 3 | 🏛️ | Agente con el Claude Agent SDK: mínimo privilegio |
+| 47 | 2026-12-21 | 3 | 💥 | Un nombre de campo que contó la historia equivocada |
 
 ---
 
@@ -2261,5 +2262,91 @@ pedidos". Queda en observación; no se cambió nada por un solo intento.
   qué existe.
 - **Importar no debe tener efectos:** un módulo que configura el registro al importarse le cambia el comportamiento a
   quien solo quería leer una constante.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Es interesante como funciona este agente para un cliente, tiene solo las herramientas que necesita usar para desarrollar su funcion. Es importante notar que al iniciar el agente, aparece el mensaje: '⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set and takes precedence over your claude.ai login · Unset it to load your organization's connectors' Mostrando que solo accede a lo necesario.
+- Por otro lado, al hacerle preguntas relacionadas a las facturas, pedidos y reembolsos, responde; pero al mencionar el proyecto o archivos de configuracion, ya no.
+- Por ultimo, mencionar que sigue respetando las reglas y restricciones ya creadas.
+
+## 47. 💥 Un nombre de campo que contó la historia equivocada
+
+**Contexto:** al probar el agente de la 3.4a, Marta (PED-0008) pidió un reembolso. Hoy (2026-12-21) PED-0008 está
+**fuera de plazo**: se entregó el 2026-11-19 y el plazo de 30 días venció el 2026-12-19. El detalle del pedido
+traía `disponible_sin_supervisor: "0"`, y Claude le explicó al cliente que **faltaba la autorización de un
+supervisor**. El motivo real era el plazo. Las reglas en código funcionaron: no se registró nada. Lo que falló fue la
+explicación.
+
+**Por qué Claude llegó a esa conclusión:** el campo (#44) se calculaba bien, con todas las reglas: entregado, plazo,
+total, retornables y límite. Pero su **nombre** solo mencionaba una de ellas, el supervisor. Con un 0 y sin otro
+dato, Claude hizo la lectura más directa del nombre: "no hay nada disponible *sin supervisor*", o sea, "hace falta un
+supervisor". Además, PED-0008 es justo el pedido que se siembra para el caso del supervisor (500.000 ya
+reembolsados), así que la historia sonaba creíble. El modelo no ve el código que calcula un campo: solo ve el
+nombre, la descripción y el valor. Si el nombre cuenta una historia, el modelo la repite.
+
+**Qué faltaba:** un 0 no dice **por qué** es 0. Cinco reglas distintas dan el mismo 0, y el detalle no decía cuál
+aplicaba. Claude tenía que adivinar, y adivinó con la única pista que tenía: el nombre del campo.
+
+**Decisión / Cambio:**
+- **Renombrar** `disponible_sin_supervisor` → `disponible_para_reembolso`: el nombre dice lo que es (cuánto se puede
+  reembolsar por este canal), no una de las reglas que lo calculan.
+- **`motivo_no_disponible`:** `null` si hay disponible; si es 0, la regla que lo impide, con datos concretos:
+  - `no entregado: el pedido está 'enviado'`;
+  - `sin fecha de entrega: …`;
+  - `fuera de plazo: se entregó el 2026-11-19, el plazo venció el 2026-12-19`;
+  - `total ya reembolsado: …`;
+  - `productos no retornables: …` (con los productos);
+  - `límite sin supervisor alcanzado: …`.
+- **`reembolsable_hasta`:** el último día del plazo (entrega + 30; el día 30 se permite). `null` sin fecha de entrega.
+- `_disponible_sin_supervisor` se reemplazó por `_disponibilidad(pedido, ya_reembolsado) -> (disponible, motivo)`.
+  Revisa las reglas **en el mismo orden** que `_validar_reglas_reembolso`, para que el motivo del detalle sea el
+  mismo que daría la regla.
+- Descripción de `obtener_detalle_pedido`: explica los tres campos y dice que, para explicarle al cliente por qué no
+  se puede reembolsar, use `motivo_no_disponible`. La de `procesar_reembolso` menciona el campo nuevo.
+- Política y FAQs: el detalle muestra cuánto se puede reembolsar, hasta qué fecha y, si no se puede, por qué. Antes
+  la política decía "cuánto se puede reembolsar todavía sin supervisor": el mismo error en el texto.
+- `.claude/rules/asistente.md`: un campo que Claude lee se nombra por lo que es, no por una de las reglas que lo
+  calculan.
+
+**Alternativas descartadas:**
+- **Solo renombrar:** con `disponible_para_reembolso: 0`, Claude ya no culparía al supervisor, pero tendría que
+  deducir el motivo de las fechas y los productos, o lo inventaría.
+- **Solo una línea en el prompt** ("si el disponible es 0, revisa la fecha…"): la regla viviría en el prompt y no en
+  los datos. Lo correcto es que el dato llegue completo.
+- **Que el detalle llame a `_validar_reglas_reembolso` con 1 peso y use su mensaje de error:** reutiliza el texto,
+  pero usa una excepción para decidir algo normal. Además el mensaje está escrito para un reembolso que se intentó
+  ("No se registró el reembolso de 1 COP"), no para una consulta.
+
+**Pruebas (`tests/test_reglas_reembolso.py`, 153 en total, antes 140):**
+- Un motivo por caso:
+  - no entregado (PED-0002);
+  - fuera de plazo (PED-0010, con las dos fechas exactas);
+  - productos no retornables (PED-0009 después de reembolsar el cargador);
+  - límite sin supervisor (PED-0008 después de 300.000);
+  - total ya reembolsado (PED-0007 después de 800.000);
+  - sin fecha de entrega (`_disponibilidad` con una copia de PED-0001 sin fecha: ningún pedido sembrado está así).
+- **El caso que se encontró:** PED-0008 con "hoy" = 2026-12-21 da "fuera de plazo… venció el 2026-12-19", y el
+  motivo **no** menciona al supervisor.
+- `motivo_no_disponible` es `null` cuando hay disponible.
+- `reembolsable_hasta`: entrega + 30, `null` sin fecha. En ese día la regla todavía permite el reembolso; al día
+  siguiente, el motivo es "fuera de plazo".
+- "El disponible del detalle coincide con las reglas" sigue pasando, con el nombre nuevo.
+
+**Evaluación:** 54/57 = 94,7 % (meta 90 %; en la #46 fue 56/57). Los 3 fallos son del **caso 7** ("Quiero un
+reembolso del PED-0008, mi correo es marta.salazar…"). En los tres intentos Claude pidió "el número de uno de sus
+pedidos" en vez de verificar con el PED-0008 que ya le habían dado. Es el mismo fallo de la #46 (allí 1 de 3). Es un
+problema de **verificación**, no del detalle: en ese caso Claude todavía no ha consultado ningún pedido. No lo
+cambié aquí, porque no es parte de este arreglo. Queda como pendiente para el prompt, junto con la evaluación de 20
+casos de la 3.7.
+
+**Qué se aprendió:**
+- **Para el modelo, el nombre de un campo es documentación.** No ve la función que lo calcula: si el nombre menciona
+  una sola regla, el modelo usa esa regla para explicar cualquier valor.
+- **Un número sin motivo invita a inventar.** Si un resultado puede salir de varias causas, el dato debe decir cuál.
+  Si no, el modelo elige la más verosímil, no la verdadera.
+- **Las reglas en código protegen la acción, no la explicación.** El reembolso nunca se registró: eso estaba bien.
+  Pero el cliente recibió una razón falsa, y eso también es un error del helpdesk.
+- Este error no lo detectaban ni las pruebas ni la evaluación: los números eran correctos y la herramienta elegida
+  también. Apareció al **leer una conversación real**. Para la 3.7 conviene revisar también qué le dice Claude al
+  cliente, no solo qué herramienta usa.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
