@@ -25,5 +25,6 @@ venv/
 Thumbs.db
 .DS_Store
 
-# Logs
+# Logs y nombres de sesiones del agente (registros/sesiones.json)
 *.log
+registros/

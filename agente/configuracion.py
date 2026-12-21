@@ -23,10 +23,12 @@ from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
 
 from .hooks import (
     HERRAMIENTA_REEMBOLSO,
+    HERRAMIENTA_VERIFICAR,
     Auditoria,
     Preguntar,
     crear_hook_auditoria,
     crear_hook_confirmacion,
+    crear_hook_reverificacion,
     preguntar_en_consola,
 )
 
@@ -77,15 +79,21 @@ def servidor_andina() -> dict[str, Any]:
     }
 
 
-def crear_hooks(preguntar: Preguntar = preguntar_en_consola, auditoria: Auditoria | None = None) -> dict:
+def crear_hooks(
+    preguntar: Preguntar = preguntar_en_consola,
+    auditoria: Auditoria | None = None,
+    mensajes_reanudada: list[str] | None = None,
+) -> dict:
     """Hooks del agente (3.4b, bitácora #48): confirmación del reembolso en código y auditoría de herramientas.
 
     Un hook PreToolUse y no el callback de permisos (can_use_tool): los hooks corren antes que las reglas de
     permisos, y can_use_tool nunca se llamaría para una herramienta de allowed_tools.
+
+    Con `mensajes_reanudada` (conversación reanudada o bifurcada) agrega la reverificación de identidad (#50).
     """
     auditoria = auditoria or Auditoria()
     hook_auditoria = crear_hook_auditoria(auditoria)
-    return {
+    hooks = {
         "PreToolUse": [
             HookMatcher(
                 matcher=HERRAMIENTA_REEMBOLSO,
@@ -97,20 +105,44 @@ def crear_hooks(preguntar: Preguntar = preguntar_en_consola, auditoria: Auditori
         "PostToolUse": [HookMatcher(hooks=[hook_auditoria])],
         "PostToolUseFailure": [HookMatcher(hooks=[hook_auditoria])],
     }
+    if mensajes_reanudada is not None:
+        hooks["PreToolUse"].append(
+            HookMatcher(
+                matcher=HERRAMIENTA_VERIFICAR,
+                hooks=[crear_hook_reverificacion(mensajes_reanudada, auditoria)],
+                on_failure="block",
+            )
+        )
+    return hooks
 
 
 def crear_opciones(
     api_key: str | None = None,
     preguntar: Preguntar = preguntar_en_consola,
     auditoria: Auditoria | None = None,
+    reanudar: str | None = None,
+    bifurcar: bool = False,
+    mensajes: list[str] | None = None,
 ) -> ClaudeAgentOptions:
-    """Opciones del agente. Cada una quita algo que el SDK trae por defecto; los hooks agregan controles."""
+    """Opciones del agente. Cada una quita algo que el SDK trae por defecto; los hooks agregan controles.
+
+    `reanudar` es el session_id de una conversación anterior; con `bifurcar`, se sigue en una copia con otro id.
+    `mensajes` es la lista donde la consola agrega lo que escribe el cliente (ver crear_hook_reverificacion). Si se
+    reanuda sin ella, ninguna verificación pasa: falla cerrado.
+    """
+    if bifurcar and not reanudar:
+        raise ValueError("Para bifurcar hay que indicar la conversación de origen (reanudar).")
+    mensajes_reanudada = (mensajes if mensajes is not None else []) if reanudar else None
     CARPETA_TRABAJO.mkdir(exist_ok=True)
     return ClaudeAgentOptions(
         # Callbacks de Python en este proceso: no son configuraciones de archivo (setting_sources sigue vacío).
-        hooks=crear_hooks(preguntar, auditoria),
+        hooks=crear_hooks(preguntar, auditoria, mensajes_reanudada),
+        resume=reanudar,
+        fork_session=bifurcar,
         # Prompt propio (una sola fuente con el chat); nada del prompt de Claude Code.
-        system_prompt=prompt_sistema(),
+        # snapshot=False: por defecto, una conversación reanudada seguiría con el prompt que grabó al empezar, con las
+        # reglas viejas y la "Fecha de hoy" de ese día (bitácora #50).
+        system_prompt={"type": "custom", "prompt": prompt_sistema(), "snapshot": False},
         model=config.ANTHROPIC_MODEL,
         effort="low",  # Como el chat: consultas simples, más rápido y barato
         max_turns=MAX_TURNOS,
@@ -119,7 +151,7 @@ def crear_opciones(
         strict_mcp_config=True,
         # Ninguna herramienta integrada: sin Bash, Read, Write, Edit, WebFetch, Agent, Skill, etc.
         tools=[],
-        # Las 5 de andina se aprueban solas: en el agente no hay nadie de la tienda aprobando cada llamada.
+        # Las de andina se aprueban solas: en el agente no hay nadie de la tienda aprobando cada llamada.
         # allowed_tools NO restringe (solo auto-aprueba): la restricción la ponen tools=[] y strict_mcp_config.
         allowed_tools=list(HERRAMIENTAS_AGENTE),
         permission_mode="default",  # Nunca bypassPermissions: aprobaría cualquier herramienta

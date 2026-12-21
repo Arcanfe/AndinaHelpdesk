@@ -11,7 +11,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Python 3.14. Dependencias en `requirements.txt` → `pip install -r requirements.txt`
 - Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba)
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
-- Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/salir`). Usa la API (cuesta).
+- Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/sesiones`, `/reanudar <nombre>`,
+  `/bifurcar <nombre>`, `/salir`). Usa la API (cuesta). Los nombres de las conversaciones quedan en `registros/sesiones.json`.
   Al arrancar comprueba, sin costo, que solo ve las 6 herramientas de `andina` (~15 s); si ve otras, no arranca.
   Antes de cada reembolso pregunta en la consola "¿Confirmas…? (s/n)": solo `s` lo deja seguir. La auditoría de
   herramientas queda en `registros/agente_auditoria.log` (JSON por línea; no va a git).
@@ -19,7 +20,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
   sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP, los resources o el hook.
 - Evaluación de selección de herramientas: `python evals/seleccion_herramientas.py [--repeticiones N]`.
-  ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; 78 llamadas a Haiku con 3 repeticiones).
+  ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; 84 llamadas a Haiku con 3 repeticiones).
   No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA` en `asistente/prompt.py`) o las descripciones
   de las herramientas.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
@@ -64,8 +65,9 @@ asistente/
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
 agente/           # Agente con el Claude Agent SDK (python -m agente); se conecta al MCP andina
   configuracion.py # crear_opciones(): mínimo privilegio y hooks; comprobar_herramientas() e inspeccionar() al arrancar
-  hooks.py        # PreToolUse: confirmación del reembolso en la consola; PostToolUse(Failure): auditoría (lista blanca)
-  consola.py      # Chat de consola del agente
+  hooks.py        # PreToolUse: confirmación del reembolso en la consola y reverificación al reanudar; PostToolUse(Failure): auditoría (lista blanca)
+  sesiones.py     # RegistroSesiones: nombre corto → session_id (registros/sesiones.json, fuera de git)
+  consola.py      # Chat de consola del agente: conversaciones, /reanudar y /bifurcar
 mcp_server/
   __main__.py     # Entrada: python -m mcp_server
   servidor.py     # Servidor MCP (stdio): publica herramientas de DEFINICIONES y ejecuta con herramientas.ejecutar();
@@ -85,10 +87,11 @@ tests/
   test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
   test_agente_configuracion.py # Agente: solo las de andina, sin configuraciones, modelo, prompt de una sola fuente
   test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan) y auditoría
+  test_agente_sesiones.py  # Reanudar y bifurcar: opciones, registro de nombres, reverificación y consola
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, esquema
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
-  seleccion_herramientas.py # 26 casos: ¿elige la herramienta correcta? 2 revisan también el texto. Usa la API (cuesta); no es pytest
+  seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -149,7 +152,7 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.5 terminadas; la 3.6 empieza cuando el usuario lo indique. Las fases
+**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.6 terminadas; la 3.7 empieza cuando el usuario lo indique. Las fases
 siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
@@ -174,7 +177,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | 3.4a | Agente básico con el Claude Agent SDK que se conecta al servidor MCP `andina` por stdio, con mínimo privilegio (solo sus 5 herramientas, sin configuraciones del proyecto ni del usuario), sin hooks | ✅ Terminada |
 | 3.4b | Hooks `PreToolUse` (confirmación del reembolso en la consola) y `PostToolUse` (auditoría) en el agente | ✅ Terminada |
 | 3.5 | Escalado a un humano: `escalar_a_humano`, ticket `escalado` con handoff en JSON validado en código, también sin identidad verificada | ✅ Terminada |
-| 3.6 | Sesiones | ⏳ |
+| 3.6 | Sesiones en el agente: guardar con un nombre corto, `/sesiones`, `/reanudar` y `/bifurcar`; la identidad no se reanuda | ✅ Terminada |
 | 3.7 | Evaluación de 20 casos (meta: 80 % resueltos en el primer contacto) | ⏳ |
 | 3.8 | Cierre de la fase | ⏳ |
 
@@ -248,6 +251,18 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Esquema (3.5): `tickets.cliente_id` acepta NULL; columnas nuevas `identidad_verificada`, `contacto_declarado` y
   `handoff`, con un CHECK de coherencia. Los tickets del seed no cambian (toman los valores por defecto). Una base
   anterior se recrea con `python scripts/seed.py`.
+- Sesiones (3.6, bitácora #50): se reanuda la **memoria**, nunca la **identidad**. Reanudar o bifurcar arranca un proceso
+  MCP nuevo, sin verificar. Un hook `PreToolUse` sobre `verificar_identidad` solo acepta el email y el pedido que el
+  cliente escribió **después** de reanudar, no los del historial. El estado de pedidos y reembolsos se consulta de nuevo.
+- Sesiones: el prompt va con `snapshot: False`; si no, una conversación reanudada seguiría con el prompt y la fecha del
+  día en que empezó.
+- Sesiones (privacidad): el Agent SDK guarda el historial **en texto plano y con datos de clientes** en
+  `~/.claude/projects/<cwd del agente codificado>/<session_id>.jsonl` (en Windows, la carpeta termina en
+  `-Temp-andina-agente`). Está fuera del repositorio: **nunca copiarlo a él ni subirlo a git**. Se borra a los 30 días
+  por defecto; para borrarlo antes, se elimina el archivo. `registros/` tampoco va a git, y los nombres cortos no deben
+  llevar datos del cliente.
+- Sesiones (límite aceptado): quien use la consola puede reanudar cualquier conversación, y reanudar reinicia los
+  contadores de intentos y de escalados.
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de

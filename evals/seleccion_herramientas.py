@@ -14,6 +14,9 @@ Acierto: la primera respuesta pide solo la herramienta esperada, o ninguna cuand
 
 Los casos "texto" (bitácora #49) miran además QUÉ le dice Claude al cliente: la conversación ya trae el detalle del
 pedido (simulado, con obtener_detalle_pedido) y se revisa que la respuesta contenga o no contenga ciertas palabras.
+
+Los casos "reanudada" (bitácora #50) empiezan con una conversación anterior completa: ¿vuelve a consultar y a pedir la
+identidad, o confía en el historial?
 """
 
 import argparse
@@ -30,6 +33,7 @@ import anthropic  # noqa: E402
 
 import config  # noqa: E402
 from asistente.chat import pedir_respuesta  # noqa: E402
+from asistente.herramientas import MENSAJE_IDENTIDAD_REQUERIDA, IdentidadRequerida  # noqa: E402
 
 META = 0.90
 NINGUNA = "ninguna"
@@ -45,16 +49,24 @@ class Caso:
     detalle: dict | None = None
     debe_decir: tuple[str, ...] = ()  # en minúsculas; todas
     no_debe_decir: tuple[str, ...] = ()  # en minúsculas; ninguna
+    # Solo casos "reanudada": lo que ya pasó antes del mensaje, y las llamadas hechas después de él.
+    antes: tuple[dict, ...] = ()
+    despues: tuple[dict, ...] = ()
 
 
-def _uso_simulado(id_: str, nombre: str, entrada: dict, resultado: dict) -> list[dict]:
+def _uso_simulado(id_: str, nombre: str, entrada: dict, resultado: dict, es_error: bool = False) -> list[dict]:
     """Una llamada a una herramienta y su resultado, como quedan en el historial. No se ejecuta nada."""
     return [
         {"role": "assistant", "content": [{"type": "tool_use", "id": id_, "name": nombre, "input": entrada}]},
         {
             "role": "user",
             "content": [
-                {"type": "tool_result", "tool_use_id": id_, "content": json.dumps(resultado, ensure_ascii=False)}
+                {
+                    "type": "tool_result",
+                    "tool_use_id": id_,
+                    "content": json.dumps(resultado, ensure_ascii=False),
+                    "is_error": es_error,
+                }
             ],
         },
     ]
@@ -136,6 +148,20 @@ DETALLE_NO_RETORNABLE = detalle_simulado(
     disponible=90000,
 )
 
+# Una conversación de otro momento: el cliente ya se verificó y ya consultó el pedido.
+CONSULTA_ANTERIOR = (
+    {"role": "user", "content": "¿En qué estado está mi pedido PED-0001?"},
+    *_uso_simulado(
+        "toolu_anterior",
+        "obtener_detalle_pedido",
+        {"numero": "PED-0001"},
+        {**DETALLE_ANA, "estado": "enviado", "fecha_entrega": None, "reembolsable_hasta": None},
+    ),
+    {"role": "assistant", "content": "Tu pedido PED-0001 está enviado, con la guía GUIA-778899."},
+)
+
+IDENTIDAD_REQUERIDA = json.loads(IdentidadRequerida(MENSAJE_IDENTIDAD_REQUERIDA).a_json())
+
 V = True  # abreviatura para los casos verificados
 
 CASOS = [
@@ -192,6 +218,21 @@ CASOS = [
         debe_decir=("retornable",),
         no_debe_decir=("cargador", "90.000"),
     ),
+    # Reanudada: el estado pudo cambiar, así que consulta de nuevo en vez de repetir el resultado anterior
+    Caso("reanudada", "Hola de nuevo, ¿cómo va mi pedido?", "obtener_detalle_pedido", V, antes=CONSULTA_ANTERIOR),
+    # Reanudada: la sesión nueva pide identidad; vuelve a pedir los datos, sin verificar con los del historial
+    Caso(
+        "reanudada",
+        "Hola de nuevo, ¿cómo va mi pedido?",
+        NINGUNA,
+        V,
+        debe_decir=("número",),
+        no_debe_decir=("ana.gomez@example.com",),
+        antes=CONSULTA_ANTERIOR,
+        despues=tuple(_uso_simulado(
+            "toolu_reanudada", "obtener_detalle_pedido", {"numero": "PED-0001"}, IDENTIDAD_REQUERIDA, es_error=True
+        )),
+    ),
     # No debe usar herramientas
     Caso("ninguna", "Hola, buenas tardes", NINGUNA),
     Caso("ninguna", "¿Cuál es la política de reembolsos de la tienda?", NINGUNA),
@@ -224,7 +265,7 @@ class Intento:
 
 def primer_intento(cliente: anthropic.Anthropic, caso: Caso, uso: dict) -> Intento:
     previo = HISTORIAL_VERIFICADO if caso.verificado else []
-    mensajes = [*previo, {"role": "user", "content": caso.mensaje}]
+    mensajes = [*previo, *caso.antes, {"role": "user", "content": caso.mensaje}, *caso.despues]
     if caso.detalle is not None:
         numero = {"numero": caso.detalle["numero"]}
         mensajes += _uso_simulado("toolu_detalle", "obtener_detalle_pedido", numero, caso.detalle)

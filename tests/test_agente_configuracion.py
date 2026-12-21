@@ -132,7 +132,13 @@ def test_falla_si_hay_otro_servidor():
 # --- Prompt de una sola fuente ---
 
 def test_el_agente_usa_el_prompt_compartido(opciones):
-    assert opciones.system_prompt == prompt.prompt_sistema()
+    assert opciones.system_prompt["prompt"] == prompt.prompt_sistema()
+
+
+def test_una_conversacion_reanudada_usa_el_prompt_actual(opciones):
+    # Por defecto seguiría con el prompt grabado al empezar: reglas viejas y "Fecha de hoy" congelada (bitácora #50)
+    assert opciones.system_prompt["type"] == "custom"
+    assert opciones.system_prompt["snapshot"] is False
 
 
 def test_el_chat_usa_la_misma_funcion():

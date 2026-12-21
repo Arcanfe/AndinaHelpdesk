@@ -137,6 +137,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 47 | 2026-12-21 | 3 | 💥 | Un nombre de campo que contó la historia equivocada |
 | 48 | 2026-12-21 | 3 | 🏛️ | Confirmación del reembolso en código: hooks del agente |
 | 49 | 2026-12-21 | 3 | 🏛️ | Escalado a un humano: escalar_a_humano y el handoff en JSON |
+| 50 | 2026-12-21 | 3 | 🏛️ | Sesiones del agente: se reanuda la memoria, no la identidad |
 
 ---
 
@@ -2608,3 +2609,92 @@ sabe si el prompt nuevo lo mejoró o si fue variación entre corridas.
   - Ante problemas que salen de las restricciones y/o validaciones del sistema, sugiere escalar con un humano.
   - Ante errores 'desconocidos' (como un usuario que no tenga codigo de la factura), ofrece la posibilidad de escalar con un humano.
 - Ademas, se practico el ejercicio de 'refinamiento iterativo', donde tras observar unos resultados no del todo satisfactorios en la respuesta del asistente, se da instrucciones adicionales para mejorar su respuesta.
+
+## 50. 🏛️ Sesiones del agente: se reanuda la memoria, no la identidad
+
+**Contexto:** el agente olvidaba cada conversación al terminar. La etapa 3.6 permite guardarlas con un nombre corto,
+seguirlas después o abrir una copia. El riesgo está en lo que vuelve con ellas: un historial con datos personales, una
+verificación que ya no vale y resultados que quizá ya no son ciertos.
+
+**Decisión / Cambio:**
+- **Comandos nuevos en `python -m agente`:**
+  - `/sesiones` lista los nombres guardados;
+  - `/reanudar <nombre>` sigue esa conversación, con el mismo `session_id` (opción `resume` del SDK);
+  - `/bifurcar <nombre>` abre una copia con otro id (`resume` + `fork_session`). La original no cambia.
+- **Registro de nombres** (`agente/sesiones.py`): `registros/sesiones.json` guarda el nombre, el `session_id`, la fecha
+  y el origen. Nada de la conversación. `registros/` está en `.gitignore`.
+- **La identidad no se reanuda.** Cada conexión arranca otro proceso MCP, con una `Sesion` nueva y sin verificar. Ya
+  funcionaba así (#45); ahora una prueba lo vigila.
+- **Reverificación en código, además del prompt** (tu decisión en el plan). El historial trae el email y el pedido, y
+  Claude podría verificarse con ellos sin preguntar. Un hook `PreToolUse` sobre `verificar_identidad`, activo solo al
+  reanudar o bifurcar, exige que el cliente haya escrito los dos datos después de reanudar. El bloqueo no gasta un
+  intento.
+- **Dos reglas nuevas en el prompt compartido:** volver a pedir la identidad, y volver a consultar pedidos y reembolsos.
+
+**Memoria e identidad no son lo mismo:**
+
+| | Memoria | Identidad |
+|---|---|---|
+| Qué es | Lo que se dijo | Quién está al otro lado ahora |
+| Dónde vive | Archivo del SDK en el disco | `Sesion`, en la memoria del proceso MCP |
+| Al reanudar | Vuelve completa | Empieza de cero |
+| Si se confundieran | — | Quien abra la conversación actuaría como el cliente anterior |
+
+**El riesgo de los datos viejos:** el historial guarda la respuesta de una herramienta como si fuera de ahora. Un pedido
+"enviado" pudo entregarse, un saldo pudo gastarse en otro reembolso y el plazo de 30 días pudo vencer. Al reembolsar,
+las reglas en código vuelven a calcular todo, así que no se paga de más. Pero al informar solo protege el prompt: por
+eso la regla de volver a consultar tiene su propio caso de evaluación.
+
+**Dónde queda el historial (privacidad):** el SDK lo escribe **en texto plano**, con emails, direcciones y pedidos, en
+`~/.claude/projects/<carpeta de trabajo>/<session_id>.jsonl`. En este equipo:
+`C:\Users\auxil\.claude\projects\C--Users-auxil-AppData-Local-Temp-andina-agente\`. Está fuera del repositorio y no debe
+copiarse a él ni subirse a git. Se borra solo a los 30 días por defecto; para borrarlo antes, se elimina el archivo.
+El nombre puede seguir en `/sesiones`; al abrirlo, la consola avisa que el historial ya no está.
+
+**Alternativas consideradas:**
+- **Guardar también al cliente verificado y restaurarlo:** más cómodo, pero cualquiera que abra la conversación
+  quedaría identificado. Descartado: pediste no cambiarlo.
+- **Solo el prompt para reverificar:** más simple, pero depende de que Claude obedezca (#9, #48).
+- **`continue_conversation`:** sigue la última conversación sin id; no sirve para elegir entre varias.
+
+**Qué se rompió / problemas:**
+- **El prompt quedaba congelado.** Por defecto, al reanudar, el SDK sigue usando el prompt grabado al empezar
+  (`snapshot`): reglas viejas y una "Fecha de hoy" de otro día. Se pasa con `snapshot: False`.
+- **Las reglas nuevas dañaron otra.** La evaluación dio 81/84, pero los audífonos no retornables (#49) cayeron de 3/3 a
+  0/3: Claude volvió a ofrecer el cargador. Al medir cada línea por separado:
+
+  | Prompt | Audífonos |
+  |---|---|
+  | Sin las líneas nuevas | 12/12 |
+  | Solo la de identidad | 6/12 |
+  | Solo la de estado | 2/12 |
+  | Las dos | 0/12 |
+
+  Acortarlas no sirvió: dejaba de volver a consultar (entre 0 y 2 aciertos). Se arregló cambiando una frase de la regla
+  afectada: "Si el producto que pidió no se puede reembolsar, no menciones los demás productos del pedido ni su valor".
+  Resultado: 20/20, y los dos casos reanudados 8/8.
+
+**Comprobado:**
+- 268 pruebas pasan (antes 219), sin llamar a la API.
+- CLI real con una llave falsa, sin costo: reanudar conserva el id, bifurcar da otro, el archivo original no cambia y
+  se ven solo las 6 herramientas.
+- Evaluación completa, 28 casos: **82/84**. Un fallo es el límite conocido de la #49 (menciona el reembolso a quien solo
+  pregunta por el estado). En el otro, Claude pidió la identidad antes de consultar.
+- **Sin probar:** una conversación real reanudada de principio a fin, porque usa la API.
+
+**Límites:**
+- Reanudar reinicia los contadores de intentos y de escalados, igual que `/nuevo` (#45).
+- Quien use la consola puede reanudar cualquier conversación. Claude tiene el historial a la vista y podría repetir un
+  dato viejo **sin usar una herramienta**: ahí solo protege el prompt. Con clientes reales, cada quien debería ver solo
+  sus sesiones.
+- El hook comprueba que los datos se **escribieron** de nuevo, no quién los escribió.
+
+**Concepto para aprender:**
+- **Reanudar no es autenticar:** una conversación guardada demuestra lo que pasó, no quién la abre.
+- **El historial es una foto:** sirve para entender el caso, no para decidir. Antes de actuar, se consulta la fuente.
+- **Un prompt es un sistema, no una lista:** una regla nueva puede debilitar otra que no menciona. Por eso se corre toda
+  la evaluación, y se miran los casos, no solo el total: 81/84 cumplía la meta y escondía un 0/3.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Es interesante el funcionamiento del manejo de las sesiones. En efecto, luego de hacer pruebas, puedo retomar una conversacion dejada con anterioridad y retomarla en una conversacion futura. Es importante resaltar la importancia de dejar un nombre 'diciente' y significativo para la sesion pues puede ser olvidado mas adelante.
+- Por otro lado, es interesante el proceso de bifurcacion de una conversacion. Por un lado, que depente enteramente de una conversacion guardada, y por otro, que aun trabajando sobre la misma aplicacion (mismo sistema, misma db), el agente en efecto solo recuerda hasta donde esta guardada la conversacion para asi trabajar sobre esta.

@@ -1,15 +1,18 @@
-"""Hooks del agente (etapa 3.4b, bitácora #48). Son callbacks de Python que el SDK llama en este proceso.
+"""Hooks del agente (etapas 3.4b y 3.6, bitácora #48 y #50). Son callbacks de Python que el SDK llama en este proceso.
 
 - Confirmación (PreToolUse sobre procesar_reembolso): el programa le pregunta al cliente en la consola, sin pasar por
   el modelo. Solo "s" deja seguir; cualquier otra respuesta bloquea. Es la garantía en código; el prompt solo pide.
+- Reverificación (PreToolUse sobre verificar_identidad, solo al reanudar o bifurcar): el email y el pedido tienen que
+  venir de lo que el cliente escribió después de reanudar, no del historial.
 - Auditoría (PostToolUse y PostToolUseFailure): una línea JSON por herramienta usada, en un archivo (nunca stdout),
   con una lista blanca de datos de entrada y sin las respuestas de las herramientas.
 
-No llama a la API: lo prueba `tests/test_agente_hooks.py`.
+No llama a la API: lo prueban `tests/test_agente_hooks.py` y `tests/test_agente_sesiones.py`.
 """
 
 import asyncio
 import json
+import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -17,6 +20,7 @@ from typing import Any, Awaitable, Callable
 
 PREFIJO = "mcp__andina__"
 HERRAMIENTA_REEMBOLSO = f"{PREFIJO}procesar_reembolso"
+HERRAMIENTA_VERIFICAR = f"{PREFIJO}verificar_identidad"
 
 RUTA_AUDITORIA = Path(__file__).resolve().parent.parent / "registros" / "agente_auditoria.log"
 
@@ -27,6 +31,13 @@ PREGUNTA = "¿Confirmas reembolsar {monto} COP del {pedido} por '{motivo}'? (s/n
 MENSAJE_NO_CONFIRMADO = (
     "El cliente no confirmó el reembolso en la consola: no se registró nada. Dile que el reembolso no se hizo y no "
     "vuelvas a usar procesar_reembolso salvo que el cliente lo pida de nuevo."
+)
+
+# Lo que recibe Claude si intenta verificar con datos del historial en una conversación reanudada o bifurcada.
+MENSAJE_REVERIFICAR = (
+    "Esta conversación se reanudó y la verificación anterior ya no vale. Pídele al cliente que escriba de nuevo su "
+    "email y el número de uno de sus pedidos, y verifica con lo que responda. No uses los datos de los mensajes "
+    "anteriores ni se los menciones."
 )
 
 # Lista blanca de la auditoría: por herramienta, qué datos de entrada se guardan. Lo que no está aquí no se guarda.
@@ -207,3 +218,52 @@ def crear_hook_confirmacion(preguntar: Preguntar = preguntar_en_consola, auditor
         return {} if confirmado else _bloquear(MENSAJE_NO_CONFIRMADO)
 
     return hook_confirmacion
+
+
+# --- Reverificación al reanudar (etapa 3.6) ----------------------------------------
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_NUMERO = re.compile(r"(?<!\w)(?:ped[\s-]*)?(\d+)(?!\w)")
+
+
+def datos_escritos_por_el_cliente(entrada: dict[str, Any], mensajes: list[str]) -> bool:
+    """True si el email Y el número de pedido de la llamada aparecen en estos mensajes del cliente.
+
+    El número se compara por su valor: "PED-0001", "ped 1" y "1" son el mismo pedido.
+    """
+    texto = "\n".join(mensajes).lower()
+    email = str(entrada.get("email", "")).strip().lower()
+    pedido = _NUMERO.fullmatch(str(entrada.get("numero_pedido", "")).strip().lower())
+    if not email or pedido is None:
+        return False
+    emails = set(_EMAIL.findall(texto))
+    # Sin los emails: el "1" de ana.1@example.com no es un número de pedido.
+    numeros = {int(n) for n in _NUMERO.findall(_EMAIL.sub(" ", texto))}
+    return email in emails and int(pedido.group(1)) in numeros
+
+
+def crear_hook_reverificacion(mensajes: list[str], auditoria: Auditoria | None = None):
+    """Callback PreToolUse para conversaciones reanudadas o bifurcadas (bitácora #50).
+
+    `mensajes` es la lista viva de lo que el cliente ha escrito desde que se reanudó: la llena la consola. El
+    historial trae el email y el pedido de antes; sin este control, Claude podría verificarse solo con ellos.
+    Un bloqueo no gasta un intento de verificación, porque la llamada no llega al servidor.
+    """
+
+    async def hook_reverificacion(datos: dict[str, Any], tool_use_id: str | None, contexto: Any) -> dict:
+        herramienta = datos.get("tool_name", "")
+        if herramienta != HERRAMIENTA_VERIFICAR:
+            return {}
+        entrada = datos.get("tool_input") or {}
+        if datos_escritos_por_el_cliente(entrada, mensajes):
+            return {}
+        if auditoria is not None:
+            auditoria.registrar({
+                "evento": "reverificacion_bloqueada",
+                "sesion": datos.get("session_id"),
+                "herramienta": nombre_corto(herramienta),
+                "entrada": entrada_auditada(herramienta, entrada),
+            })
+        return _bloquear(MENSAJE_REVERIFICAR)
+
+    return hook_reverificacion

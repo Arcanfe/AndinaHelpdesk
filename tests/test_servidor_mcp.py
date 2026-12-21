@@ -137,6 +137,17 @@ def test_reembolso_bloqueado_por_mcp_con_base_temporal(bd, filas_reembolsos):
     assert filas_reembolsos() == antes
 
 
+def test_una_sesion_mcp_nueva_empieza_sin_verificar(bd):
+    # Lo que pasa al reanudar o bifurcar en el agente (bitácora #50): otro proceso, otra Sesion.
+    detalle = ("obtener_detalle_pedido", {"numero": "PED-0008"})
+    verificacion, primero = asyncio.run(_llamar_con_base(bd, VERIFICAR_MARTA, detalle))
+    assert verificacion.is_error is False
+    assert primero.is_error is False
+
+    (segundo,) = asyncio.run(_llamar_con_base(bd, detalle))
+    assert _error_de(segundo)["tipo"] == "identidad_requerida"
+
+
 def test_escalar_sin_verificar_por_mcp(bd):
     # escalar_a_humano no exige identidad (bitácora #49): el ticket queda sin cliente y con el contacto declarado.
     escalar = ("escalar_a_humano", {

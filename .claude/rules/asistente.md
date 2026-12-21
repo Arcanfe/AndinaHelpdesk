@@ -64,6 +64,9 @@ paths:
   `_pedido_del_cliente`, nunca con `consultar_pedidos` / `obtener_pedido` directo en un ejecutor.
 - Los fallos de verificación cuentan para **toda la sesión**: una verificación correcta **no** reinicia
   `intentos_fallidos` (si lo hiciera, intercalar verificaciones propias permitiría fuerza bruta).
+- En el agente, una conversación reanudada o bifurcada empieza **sin verificar**, y `crear_hook_reverificacion`
+  (`agente/hooks.py`) exige que el cliente escriba de nuevo su email y su pedido. No quitar el hook confiando en el
+  prompt: el historial trae los datos viejos (bitácora #50).
 - Sin modo administrador ni token de superacceso: el acceso del personal, si se necesita, irá en herramientas aparte.
 
 ## Reembolsos: `procesar_reembolso(numero, monto, motivo)`
