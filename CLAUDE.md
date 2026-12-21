@@ -273,6 +273,9 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Evaluación (3.7, bitácora #51): se califica **en código, sin modelo-juez** (base, auditoría y datos exactos en el texto).
   Tres porcentajes: resueltos en el primer contacto (10 casos), escalados correctos (8) y total (20). Un fallo se clasifica
   primero (caso, cliente simulado o agente): no se ajusta el agente solo para aprobar.
+- Categorías de escalado (bitácora #51): se registra la **causa de fondo**. Si existe una regla que lo permite con
+  aprobación, es `supera_autoridad`; si no existe regla, es `fuera_de_politica`. `solicitud_cliente` solo si no aplica
+  ninguna otra. Las definiciones están en la descripción de `categoria` (`asistente/herramientas.py`): que no se solapen.
 - Pedido cancelado y pagado, o cancelar un pedido: se **escala** con `fuera_de_politica` (no hay regla ni herramienta).
 - Explicar una regla no es motivo para escalar: el agente la explica y, si no conoce la razón de fondo, dice que es la
   política de la tienda.
@@ -285,8 +288,6 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 
 - Política: ¿qué pasa con un pedido **cancelado y ya pagado**? Ninguna regla lo cubre (bitácora #51).
 - ¿El sistema debe poder **cancelar** pedidos pendientes? Hoy no hay herramienta (bitácora #51).
-- Escalado: las categorías se solapan (`solicitud_cliente` con la causa de fondo) y el agente a veces elige la menos útil.
-  Hay una propuesta medida y sin aplicar en la bitácora #51.
 - El agente no puede leer los resources de política y FAQs (mínimo privilegio, 3.4a). ¿Debe poder?
 - Pendiente: las fechas del seed son **fijas**. Con la regla de 30 días, los pedidos sembrados van saliendo del plazo
   en el chat real (PED-0008, desde el 2026-12-20). Las pruebas no se afectan (usan `HOY_PRUEBAS`). Decidido en la

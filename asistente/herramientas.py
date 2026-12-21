@@ -176,9 +176,16 @@ DEFINICIONES: list[dict[str, Any]] = [
                     "type": "string",
                     "enum": list(CATEGORIAS_ESCALADO),
                     "description": (
-                        "Por qué se escala: solicitud_cliente (pidió una persona), supera_autoridad (requiere "
-                        "aprobación, ej. supervisor), fuera_de_politica (la política no cubre el caso), "
-                        "identidad_no_verificable o sin_avance."
+                        "La causa de fondo por la que se escala, aunque el cliente también pida una persona. "
+                        "supera_autoridad: la política sí cubre la acción, pero el monto o la acción superan lo que "
+                        "puedes hacer solo (ej. un reembolso válido que pasa el límite sin supervisor). "
+                        "fuera_de_politica: la política no contempla la situación y no hay una regla que alguien "
+                        "pueda solo aprobar (ej. un pedido cancelado y pagado sin reembolso, cancelar un pedido, o un "
+                        "producto no retornable que llegó defectuoso). Para decidir entre esas dos: si existe una "
+                        "regla que lo permite con aprobación, es supera_autoridad; si no existe regla, es "
+                        "fuera_de_politica. identidad_no_verificable: no se pudo verificar al cliente. sin_avance: "
+                        "varios intentos sin resolver. solicitud_cliente: pidió una persona y no aplica ninguna de "
+                        "las anteriores."
                     ),
                 },
                 "resumen": {"type": "string", "description": "Lo que pidió el cliente, en una o dos frases."},

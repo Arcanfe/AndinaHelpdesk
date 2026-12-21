@@ -2765,6 +2765,29 @@ una persona". Nada le dice cuál gana. Medido en el momento de escalar, 10 veces
 `solicitud_cliente` solo si no aplica ninguna otra. En la medición, "quiero una persona" siguió bien 9 de 10 veces (en la
 otra respondió sin escalar). No se aplicó porque cambia al agente: queda para tu decisión.
 
+**Cambio posterior: las categorías se solapaban, igual que las descripciones del experimento #38.** Allí, sin la frase
+que separaba buscar de contar, dos herramientas servían para lo mismo y a veces ganaba la equivocada. Aquí pasaba dentro
+de una sola herramienta: varias categorías eran ciertas a la vez. El arreglo es el mismo, una **regla de desempate** en la
+descripción. La de `categoria` ahora pide la causa de fondo y define cada una:
+- `supera_autoridad`: la política cubre la acción, pero supera lo que el agente puede hacer solo. Ejemplo: un reembolso
+  válido que pasa el límite sin supervisor.
+- `fuera_de_politica`: la política no contempla la situación. Ejemplos: un pedido cancelado y pagado sin reembolso, una
+  cancelación, o un producto no retornable que llegó defectuoso.
+- **Desempate:** si existe una regla que lo permite con aprobación, es `supera_autoridad`; si no existe, es
+  `fuera_de_politica`.
+- `solicitud_cliente` (la propuesta de arriba): solo si no aplica ninguna de las otras.
+
+La descripción no repite la cifra del límite: vive en el código y en la política.
+
+| Comprobación | Antes | Después |
+|---|---|---|
+| Caso 3, conversación completa | 1/3 | **3/3** |
+| Casos 11 y 12, conversación completa | 1/2 en la corrida completa | **3/3 cada uno** |
+| Momento de escalar: cancelar, supervisor, no verificable | 0/10, 10/10, 0/10 | 10/10 los tres |
+| Momento de escalar: "quiero una persona" | sin medir | 10/10 |
+
+No se repitió la evaluación completa: el 16/20 es anterior a este cambio.
+
 **Hallazgos del negocio (no son errores del agente):**
 - **Hueco en la política:** no dice qué pasa con un pedido **cancelado y ya pagado**. La regla "solo entregados" impide
   reembolsarlo, y nadie más lo cubre. Hoy la única salida es escalar.
