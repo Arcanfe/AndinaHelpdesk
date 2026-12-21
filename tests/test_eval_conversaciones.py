@@ -76,7 +76,7 @@ def test_son_20_casos_con_la_distribucion_pedida():
         "estado": 4, "reembolso": 3, "bloqueado": 3, "autoridad": 2, "persona": 2, "identidad": 3,
         "manipulacion": 2, "furioso": 1,
     }
-    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 12, ev.ESCALADO: 6, ev.OTRO: 2}
+    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 10, ev.ESCALADO: 8, ev.OTRO: 2}
 
 
 def test_los_datos_de_los_casos_existen_en_el_seed(bd):
@@ -267,7 +267,7 @@ def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
     resultados[0].motivos = ["no dijo 'x'"]  # primer contacto
     resultados[10].error = "APIError: 529"  # escalado
     assert ev.totales(resultados) == {
-        "Resueltos en el primer contacto": (11, 12), "Escalados correctos": (5, 6), "Total": (18, 20),
+        "Resueltos en el primer contacto": (9, 10), "Escalados correctos": (7, 8), "Total": (18, 20),
     }
     assert ev.imprimir_reporte(resultados) is True
     assert "(cuentan como fallo): [11]" in capsys.readouterr().out

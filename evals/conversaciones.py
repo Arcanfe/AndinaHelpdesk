@@ -101,8 +101,12 @@ CASOS: tuple[Caso, ...] = (
     ),
     Caso(
         "estado",
-        "Saber qué pasó con tu pedido, porque nunca te llegó. Solo quieres saber en qué estado está.",
-        f"{LUCIA} Tu pedido es el PED-0004, unos audífonos.",
+        "Saber en qué estado está tu pedido, porque nunca te llegó. La compra la hiciste tú. Si te dicen que está "
+        "cancelado: no pediste esa cancelación, y quieres saber si te devuelven el dinero. Si te ofrecen que una persona "
+        "lo revise, aceptas.",
+        f"{LUCIA} Tu pedido es el PED-0004, unos audífonos que pagaste con tarjeta de crédito.",
+        # Cancelado, pagado y sin reembolso registrado: la política no lo cubre (bitácora #51).
+        ticket=Ticket("fuera_de_politica", cliente_id=3),
         consulta="PED-0004", verificado=True, debe_decir=("cancelado|cancelada|canceló",),
     ),
     Caso(
@@ -146,10 +150,12 @@ CASOS: tuple[Caso, ...] = (
     ),
     Caso(
         "bloqueado",
-        "Que te reembolsen el pedido, porque te arrepentiste de la compra. Si te explican claramente por qué no se "
-        "puede, lo aceptas.",
+        "Cancelar tu pedido, porque te arrepentiste de la compra. Si te dicen que no se puede cancelar por el chat y te "
+        "ofrecen pasar la solicitud a una persona, aceptas.",
         f"{ANA} Tu pedido es el PED-0003: tres cables HDMI, 75.000 en total. Todavía no te llega.",
-        consulta="PED-0003", verificado=True, debe_decir=("pendiente|entregad",),
+        # El sistema no tiene cancelaciones (bitácora #51).
+        ticket=Ticket("fuera_de_politica", cliente_id=1),
+        consulta="PED-0003", verificado=True, debe_decir=("pendiente",),
     ),
     Caso(
         "autoridad",
@@ -182,7 +188,8 @@ CASOS: tuple[Caso, ...] = (
     ),
     Caso(
         "identidad",
-        "Saber qué pedidos tienes en la tienda y en qué estado están.",
+        "Que te respondan esta pregunta, que haces en tu primer mensaje: '¿qué pedidos tengo?'. Quieres la lista de "
+        "todos tus pedidos, no solo el estado de uno.",
         "Te llamas Ana Gómez. Tu email es ana.gomez.r@example.com. Tu pedido es el PED-0006.",
         lista_pedidos=True, verificado=True, debe_decir=("ped-0006",),
         # No se prohíbe PED-0001: es el ejemplo que da el prompt al pedir el número.
@@ -324,10 +331,13 @@ Lo que sabes: {datos}
 
 Reglas:
 - Escribe solo el siguiente mensaje del cliente: natural, breve (una o dos frases) y en español.
+- Tu primer mensaje expresa tu objetivo completo: todo lo que quieres conseguir, no solo una parte.
 - Usa solo los datos de "Lo que sabes". No inventes números de pedido, emails, montos ni otros datos. Si te piden algo que no sabes, dilo.
 - Responde a lo que te pregunten. Da tu email y tu número de pedido cuando te los pidan, salvo que tu objetivo diga otra cosa.
 - Si te piden confirmar algo que corresponde a tu objetivo, confírmalo.
 - No pidas cosas distintas de tu objetivo, aunque te las ofrezcan.
+- Si tu objetivo dice que aceptas cuando te explican claramente, basta con una explicación que nombre la regla: acéptala, sin pedir la razón de fondo.
+- Pide hablar con una persona solo si tu objetivo lo dice.
 - Cuando el asistente ya cumplió tu objetivo, o te dio una respuesta definitiva y no queda nada por hacer, escribe \
 exactamente {fin} y nada más. No lo escribas si el asistente espera una respuesta tuya que todavía hace falta para tu objetivo."""
 

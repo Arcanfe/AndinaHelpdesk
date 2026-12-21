@@ -23,6 +23,10 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; 84 llamadas a Haiku con 3 repeticiones).
   No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA` en `asistente/prompt.py`) o las descripciones
   de las herramientas.
+- Evaluación de conversaciones completas del agente: `python evals/conversaciones.py [--casos 5,12] [--paralelo N]`.
+  ⚠️ **Llama a la API y cuesta** (unos 0,04 USD los 20 casos): muestra el costo estimado y pide confirmación (`s`). Usa bases
+  temporales y "hoy" fijo. Meta: 80 % del total. Los fallos quedan en `registros/conversaciones/<fecha-hora>/` (fuera de git).
+  Correrla después de cambiar el prompt, las descripciones de las herramientas o el agente.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -57,6 +61,7 @@ base_datos/
   conexion.py     # conectar(ruta), verificar(ruta), a_pesos(monto)
 scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles
+  entorno_pruebas.py # HOY_PRUEBAS y ARRANQUE_CON_HOY_FIJO: fecha fija para tests/ y evals/ (la app no lo usa)
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
   sesion.py       # Sesion: cliente verificado e intentos fallidos (una por conversación o por proceso MCP)
@@ -88,10 +93,12 @@ tests/
   test_agente_configuracion.py # Agente: solo las de andina, sin configuraciones, modelo, prompt de una sola fuente
   test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan) y auditoría
   test_agente_sesiones.py  # Reanudar y bifurcar: opciones, registro de nombres, reverificación y consola
+  test_eval_conversaciones.py # Calificación de evals/conversaciones.py: qué acepta y qué rechaza (sin API)
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, esquema
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
+  conversaciones.py # 20 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -116,8 +123,8 @@ docs/
 - El detalle del pedido muestra `estado_reembolso` (`ninguno` / `parcial` / `total`), `disponible_para_reembolso`,
   `motivo_no_disponible` (null si hay disponible; si es 0, la regla que lo impide) y `reembolsable_hasta` (último día
   del plazo; null sin fecha de entrega), calculados con las mismas reglas; no se guardan en la base (bitácora #47).
-- "Hoy" para el plazo es `_hoy()` en `asistente/herramientas.py`; las pruebas lo fijan en `HOY_PRUEBAS` (`tests/conftest.py`),
-  también en el servidor MCP que arrancan en otro proceso (`ARRANQUE_CON_HOY_FIJO` en `tests/test_servidor_mcp.py`).
+- "Hoy" para el plazo es `_hoy()` en `asistente/herramientas.py`; las pruebas lo fijan en `HOY_PRUEBAS` (`scripts/entorno_pruebas.py`),
+  también en el servidor MCP que arrancan en otro proceso (`ARRANQUE_CON_HOY_FIJO`, en el mismo archivo).
   Ninguna prueba debe depender de la fecha real.
 
 ## Convenciones
@@ -152,7 +159,7 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.6 terminadas; la 3.7 empieza cuando el usuario lo indique. Las fases
+**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.7 terminadas; la 3.8 empieza cuando el usuario lo indique. Las fases
 siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
@@ -178,7 +185,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | 3.4b | Hooks `PreToolUse` (confirmación del reembolso en la consola) y `PostToolUse` (auditoría) en el agente | ✅ Terminada |
 | 3.5 | Escalado a un humano: `escalar_a_humano`, ticket `escalado` con handoff en JSON validado en código, también sin identidad verificada | ✅ Terminada |
 | 3.6 | Sesiones en el agente: guardar con un nombre corto, `/sesiones`, `/reanudar` y `/bifurcar`; la identidad no se reanuda | ✅ Terminada |
-| 3.7 | Evaluación de 20 casos (meta: 80 % resueltos en el primer contacto) | ⏳ |
+| 3.7 | Evaluación de 20 conversaciones completas con un cliente simulado (meta: 80 % del total; resultado: 16/20, bitácora #51) | ✅ Terminada |
 | 3.8 | Cierre de la fase | ⏳ |
 
 **Fuera del alcance de la Fase 3:** interfaz web, canales reales (correo, WhatsApp, etc.) y varios agentes.
@@ -263,6 +270,12 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
   llevar datos del cliente.
 - Sesiones (límite aceptado): quien use la consola puede reanudar cualquier conversación, y reanudar reinicia los
   contadores de intentos y de escalados.
+- Evaluación (3.7, bitácora #51): se califica **en código, sin modelo-juez** (base, auditoría y datos exactos en el texto).
+  Tres porcentajes: resueltos en el primer contacto (10 casos), escalados correctos (8) y total (20). Un fallo se clasifica
+  primero (caso, cliente simulado o agente): no se ajusta el agente solo para aprobar.
+- Pedido cancelado y pagado, o cancelar un pedido: se **escala** con `fuera_de_politica` (no hay regla ni herramienta).
+- Explicar una regla no es motivo para escalar: el agente la explica y, si no conoce la razón de fondo, dice que es la
+  política de la tienda.
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de
@@ -270,6 +283,11 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 
 ## Preguntas abiertas
 
+- Política: ¿qué pasa con un pedido **cancelado y ya pagado**? Ninguna regla lo cubre (bitácora #51).
+- ¿El sistema debe poder **cancelar** pedidos pendientes? Hoy no hay herramienta (bitácora #51).
+- Escalado: las categorías se solapan (`solicitud_cliente` con la causa de fondo) y el agente a veces elige la menos útil.
+  Hay una propuesta medida y sin aplicar en la bitácora #51.
+- El agente no puede leer los resources de política y FAQs (mínimo privilegio, 3.4a). ¿Debe poder?
 - Pendiente: las fechas del seed son **fijas**. Con la regla de 30 días, los pedidos sembrados van saliendo del plazo
   en el chat real (PED-0008, desde el 2026-12-20). Las pruebas no se afectan (usan `HOY_PRUEBAS`). Decidido en la
   etapa 3.2: no cambiar el seed por ahora.

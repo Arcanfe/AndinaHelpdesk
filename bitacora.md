@@ -138,6 +138,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 48 | 2026-12-21 | 3 | 🏛️ | Confirmación del reembolso en código: hooks del agente |
 | 49 | 2026-12-21 | 3 | 🏛️ | Escalado a un humano: escalar_a_humano y el handoff en JSON |
 | 50 | 2026-12-21 | 3 | 🏛️ | Sesiones del agente: se reanuda la memoria, no la identidad |
+| 51 | 2026-12-21 | 3 | 🧪 | Conversaciones completas: qué falla, ¿el agente o la evaluación? |
 
 ---
 
@@ -2699,3 +2700,93 @@ El nombre puede seguir en `/sesiones`; al abrirlo, la consola avisa que el histo
 - Es interesante el funcionamiento del manejo de las sesiones. En efecto, luego de hacer pruebas, puedo retomar una conversacion dejada con anterioridad y retomarla en una conversacion futura. Es importante resaltar la importancia de dejar un nombre 'diciente' y significativo para la sesion pues puede ser olvidado mas adelante.
 - El programa hace tiene un buen desarrollo, pues siempre que se esta iniciando o retomando una conversacion, siempre pide autenticacion antes de proceder.
 - Por otro lado, es interesante el proceso de bifurcacion de una conversacion. Por un lado, que depente enteramente de una conversacion guardada, y por otro, que aun trabajando sobre la misma aplicacion (mismo sistema, misma db), el agente en efecto solo recuerda hasta donde esta guardada la conversacion para asi trabajar sobre esta.
+
+## 51. 🧪 Conversaciones completas: qué falla, ¿el agente o la evaluación?
+
+**Contexto:** `evals/seleccion_herramientas.py` mira solo la primera respuesta de Claude. La etapa 3.7 mide si el agente
+**resuelve el caso completo**: 20 conversaciones entre el agente real y un cliente simulado. Meta: 80 %.
+
+**Cómo funciona (`evals/conversaciones.py`):**
+- Cada caso usa una base temporal sembrada y "hoy" fijo (2026-12-16), en las reglas y en el prompt.
+- El agente es el de `python -m agente`. La pregunta (s/n) del reembolso la responde el caso.
+- El cliente simulado es Haiku con un objetivo y unos datos. No ve las herramientas ni el resultado esperado.
+- **La calificación es en código, sin modelo-juez:** reembolsos y tickets en la base, categoría del ticket, auditoría y,
+  donde la base no lo muestra, un dato exacto en el texto (como el número de guía).
+- Muestra el costo y pide confirmación. Los fallos quedan en `registros/conversaciones/` (fuera de git).
+
+**Primera corrida: 16/20 (80 %).** Primer contacto 8/12, escalados correctos 6/6, 0,037 USD.
+
+| Caso | Qué pasó | Causa | Cambio |
+|---|---|---|---|
+| 3 | Pedido cancelado y pagado: escaló con `fuera_de_politica` | **Caso:** escalar era lo correcto | Se espera "cancelado" y ese escalado |
+| 10 | Quiso cancelar un pedido pendiente: escaló con `fuera_de_politica` | **Caso:** no hay cancelaciones | Se espera "pendiente" y ese escalado |
+| 15 | Preguntó por un pedido, no por todos | **Cliente simulado:** no dijo su objetivo | Pregunta "¿qué pedidos tengo?" |
+| 9 | Pidió la razón exacta de la regla y aceptó escalar | **Cliente simulado y agente:** uno no aceptó la explicación; el otro ofreció una persona solo para explicarla | Instrucciones y prompt |
+
+**Cambios:**
+- **Cliente simulado:** su primer mensaje expresa el objetivo completo; acepta una explicación que nombre la regla; solo
+  pide una persona si su objetivo lo dice.
+- **Casos 3 y 10:** también cambió el objetivo, para que el cliente acepte que una persona lo revise. Ahora cuentan como
+  escalados: el primer contacto pasa de 12 a 10 casos y los escalados, de 6 a 8.
+- **Prompt:** si el cliente pregunta por qué, el agente explica la regla con sus datos; si no conoce la razón de fondo,
+  dice que es la política de la tienda. No ofrece escalar solo para explicar. En una medición aparte, lo ofreció 3 de 10
+  veces (antes, 8 de 10): mejora, pero no desaparece.
+
+**Resultado nuevo:**
+
+| | Primera corrida | Después de los cambios |
+|---|---|---|
+| Total | 16/20 (80 %) | 16/20 (80 %) |
+| Primer contacto | 8/12 | **10/10** |
+| Escalados correctos | 6/6 | **4/8** |
+
+Los 4 casos, 3 veces cada uno: el 9, el 10 y el 15 pasaron 3/3; el 3, 1/3. Selección de herramientas: 83/84.
+**El mismo total esconde un cambio grande**, y los dos porcentajes no se comparan directo: dos casos cambiaron de grupo.
+
+**Análisis de los 4 fallos nuevos (3, 10, 12 y 16):** en todos el agente escaló, pero con `solicitud_cliente` en vez de la
+causa de fondo. Dos categorías son ciertas a la vez: el reembolso necesita un supervisor **y** el cliente dijo "páseme con
+una persona". Nada le dice cuál gana. Medido en el momento de escalar, 10 veces cada uno:
+
+| Categoría correcta en | Sin la línea nueva del prompt | Con la línea | Con la propuesta |
+|---|---|---|---|
+| Cancelar un pedido (10) | 0/10 | 0/10 | 10/10 |
+| Necesita supervisor (12) | 10/10 | 10/10 | 10/10 |
+| No se puede verificar (16) | 10/10 | **0/10** | 10/10 |
+
+- La línea nueva ("salvo que el cliente pida una persona") **dañó el caso 16**. Es la tercera vez que una regla del
+  prompt debilita otra (#49, #50).
+- El caso 10 ya fallaba sin ella: el problema de fondo es que las categorías se solapan.
+- El caso 12 falló en la conversación completa, pero no en esta medición: es inestable.
+- **Caso 3:** la primera redacción mía del objetivo ("tú no lo pediste") hizo que el cliente dijera que no había hecho la
+  compra. La corregí y repetí 3 veces: 1/3 otra vez, con `solicitud_cliente` y `supera_autoridad`. En la corrida completa
+  el agente además creó **dos tickets** para el mismo caso, para agregar un dato.
+
+**Propuesta, sin aplicar:** en la descripción de `categoria` de `escalar_a_humano`, pedir la causa de fondo y usar
+`solicitud_cliente` solo si no aplica ninguna otra. En la medición, "quiero una persona" siguió bien 9 de 10 veces (en la
+otra respondió sin escalar). No se aplicó porque cambia al agente: queda para tu decisión.
+
+**Hallazgos del negocio (no son errores del agente):**
+- **Hueco en la política:** no dice qué pasa con un pedido **cancelado y ya pagado**. La regla "solo entregados" impide
+  reembolsarlo, y nadie más lo cubre. Hoy la única salida es escalar.
+- **No hay cancelaciones en el sistema:** ninguna herramienta cancela un pedido, aunque esté pendiente.
+- **El agente no puede leer la política:** los resources `andina://politica-reembolsos` y `andina://faqs` existen, pero
+  el agente no tiene herramientas para leerlos. Es consecuencia del mínimo privilegio de la 3.4a (#46). Solo conoce las
+  reglas por el prompt y por lo que devuelven las herramientas; por eso no puede dar la razón de fondo.
+
+**Alternativas consideradas:**
+- **Modelo-juez:** entiende mejor el texto, pero agrega otro modelo que se equivoca. Aquí casi todo queda en la base.
+- **Ajustar el prompt hasta pasar todo:** la evaluación dejaría de medir y se volvería entrenamiento.
+
+**Límites:**
+- Cada corrida completa pasa una sola vez por caso: cada uno vale 5 puntos y el resultado varía entre corridas.
+- El cliente simulado es más ordenado que una persona real, y usa el mismo modelo que el agente.
+- La transcripción solo se guarda en los fallos: un acierto por casualidad no se revisa.
+
+**Concepto para aprender:**
+- **Un fallo de la evaluación puede ser de la evaluación.** Tres de los cuatro primeros eran del caso o del cliente
+  simulado. Leer la transcripción antes de tocar el agente evitó "arreglar" un comportamiento correcto.
+- **El total no basta:** 16/20 dos veces, con problemas distintos.
+- **Categorías que se solapan necesitan una prioridad escrita.** Si dos son ciertas, quien elige lo hará por la más
+  visible, no por la más útil.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
