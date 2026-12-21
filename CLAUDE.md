@@ -253,6 +253,8 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
   ticket queda con `identidad_verificada = 0`, sin `cliente_id` ni pedido enlazado, con el `contacto` que declaró el
   cliente (obligatorio) y **sin buscar ni adjuntar datos de la base**: el número de pedido se guarda solo como texto
   declarado, sin comprobar que exista.
+- Escalado: **un solo ticket por caso en la sesión** (bitácora #51): mismo pedido o, sin pedido, mismo cliente o contacto.
+  Si se repite, `escalar_a_humano` devuelve el ticket existente y no crea otro. El dato nuevo no se agrega al ticket.
 - Escalado: **máximo 3 por sesión** (`MAX_ESCALADOS_POR_SESION`), porque se permite sin identidad. Sin confirmación
   en la consola del agente (no mueve dinero). En `.claude/settings.json` está en `allow`.
 - Esquema (3.5): `tickets.cliente_id` acepta NULL; columnas nuevas `identidad_verificada`, `contacto_declarado` y

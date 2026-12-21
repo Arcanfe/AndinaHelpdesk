@@ -5,7 +5,7 @@ Cada puerta crea la suya y la pasa a `herramientas.ejecutar()`:
 - servidor MCP: una por proceso (cada cliente MCP arranca su propio servidor por stdio).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 MAX_INTENTOS_VERIFICACION = 3
 MAX_ESCALADOS_POR_SESION = 3  # escalar_a_humano se permite sin identidad: el límite frena el abuso (bitácora #49)
@@ -16,7 +16,9 @@ class Sesion:
     cliente_id: int | None = None
     nombre: str | None = None
     intentos_fallidos: int = 0
-    escalados: int = 0  # Tickets escalados en esta sesión (solo cuentan los que se registraron)
+    # Tickets escalados en esta sesión: caso → número de ticket. Un caso es un pedido o, sin pedido, el cliente o el
+    # contacto. Evita dos tickets para el mismo caso (bitácora #51).
+    escalados: dict[tuple[str, str], str] = field(default_factory=dict)
 
     @property
     def verificada(self) -> bool:

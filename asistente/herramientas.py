@@ -574,30 +574,43 @@ MENSAJE_CONTACTO_REQUERIDO = (
 def _escalar_a_humano(
     sesion: Sesion, categoria: str, resumen: str, intentado: str, sugerencia: str, numero=None, contacto=None
 ) -> dict:
-    if sesion.escalados >= MAX_ESCALADOS_POR_SESION:
-        raise ReglaBloqueada(
-            f"Ya se registraron {MAX_ESCALADOS_POR_SESION} casos escalados en esta conversación: no se registró otro. "
-            "Una persona revisará los que ya están; dale al cliente los números de ticket que ya tiene."
-        )
     contacto = contacto.strip() if contacto and contacto.strip() else None  # Vacío = no enviado
     if sesion.verificada:
         # El pedido, si se indica, debe ser del cliente: uno ajeno responde igual que uno inexistente.
         pedido = _pedido_del_cliente(sesion, numero).numero if numero else None
         datos = {"identidad_verificada": True, "cliente_id": sesion.cliente_id, "pedido": pedido}
+        caso = ("pedido", pedido) if pedido else ("cliente", str(sesion.cliente_id))
     else:
         # Sin identidad (nunca verificada o bloqueada): no se consulta la base. El número de pedido se guarda solo
         # como texto declarado, sin comprobar que exista: la respuesta no revela nada de la base.
         if contacto is None:
             raise ErrorHerramienta(MENSAJE_CONTACTO_REQUERIDO)
-        datos = {"identidad_verificada": False, "pedido_declarado": (numero or "").strip() or None}
+        declarado = (numero or "").strip() or None
+        datos = {"identidad_verificada": False, "pedido_declarado": declarado}
+        caso = ("pedido", declarado.upper()) if declarado else ("contacto", contacto.lower())
     try:
         handoff = Handoff(
             categoria=categoria, resumen=resumen, intentado=intentado, sugerencia=sugerencia, contacto=contacto, **datos
         )
     except HandoffInvalido as e:
         raise ErrorHerramienta(str(e)) from e
+    if existente := sesion.escalados.get(caso):  # Antes del límite: no crea nada, así que no cuenta
+        return {
+            "ticket": existente,
+            "estado": "escalado",
+            "ya_existia": True,
+            "mensaje": (
+                f"Este caso ya está escalado en {existente}; si hay un dato nuevo, díselo al cliente y no crees otro "
+                "ticket."
+            ),
+        }
+    if len(sesion.escalados) >= MAX_ESCALADOS_POR_SESION:
+        raise ReglaBloqueada(
+            f"Ya se registraron {MAX_ESCALADOS_POR_SESION} casos escalados en esta conversación: no se registró otro. "
+            "Una persona revisará los que ya están; dale al cliente los números de ticket que ya tiene."
+        )
     ticket = numero_ticket(_repo_tickets.registrar_escalado(handoff))
-    sesion.escalados += 1
+    sesion.escalados[caso] = ticket
     return {
         "ticket": ticket,
         "estado": "escalado",

@@ -2788,6 +2788,19 @@ La descripción no repite la cifra del límite: vive en el código y en la polí
 
 No se repitió la evaluación completa: el 16/20 es anterior a este cambio.
 
+**Hallazgo posterior: dos tickets para el mismo caso.** En la corrida completa, el caso 3 terminó con TCK-0004 y TCK-0005:
+el cliente dio un dato nuevo (su email) y el agente escaló otra vez para anotarlo. Dos personas podrían trabajar el mismo
+caso sin saberlo. El límite de 3 por sesión (#49) frena el abuso, pero no esto.
+- **Regla en código, no en el prompt:** la `Sesion` recuerda qué casos ya escaló. Un caso es el pedido; sin pedido, el
+  cliente verificado o, sin identidad, el contacto. Si se repite, `escalar_a_humano` no crea nada: devuelve el ticket
+  existente y le dice a Claude que no cree otro. No cuenta para el límite.
+- **La categoría no distingue casos:** el mismo pedido con otra categoría sigue siendo el mismo caso.
+- **Comprobado:** mismo pedido → un ticket; pedidos distintos → dos. Los 8 casos de escalado: **8/8** (antes 4/8, sin el
+  cambio de categorías ni este). En esa corrida ningún agente intentó repetir, así que la regla la demuestran las pruebas.
+- **Límites:** el dato nuevo **no se agrega al ticket** (Claude no modifica tickets); solo queda en la conversación. La
+  regla vale dentro de una sesión: `/nuevo` o reanudar empiezan de cero. Y escalar primero sin pedido y después con él
+  cuenta como dos casos.
+
 **Hallazgos del negocio (no son errores del agente):**
 - **Hueco en la política:** no dice qué pasa con un pedido **cancelado y ya pagado**. La regla "solo entregados" impide
   reembolsarlo, y nadie más lo cubre. Hoy la única salida es escalar.

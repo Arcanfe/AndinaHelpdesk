@@ -213,12 +213,65 @@ def test_maximo_de_escalados_por_sesion(bd):
     sesion = Sesion()
     datos = escalado(contacto=CONTACTO_JULIAN)
     ejecutar_error(ESCALAR, {**datos, "categoria": "urgente"}, sesion)  # Un fallo no cuenta
-    for _ in range(MAX_ESCALADOS_POR_SESION):
-        ejecutar_ok(ESCALAR, datos, sesion)
+    tickets = [
+        ejecutar_ok(ESCALAR, {**datos, "numero": f"PED-900{n}"}, sesion)["ticket"] for n in range(MAX_ESCALADOS_POR_SESION)
+    ]
     antes = len(filas_tickets(bd))
     error = ejecutar_error(ESCALAR, datos, sesion)
     assert error["tipo"] == "regla_negocio"
+    # Repetir uno ya escalado no crea nada: devuelve su ticket aunque se haya llegado al límite
+    assert ejecutar_ok(ESCALAR, {**datos, "numero": "PED-9000"}, sesion)["ticket"] == tickets[0]
     assert len(filas_tickets(bd)) == antes
+
+
+# --- Un solo ticket por caso en la sesión (bitácora #51) ---
+
+def escalar_dos_veces(bd, sesion, primero: dict, segundo: dict) -> tuple[dict, dict, int]:
+    """Los dos resultados y cuántos tickets nuevos quedaron en la base."""
+    antes = len(filas_tickets(bd))
+    a = ejecutar_ok(ESCALAR, escalado(**primero), sesion)
+    b = ejecutar_ok(ESCALAR, escalado(**{"resumen": "Un dato nuevo del mismo caso.", **segundo}), sesion)
+    return a, b, len(filas_tickets(bd)) - antes
+
+
+def test_dos_escalados_del_mismo_pedido_dejan_un_solo_ticket(bd):
+    # La categoría distinta no lo convierte en otro caso
+    segundo = {"numero": " ped-0001 ", "categoria": "solicitud_cliente"}
+    a, b, nuevos = escalar_dos_veces(bd, sesion_de("PED-0001"), {"numero": "PED-0001"}, segundo)
+    assert nuevos == 1
+    assert b["ticket"] == a["ticket"]
+    assert b["ya_existia"] is True and "ya_existia" not in a
+    assert b["mensaje"] == (
+        f"Este caso ya está escalado en {a['ticket']}; si hay un dato nuevo, díselo al cliente y no crees otro ticket."
+    )
+
+
+def test_pedidos_distintos_dejan_dos_tickets(bd):
+    a, b, nuevos = escalar_dos_veces(bd, sesion_de("PED-0001"), {"numero": "PED-0001"}, {"numero": "PED-0003"})
+    assert nuevos == 2
+    assert a["ticket"] != b["ticket"]
+
+
+def test_sin_pedido_el_caso_es_el_cliente(bd):
+    a, b, nuevos = escalar_dos_veces(bd, sesion_de("PED-0001"), {}, {"contacto": "otro@correo.test"})
+    assert (nuevos, b["ticket"]) == (1, a["ticket"])
+
+
+@pytest.mark.parametrize(("contacto", "nuevos_esperados"), [("Julian.Contacto@correo.test", 1), ("3001234567", 2)])
+def test_sin_pedido_ni_identidad_el_caso_es_el_contacto(bd, contacto, nuevos_esperados):
+    _, _, nuevos = escalar_dos_veces(bd, Sesion(), {"contacto": CONTACTO_JULIAN}, {"contacto": contacto})
+    assert nuevos == nuevos_esperados
+
+
+def test_sin_identidad_el_mismo_pedido_declarado_es_el_mismo_caso(bd):
+    datos = {"contacto": CONTACTO_JULIAN, "numero": "PED-9999"}
+    assert escalar_dos_veces(bd, Sesion(), datos, datos)[2] == 1
+
+
+def test_en_otra_sesion_si_se_crea_otro_ticket(bd):
+    a = ejecutar_ok(ESCALAR, escalado(numero="PED-0001"), sesion_de("PED-0001"))
+    b = ejecutar_ok(ESCALAR, escalado(numero="PED-0001"), sesion_de("PED-0001"))
+    assert a["ticket"] != b["ticket"]
 
 
 # --- Esquema y seed ---

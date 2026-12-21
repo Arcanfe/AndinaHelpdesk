@@ -60,6 +60,7 @@ paths:
 - `escalar_a_humano` sin identidad: quien no puede verificarse también necesita una salida. Por eso, sin sesión
   verificada **no consulta la base** (ni para comprobar que un pedido existe), exige un `contacto` declarado y lo
   limita `MAX_ESCALADOS_POR_SESION`. Agregar otra herramienta a `_SIN_IDENTIDAD` exige el mismo cuidado.
+- `Sesion.escalados` guarda caso → ticket: repetir el mismo caso devuelve el ticket existente, sin crear otro.
 - Ningún `input_schema` recibe `cliente_id`. Los pedidos se obtienen con `_pedidos_del_cliente` /
   `_pedido_del_cliente`, nunca con `consultar_pedidos` / `obtener_pedido` directo en un ejecutor.
 - Los fallos de verificación cuentan para **toda la sesión**: una verificación correcta **no** reinicia
