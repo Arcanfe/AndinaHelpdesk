@@ -4,6 +4,8 @@
   el modelo. Solo "s" deja seguir; cualquier otra respuesta bloquea. Es la garantía en código; el prompt solo pide.
 - Reverificación (PreToolUse sobre verificar_identidad, solo al reanudar o bifurcar): el email y el pedido tienen que
   venir de lo que el cliente escribió después de reanudar, no del historial.
+- Resources (PreToolUse sobre ListMcpResourcesTool y ReadMcpResourceTool, etapa 4.1, bitácora #55): solo el
+  servidor andina. Defensa en profundidad: strict_mcp_config ya deja solo ese servidor.
 - Auditoría (PostToolUse y PostToolUseFailure): una línea JSON por herramienta usada, en un archivo (nunca stdout),
   con una lista blanca de datos de entrada y sin las respuestas de las herramientas.
 
@@ -21,6 +23,12 @@ from typing import Any, Awaitable, Callable
 PREFIJO = "mcp__andina__"
 HERRAMIENTA_REEMBOLSO = f"{PREFIJO}procesar_reembolso"
 HERRAMIENTA_VERIFICAR = f"{PREFIJO}verificar_identidad"
+
+# Herramientas integradas del Agent SDK para resources MCP. `server` es opcional al listar (sin él lista los de todos
+# los servidores) y obligatorio al leer.
+HERRAMIENTA_LISTAR_RECURSOS = "ListMcpResourcesTool"
+HERRAMIENTA_LEER_RECURSO = "ReadMcpResourceTool"
+HERRAMIENTAS_RECURSOS: tuple[str, ...] = (HERRAMIENTA_LISTAR_RECURSOS, HERRAMIENTA_LEER_RECURSO)
 
 RUTA_AUDITORIA = Path(__file__).resolve().parent.parent / "registros" / "agente_auditoria.log"
 
@@ -40,6 +48,12 @@ MENSAJE_REVERIFICAR = (
     "anteriores ni se los menciones."
 )
 
+# Lo que recibe Claude si pide resources de otro servidor (o sin indicar servidor).
+MENSAJE_RECURSO_BLOQUEADO = (
+    "Solo puedes listar y leer los resources del servidor 'andina' (la política de reembolsos y las preguntas "
+    "frecuentes). Vuelve a intentarlo con server='andina'."
+)
+
 # Lista blanca de la auditoría: por herramienta, qué datos de entrada se guardan. Lo que no está aquí no se guarda.
 CAMPOS_AUDITADOS: dict[str, tuple[str, ...]] = {
     "verificar_identidad": ("email", "numero_pedido"),
@@ -49,6 +63,8 @@ CAMPOS_AUDITADOS: dict[str, tuple[str, ...]] = {
     "procesar_reembolso": ("numero", "monto", "motivo"),
     # Ni resumen, ni intentado, ni sugerencia (texto libre) ni contacto (dato personal): basta con el ticket.
     "escalar_a_humano": ("categoria", "numero"),
+    HERRAMIENTA_LISTAR_RECURSOS: ("server",),
+    HERRAMIENTA_LEER_RECURSO: ("server", "uri"),
 }
 MAX_MOTIVO = 200
 
@@ -218,6 +234,34 @@ def crear_hook_confirmacion(preguntar: Preguntar = preguntar_en_consola, auditor
         return {} if confirmado else _bloquear(MENSAJE_NO_CONFIRMADO)
 
     return hook_confirmacion
+
+
+# --- Resources solo de andina (etapa 4.1) -------------------------------------------
+
+
+def crear_hook_recursos(servidor: str, auditoria: Auditoria | None = None):
+    """Callback PreToolUse para listar y leer resources: solo deja pasar `server` == `servidor`.
+
+    Bloquea otro servidor y también un listado sin `server`, que listaría los resources de todos los servidores.
+    """
+
+    async def hook_recursos(datos: dict[str, Any], tool_use_id: str | None, contexto: Any) -> dict:
+        herramienta = datos.get("tool_name", "")
+        if herramienta not in HERRAMIENTAS_RECURSOS:
+            return {}  # Segunda capa: el matcher ya filtra.
+        entrada = datos.get("tool_input") or {}
+        if entrada.get("server") == servidor:
+            return {}
+        if auditoria is not None:
+            auditoria.registrar({
+                "evento": "recurso_bloqueado",
+                "sesion": datos.get("session_id"),
+                "herramienta": herramienta,
+                "entrada": entrada_auditada(herramienta, entrada),
+            })
+        return _bloquear(MENSAJE_RECURSO_BLOQUEADO)
+
+    return hook_recursos
 
 
 # --- Reverificación al reanudar (etapa 3.6) ----------------------------------------

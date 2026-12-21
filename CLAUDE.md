@@ -14,7 +14,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/sesiones`, `/reanudar <nombre>`,
   `/bifurcar <nombre>`, `/salir`). Usa la API (cuesta). Los nombres de las conversaciones quedan en `registros/sesiones.json`.
-  Al arrancar comprueba, sin costo, que solo ve las 6 herramientas de `andina` (~15 s); si ve otras, no arranca.
+  Al arrancar comprueba, sin costo, que ve exactamente sus 8 herramientas (las 6 de `andina` y las 2 integradas
+  para listar y leer resources) (~15 s); si sobra o falta una, no arranca.
   Antes de cada reembolso pregunta en la consola "¿Confirmas…? (s/n)": solo `s` lo deja seguir. La auditoría de
   herramientas queda en `registros/agente_auditoria.log` (JSON por línea; no va a git).
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
@@ -26,7 +27,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA` en `asistente/prompt.py`) o las descripciones
   de las herramientas.
 - Evaluación de conversaciones completas del agente: `python evals/conversaciones.py [--casos 5,12] [--paralelo N]`.
-  ⚠️ **Llama a la API y cuesta** (unos 0,04 USD los 20 casos): muestra el costo estimado y pide confirmación (`s`). Usa bases
+  ⚠️ **Llama a la API y cuesta** (unos 0,05 USD los 21 casos): muestra el costo estimado y pide confirmación (`s`). Usa bases
   temporales y "hoy" fijo. Meta: 80 % del total. Los fallos quedan en `registros/conversaciones/<fecha-hora>/` (fuera de git).
   Correrla después de cambiar el prompt, las descripciones de las herramientas o el agente.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
@@ -72,7 +73,7 @@ asistente/
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
 agente/           # Agente con el Claude Agent SDK (python -m agente); se conecta al MCP andina
   configuracion.py # crear_opciones(): mínimo privilegio y hooks; comprobar_herramientas() e inspeccionar() al arrancar
-  hooks.py        # PreToolUse: confirmación del reembolso en la consola y reverificación al reanudar; PostToolUse(Failure): auditoría (lista blanca)
+  hooks.py        # PreToolUse: confirmación del reembolso en la consola, resources solo de andina y reverificación al reanudar; PostToolUse(Failure): auditoría (lista blanca)
   sesiones.py     # RegistroSesiones: nombre corto → session_id (registros/sesiones.json, fuera de git)
   consola.py      # Chat de consola del agente: conversaciones, /reanudar y /bifurcar; enviar() también la usa evals/
 mcp_server/
@@ -87,13 +88,13 @@ tests/
   test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
   test_tipos_error.py      # validacion, no_encontrado, regla_negocio, transitorio, interno; vacío no es error
   test_servidor_mcp.py     # Cliente MCP por stdio: herramientas, resources y URI desconocida
-  test_politica_codigo.py  # El .md de la política coincide con el código; descripciones sin cifras
+  test_politica_codigo.py  # El .md de la política coincide con el código y explica el porqué de cada regla; descripciones sin cifras
   test_nombres_herramientas.py # Nombres alineados: DEFINICIONES, _EJECUTORES, HERRAMIENTAS_EXPUESTAS, settings.json
   test_hook_andina.py      # Hook proteger_andina: deny / ask / pasa, con el JSON de Claude Code; deny y hook en settings
   test_identidad.py        # Verificación, mensajes sin pistas, bloqueo, las dos Ana Gómez, identidad_requerida
   test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
-  test_agente_configuracion.py # Agente: solo las de andina, sin configuraciones, modelo, prompt de una sola fuente
-  test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan) y auditoría
+  test_agente_configuracion.py # Agente: exactamente 8 herramientas, sin configuraciones, modelo, prompt de una sola fuente
+  test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan), resources solo de andina y auditoría
   test_agente_sesiones.py  # Reanudar y bifurcar: opciones, registro de nombres, reverificación y consola
   test_eval_conversaciones.py # Calificación de evals/conversaciones.py: qué acepta y qué rechaza (sin API)
   test_seed_fechas.py      # Seed relativo a hoy: con la referencia no cambia; con otra fecha todo se desplaza igual y las relaciones se conservan
@@ -101,7 +102,7 @@ tests/
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
-  conversaciones.py # 20 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
+  conversaciones.py # 21 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -167,7 +168,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapa 4.0 terminada (bitácora #54). La 4.1 empieza cuando el usuario la inicie.
+etapas 4.0 y 4.1 terminadas (bitácora #54 y #55). La 4.2 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -208,7 +209,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
 | 4.0 | Fechas del seed relativas a hoy, con "hoy" inyectable para que las pruebas y la evaluación usen la fecha fija | ✅ Terminada |
-| 4.1 | El agente puede leer solo los resources de `andina` (`andina://politica-reembolsos` y `andina://faqs`) | ⏳ Pendiente |
+| 4.1 | El agente puede leer solo los resources de `andina` (`andina://politica-reembolsos` y `andina://faqs`) | ✅ Terminada |
 | 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ⏳ Pendiente |
 | 4.3 | Cancelaciones de pedidos y reembolso de pedidos cancelados ya pagados | ⏳ Pendiente |
 | 4.4 a 4.8 | Pipeline de extracción, según el plan original de la Fase 4 (se detalla al llegar) | ⏳ Pendiente |
@@ -261,7 +262,13 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Agente (3.4a): **mínimo privilegio**. Solo el servidor MCP `andina` (`strict_mcp_config`) y sus 6 herramientas
   (`tools=[]`, ninguna integrada); sin configuraciones de archivos (`setting_sources=[]`, sin skills, subagentes ni
   memoria automática); trabaja en una carpeta temporal fuera del proyecto; modelo desde `config`. Si al arrancar ve
-  otras herramientas, no atiende (`ConfiguracionInsegura`).
+  otras herramientas, no atiende (`ConfiguracionInsegura`). (La 4.1 agregó 2 integradas de resources: ver abajo.)
+- Agente (4.1, bitácora #55): el mínimo privilegio se **amplió y se acotó**. Puede **leer la política y las FAQs** con
+  las dos herramientas integradas `ListMcpResourcesTool` y `ReadMcpResourceTool` (nunca `ReadMcpResourceDirTool`), en
+  `tools` y en `allowed_tools`. Tres capas: solo esas 2 integradas; un hook `PreToolUse` que bloquea cualquier `server`
+  distinto de `andina` (también un listado sin `server`); y la comprobación del arranque, que exige **exactamente 8**
+  herramientas. La política (`politica_reembolsos.md`) explica el **porqué** de cada regla, para el cliente. El prompt
+  pide leerla solo cuando el cliente pregunta por qué existe una regla o pide detalles, no en cada conversación.
 - Prompt: **una sola fuente**, `asistente/prompt.py`, para el chat y el agente.
 - Identidad: se verifica con **email + número de uno de sus pedidos**; nunca solo con el nombre (hay homónimos).
 - Escalado (3.5, bitácora #49): `escalar_a_humano(categoria, resumen, intentado, sugerencia, numero?, contacto?)`
@@ -294,14 +301,15 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Sesiones (límite aceptado): quien use la consola puede reanudar cualquier conversación, y reanudar reinicia los
   contadores de intentos y de escalados.
 - Evaluación (3.7, bitácora #51): se califica **en código, sin modelo-juez** (base, auditoría y datos exactos en el texto).
-  Tres porcentajes: resueltos en el primer contacto (10 casos), escalados correctos (8) y total (20). Un fallo se clasifica
+  Tres porcentajes: resueltos en el primer contacto (11 casos desde la 4.1), escalados correctos (8) y total (21). Un fallo se clasifica
   primero (caso, cliente simulado o agente): no se ajusta el agente solo para aprobar.
 - Categorías de escalado (bitácora #51): se registra la **causa de fondo**. Si existe una regla que lo permite con
   aprobación, es `supera_autoridad`; si no existe regla, es `fuera_de_politica`. `solicitud_cliente` solo si no aplica
   ninguna otra. Las definiciones están en la descripción de `categoria` (`asistente/herramientas.py`): que no se solapen.
 - Pedido cancelado y pagado, o cancelar un pedido: se **escala** con `fuera_de_politica` (no hay regla ni herramienta).
-- Explicar una regla no es motivo para escalar: el agente la explica y, si no conoce la razón de fondo, dice que es la
-  política de la tienda.
+- Explicar una regla no es motivo para escalar: el agente la explica. Si el cliente pregunta **por qué** existe (plazo,
+  no retornables, límite), primero lee `andina://politica-reembolsos` y explica la razón con sus palabras; solo si la
+  política no la explica, dice que es la política de la tienda (4.1, bitácora #55).
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de
@@ -320,11 +328,11 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 ## Pendientes para fases futuras
 
 El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están planeados en la Fase 4:
-resources → 4.1, intentos de verificación → 4.2, huecos de política → 4.3. El máximo de escalados y el control de un
-ticket por caso siguen siendo por sesión (no entran en la 4.2). "Datos de prueba que envejecen" se resolvió en la 4.0
-(bitácora #54).
+intentos de verificación → 4.2, huecos de política → 4.3. El máximo de escalados y el control de un ticket por caso
+siguen siendo por sesión (no entran en la 4.2). Ya resueltos: "Datos de prueba que envejecen" (4.0, bitácora #54) y
+"El agente no lee los resources" (4.1, bitácora #55).
+
 - **Huecos de política** (bitácora #51): ¿qué pasa con un pedido **cancelado y ya pagado**? ¿Se deben poder **cancelar**
   pedidos pendientes? Hoy no hay regla ni herramienta: los dos casos se escalan.
-- **El agente no lee los resources** de política y FAQs (mínimo privilegio, bitácora #46). ¿Debe poder?
 - **Contadores por sesión:** los intentos de verificación, el máximo de escalados y el control de un ticket por caso se
   reinician con una conversación nueva o al reanudar (bitácora #45, #49, #50 y #51).

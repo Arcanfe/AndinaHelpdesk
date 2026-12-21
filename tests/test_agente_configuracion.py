@@ -14,6 +14,7 @@ import config
 from agente import configuracion
 from agente.configuracion import (
     HERRAMIENTAS_AGENTE,
+    HERRAMIENTAS_ANDINA,
     ConfiguracionInsegura,
     comprobar_herramientas,
     crear_opciones,
@@ -33,18 +34,28 @@ def opciones():
 
 # --- Herramientas permitidas ---
 
-def test_las_herramientas_del_agente_son_las_6_de_andina():
-    assert HERRAMIENTAS_AGENTE == tuple(f"mcp__andina__{n}" for n in HERRAMIENTAS_EXPUESTAS)
-    assert len(HERRAMIENTAS_AGENTE) == 6
+RECURSOS = ("ListMcpResourcesTool", "ReadMcpResourceTool")
 
 
-def test_ninguna_herramienta_integrada(opciones):
-    assert opciones.tools == []  # [] = ninguna integrada (Bash, Read, Write, Edit, WebFetch, Agent, Skill...)
+def test_las_herramientas_de_andina_son_las_6_del_servidor():
+    assert HERRAMIENTAS_ANDINA == tuple(f"mcp__andina__{n}" for n in HERRAMIENTAS_EXPUESTAS)
+    assert len(HERRAMIENTAS_ANDINA) == 6
 
 
-def test_solo_se_auto_aprueban_las_de_andina(opciones):
-    assert opciones.allowed_tools == list(HERRAMIENTAS_AGENTE)
-    assert all(h.startswith("mcp__andina__") for h in opciones.allowed_tools)
+def test_el_agente_tiene_exactamente_8_herramientas():
+    # Las 6 de andina y las 2 integradas de resources (4.1); nunca ReadMcpResourceDirTool.
+    assert set(HERRAMIENTAS_AGENTE) == {*HERRAMIENTAS_ANDINA, *RECURSOS}
+    assert len(HERRAMIENTAS_AGENTE) == 8
+
+
+def test_solo_las_integradas_de_resources(opciones):
+    # Ni Bash, Read, Write, Edit, WebFetch, Agent, Skill ni ReadMcpResourceDirTool.
+    assert sorted(opciones.tools) == sorted(RECURSOS)
+
+
+def test_se_auto_aprueban_exactamente_las_8(opciones):
+    assert sorted(opciones.allowed_tools) == sorted(HERRAMIENTAS_AGENTE)
+    assert all(h.startswith("mcp__andina__") or h in RECURSOS for h in opciones.allowed_tools)
 
 
 def test_nunca_bypass_permissions(opciones):
@@ -105,8 +116,20 @@ def test_con_andina_python_usa_ese_interprete(monkeypatch):
 
 # --- Comprobación al arrancar ---
 
-def test_pasa_con_exactamente_las_5():
+def test_pasa_con_exactamente_las_8():
     comprobar_herramientas(list(HERRAMIENTAS_AGENTE), CONECTADO)
+
+
+@pytest.mark.parametrize("sobra", ["Bash", "ReadMcpResourceDirTool", "mcp__otro__leer"])
+def test_falla_si_sobra_una_herramienta(sobra):
+    with pytest.raises(ConfiguracionInsegura, match=sobra):
+        comprobar_herramientas([*HERRAMIENTAS_AGENTE, sobra], CONECTADO)
+
+
+@pytest.mark.parametrize("falta", RECURSOS)
+def test_falla_si_falta_una_de_resources(falta):
+    with pytest.raises(ConfiguracionInsegura, match=falta):
+        comprobar_herramientas([h for h in HERRAMIENTAS_AGENTE if h != falta], CONECTADO)
 
 
 def test_falla_si_sobra_una_integrada():
@@ -160,3 +183,13 @@ def test_el_texto_del_prompt_esta_en_un_solo_archivo():
 def test_el_prompt_pide_confirmar_el_reembolso():
     assert "Antes de usar procesar_reembolso" in prompt.SISTEMA
     assert "confirmación explícita" in prompt.SISTEMA
+
+
+def test_el_prompt_pide_leer_la_politica_antes_de_explicar_el_porque():
+    # 4.1 (bitácora #55): la regla vieja ("si no conoces la razón de fondo, di que es la política de la tienda") dejaba
+    # al agente responder sin leer la política. Ahora lee primero, y la política de la tienda es el último recurso.
+    texto = prompt.SISTEMA
+    assert "lee primero la política de reembolsos (resource andina://politica-reembolsos" in texto
+    assert "Solo si la política no explica esa razón, di que es la política de la tienda." in texto
+    assert texto.count("política de la tienda") == 1  # Una sola salida, y condicionada a haber leído
+    assert "razón de fondo" not in texto and "no conoces" not in texto

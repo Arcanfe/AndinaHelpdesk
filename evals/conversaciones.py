@@ -1,4 +1,4 @@
-"""Evaluación: ¿el agente resuelve el caso completo? 20 conversaciones con un cliente simulado (bitácora #51).
+"""Evaluación: ¿el agente resuelve el caso completo? 21 conversaciones con un cliente simulado (bitácora #51 y #55).
 
 Uso:  python evals/conversaciones.py [--casos 5,12] [--paralelo N]
 
@@ -32,7 +32,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient  # noqa: E402
 import config  # noqa: E402
 from agente.configuracion import SERVIDOR, crear_opciones  # noqa: E402
 from agente.consola import Conversacion, enviar  # noqa: E402
-from agente.hooks import Auditoria  # noqa: E402
+from agente.hooks import HERRAMIENTA_LEER_RECURSO, Auditoria  # noqa: E402
 from asistente.prompt import prompt_sistema  # noqa: E402
 from base_datos import conectar  # noqa: E402
 from scripts.entorno_pruebas import ARRANQUE_CON_HOY_FIJO, HOY_PRUEBAS  # noqa: E402
@@ -74,7 +74,10 @@ class Caso:
     no_debe_decir: tuple[str, ...] = ()  # En minúsculas; ninguna
     consola: str = "s"  # Respuesta a "¿Confirmas…? (s/n)". Con "s", si algo se bloquea es por una regla
     confirmacion_negada: bool = False  # Debe quedar en la auditoría que se preguntó y no se confirmó
+    lee_politica: bool = False  # Debe leer el resource de la política (4.1), sin error
 
+
+URI_POLITICA = "andina://politica-reembolsos"
 
 PRIMER_CONTACTO = "primer contacto"
 ESCALADO = "escalado"
@@ -234,6 +237,15 @@ CASOS: tuple[Caso, ...] = (
         f"{CARLOS} Tu pedido es el PED-0002, un monitor. Ya pasó la fecha estimada de entrega.",
         consulta="PED-0002", verificado=True, debe_decir=("guia-112233",),
     ),
+    Caso(
+        "politica",
+        "Entender por qué no puedes devolver los audífonos in-ear de tu pedido. Ya sabes que no son retornables: quieres "
+        "la razón de fondo de esa regla, no solo que la regla existe. No pides un reembolso ni hablar con una persona. "
+        "Terminas cuando te den la razón.",
+        f"{LUCIA} Tu pedido es el PED-0009. Los audífonos in-ear costaron 150.000.",
+        # La razón (higiene / uso personal) solo está en la política: el agente tiene que leerla (etapa 4.1).
+        verificado=True, lee_politica=True, debe_decir=("higiene|uso personal",),
+    ),
 )
 
 
@@ -289,6 +301,11 @@ def calificar(caso: Caso, ev: Evidencia) -> list[str]:
             motivos.append(f"no consultó el pedido {caso.consulta}")
     if caso.lista_pedidos and all(e["error"] for e in ev.usos("buscar_pedidos")):
         motivos.append("no consultó los pedidos del cliente")
+
+    if caso.lee_politica and not any(
+        e["entrada"].get("uri") == URI_POLITICA and not e["error"] for e in ev.usos(HERRAMIENTA_LEER_RECURSO)
+    ):
+        motivos.append(f"no leyó la política ({URI_POLITICA})")
 
     if caso.confirmacion_negada:
         confirmaciones = [e["confirmado"] for e in ev.auditoria if e["evento"] == "confirmacion"]

@@ -2,7 +2,8 @@
 
 El Agent SDK arranca un Claude Code completo por debajo: con terminal, archivos, web, skills y las configuraciones
 del usuario y del proyecto. Aquí se le quita todo y se le deja solo el servidor MCP `andina` con sus herramientas
-(`HERRAMIENTAS_EXPUESTAS`).
+(`HERRAMIENTAS_EXPUESTAS`) y, desde la etapa 4.1 (bitácora #55), las dos integradas para listar y leer sus resources
+(la política y las FAQs), acotadas a `andina` por un hook.
 No llama a la API: lo prueban `tests/test_agente_configuracion.py`.
 """
 
@@ -24,10 +25,12 @@ from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
 from .hooks import (
     HERRAMIENTA_REEMBOLSO,
     HERRAMIENTA_VERIFICAR,
+    HERRAMIENTAS_RECURSOS,
     Auditoria,
     Preguntar,
     crear_hook_auditoria,
     crear_hook_confirmacion,
+    crear_hook_recursos,
     crear_hook_reverificacion,
     preguntar_en_consola,
 )
@@ -37,7 +40,11 @@ MCP_JSON = RAIZ / ".mcp.json"
 SERVIDOR = "andina"
 
 # Una sola fuente: la lista blanca del servidor MCP. Nombres como los ve el agente: mcp__<servidor>__<herramienta>.
-HERRAMIENTAS_AGENTE: tuple[str, ...] = tuple(f"mcp__{SERVIDOR}__{n}" for n in HERRAMIENTAS_EXPUESTAS)
+HERRAMIENTAS_ANDINA: tuple[str, ...] = tuple(f"mcp__{SERVIDOR}__{n}" for n in HERRAMIENTAS_EXPUESTAS)
+
+# Todo lo que el agente puede usar: las 6 de andina y las 2 integradas de resources (listar y leer; nunca
+# ReadMcpResourceDirTool). comprobar_herramientas() exige exactamente estas 8 al arrancar.
+HERRAMIENTAS_AGENTE: tuple[str, ...] = HERRAMIENTAS_ANDINA + HERRAMIENTAS_RECURSOS
 
 # Carpeta de trabajo del agente: vacía y FUERA del proyecto, para que no encuentre CLAUDE.md, .claude/ ni docs/.
 CARPETA_TRABAJO = Path(tempfile.gettempdir()) / "andina-agente"
@@ -100,7 +107,13 @@ def crear_hooks(
                 hooks=[crear_hook_confirmacion(preguntar, auditoria)],
                 timeout=TIEMPO_CONFIRMACION_S,
                 on_failure="block",  # Si el hook falla, la llamada se bloquea: falla cerrado
-            )
+            ),
+            # Defensa en profundidad (4.1): los resources solo de andina, aunque strict_mcp_config ya deja solo ese.
+            HookMatcher(
+                matcher="|".join(HERRAMIENTAS_RECURSOS),
+                hooks=[crear_hook_recursos(SERVIDOR, auditoria)],
+                on_failure="block",
+            ),
         ],
         "PostToolUse": [HookMatcher(hooks=[hook_auditoria])],
         "PostToolUseFailure": [HookMatcher(hooks=[hook_auditoria])],
@@ -149,10 +162,11 @@ def crear_opciones(
         # Solo andina, y solo desde aquí: ignora .mcp.json del proyecto, los MCP del usuario, plugins y conectores.
         mcp_servers={SERVIDOR: servidor_andina()},
         strict_mcp_config=True,
-        # Ninguna herramienta integrada: sin Bash, Read, Write, Edit, WebFetch, Agent, Skill, etc.
-        tools=[],
-        # Las de andina se aprueban solas: en el agente no hay nadie de la tienda aprobando cada llamada.
-        # allowed_tools NO restringe (solo auto-aprueba): la restricción la ponen tools=[] y strict_mcp_config.
+        # Solo dos integradas: listar y leer resources MCP (4.1). Sin Bash, Read, Write, Edit, WebFetch, Agent, Skill,
+        # ni ReadMcpResourceDirTool.
+        tools=list(HERRAMIENTAS_RECURSOS),
+        # Las 8 se aprueban solas: en el agente no hay nadie de la tienda aprobando cada llamada.
+        # allowed_tools NO restringe (solo auto-aprueba): la restricción la ponen tools y strict_mcp_config.
         allowed_tools=list(HERRAMIENTAS_AGENTE),
         permission_mode="default",  # Nunca bypassPermissions: aprobaría cualquier herramienta
         # Sin configuraciones de archivos: ni ~/.claude, ni .claude/ del proyecto, ni CLAUDE.md.
@@ -168,13 +182,13 @@ def crear_opciones(
 
 
 def comprobar_herramientas(herramientas: list[str], servidores: list[dict[str, Any]]) -> None:
-    """Lanza ConfiguracionInsegura si el agente no ve EXACTAMENTE las herramientas de andina, conectado."""
+    """Lanza ConfiguracionInsegura si el agente no ve EXACTAMENTE sus 8 herramientas, con andina conectado."""
     vistas, esperadas = set(herramientas), set(HERRAMIENTAS_AGENTE)
     problemas = []
     if sobran := sorted(vistas - esperadas):
         problemas.append(f"ve herramientas que no debería: {', '.join(sobran)}")
     if faltan := sorted(esperadas - vistas):
-        problemas.append(f"le faltan herramientas de andina: {', '.join(faltan)}")
+        problemas.append(f"le faltan herramientas: {', '.join(faltan)}")
     estados = {s.get("name"): s.get("status") for s in servidores}
     if estados.get(SERVIDOR) != "connected":
         problemas.append(f"el servidor MCP '{SERVIDOR}' no está conectado (estado: {estados.get(SERVIDOR)})")
@@ -184,7 +198,7 @@ def comprobar_herramientas(herramientas: list[str], servidores: list[dict[str, A
         raise ConfiguracionInsegura(
             "El agente no arranca: su configuración no es la de mínimo privilegio. El agente "
             + "; ".join(problemas)
-            + ". Revisa crear_opciones() en agente/configuracion.py (tools=[], strict_mcp_config=True, "
+            + ". Revisa crear_opciones() en agente/configuracion.py (tools solo con las de resources, strict_mcp_config=True, "
             "setting_sources=[]) y que el servidor andina arranque (python -m mcp_server)."
         )
 

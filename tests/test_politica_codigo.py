@@ -58,3 +58,27 @@ def test_la_descripcion_del_resource_no_tiene_digitos(uri):
     # La descripción dice de qué trata el documento; las cifras viven solo en el código y en el .md.
     descripcion = RECURSOS[uri].descripcion
     assert not any(c.isdigit() for c in descripcion), f"La descripción de {uri} tiene dígitos: {descripcion!r}"
+
+
+def _seccion_porque() -> str:
+    """Texto de la sección '## Por qué existen estas reglas' (etapa 4.1), hasta la siguiente sección."""
+    texto = POLITICA.read_text(encoding="utf-8")
+    coincidencia = re.search(r"^## Por qué existen estas reglas\n(.*?)(?=^## |\Z)", texto, re.MULTILINE | re.DOTALL)
+    assert coincidencia, "politica_reembolsos.md no tiene la sección '## Por qué existen estas reglas'."
+    return coincidencia.group(1).lower()
+
+
+@pytest.mark.parametrize(
+    ("regla", "palabras"),
+    [
+        ("plazo", (f"{PLAZO_REEMBOLSO_DIAS} días",)),
+        ("no retornables: uso personal o higiene", ("uso personal", "higiene")),
+        ("no retornables: personalizados", ("personalizados",)),
+        ("límite con supervisor", ("supervisor",)),
+    ],
+    ids=lambda v: v if isinstance(v, str) else None,
+)
+def test_la_politica_explica_el_porque_de_cada_regla(regla, palabras):
+    # Lo lee el agente cuando el cliente pregunta por qué (4.1): sin cifras nuevas, que las pruebas de arriba vigilan.
+    seccion = _seccion_porque()
+    assert all(p in seccion for p in palabras), f"La sección del porqué no explica: {regla}."

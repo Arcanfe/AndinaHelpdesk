@@ -28,8 +28,17 @@ def registro(tmp_path):
     return RegistroSesiones(tmp_path / "registros" / "sesiones.json")
 
 
+RECURSOS = "ListMcpResourcesTool|ReadMcpResourceTool"
+
+
 def matchers(opciones) -> list[str]:
     return [m.matcher for m in opciones.hooks["PreToolUse"]]
+
+
+def hook_de(opciones, matcher: str):
+    """El callback PreToolUse de ese matcher (por nombre, no por posición)."""
+    (m,) = [m for m in opciones.hooks["PreToolUse"] if m.matcher == matcher]
+    return m.hooks[0]
 
 
 # --- Opciones ---
@@ -38,7 +47,7 @@ def test_conversacion_normal_no_reanuda_ni_bifurca():
     opciones = crear_opciones(api_key="sk-falsa")
     assert opciones.resume is None
     assert opciones.fork_session is False
-    assert matchers(opciones) == [HERRAMIENTA_REEMBOLSO]
+    assert matchers(opciones) == [HERRAMIENTA_REEMBOLSO, RECURSOS]
 
 
 @pytest.mark.parametrize("bifurcar", [False, True])
@@ -48,7 +57,7 @@ def test_opciones_al_reanudar_y_al_bifurcar(bifurcar):
     assert opciones.fork_session is bifurcar
     assert opciones.continue_conversation is False
     # La confirmación del reembolso sigue, y se suma la reverificación, que también falla cerrado
-    assert matchers(opciones) == [HERRAMIENTA_REEMBOLSO, HERRAMIENTA_VERIFICAR]
+    assert matchers(opciones) == [HERRAMIENTA_REEMBOLSO, RECURSOS, HERRAMIENTA_VERIFICAR]
     assert all(m.on_failure == "block" for m in opciones.hooks["PreToolUse"])
 
 
@@ -284,12 +293,12 @@ def test_bifurcar_no_cambia_la_original(usar_consola, registro):
 def test_el_hook_ve_lo_que_se_escribe_en_la_consola(usar_consola, registro):
     registro.guardar("envio", ID_A)
     usar_consola("mi correo es marta.salazar@example.com, PED-0008", "/reanudar envio", "", "hola", "/salir")
-    hook = ClienteFalso.conexiones[1].hooks["PreToolUse"][1].hooks[0]
+    hook = hook_de(ClienteFalso.conexiones[1], HERRAMIENTA_VERIFICAR)
     datos = {"tool_name": HERRAMIENTA_VERIFICAR, "tool_input": MARTA}
     assert es_bloqueo(asyncio.run(hook(datos, None, None)))  # los datos son de la conversación anterior
 
     usar_consola("/reanudar envio", "marta.salazar@example.com, PED-0008", "/salir")
-    hook = ClienteFalso.conexiones[-1].hooks["PreToolUse"][1].hooks[0]
+    hook = hook_de(ClienteFalso.conexiones[-1], HERRAMIENTA_VERIFICAR)
     assert asyncio.run(hook(datos, None, None)) == {}
 
 

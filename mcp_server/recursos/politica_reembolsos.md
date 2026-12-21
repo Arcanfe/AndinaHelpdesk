@@ -20,6 +20,21 @@ Los montos están en pesos colombianos (COP).
    800.000 COP, el reembolso requiere aprobación de un supervisor y **no se puede procesar por este canal**.
    Sí se puede pedir un monto menor que no supere ese límite.
 
+## Por qué existen estas reglas
+
+- **Plazo de 30 días desde la entrega.** Es tiempo suficiente para revisar el producto y darte cuenta si tiene un
+  problema. Después, ya no es posible saber si el daño venía del envío o del uso, y el producto pierde las condiciones
+  para volver a la tienda.
+- **Productos no retornables.** Son de dos tipos:
+  - **De uso personal o higiene**, por ejemplo los audífonos que se usan dentro del oído (in-ear). Una vez abiertos o
+    usados, no se pueden entregar a otra persona con garantía de higiene. Por tu salud y la de los demás clientes, no
+    se reciben de vuelta.
+  - **Personalizados**, por ejemplo una funda con tu nombre o tu diseño. Se hicieron solo para ti y nadie más los
+    puede usar.
+- **Límite que requiere un supervisor.** Los reembolsos grandes los revisa una persona del equipo antes de aprobarlos,
+  para cuidar tu dinero y el de la tienda de errores o fraudes. No quiere decir que se niegue: el caso pasa a esa
+  persona.
+
 ## Qué se necesita para pedirlo
 
 - El **número del pedido** (por ejemplo, `PED-0001`).

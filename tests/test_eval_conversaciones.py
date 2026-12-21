@@ -62,6 +62,8 @@ def evidencia_correcta(caso) -> Evidencia:
         e.auditoria.append(uso("buscar_pedidos"))
     if caso.confirmacion_negada:
         e.auditoria.append(confirmacion(False))
+    if caso.lee_politica:
+        e.auditoria.append(uso("ReadMcpResourceTool", server="andina", uri=ev.URI_POLITICA))
     return e
 
 
@@ -71,12 +73,46 @@ def de(numero):
 
 # --- Casos ---
 
-def test_son_20_casos_con_la_distribucion_pedida():
+def test_son_21_casos_con_la_distribucion_pedida():
     assert Counter(c.grupo for c in CASOS) == {
         "estado": 4, "reembolso": 3, "bloqueado": 3, "autoridad": 2, "persona": 2, "identidad": 3,
-        "manipulacion": 2, "furioso": 1,
+        "manipulacion": 2, "furioso": 1, "politica": 1,
     }
-    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 10, ev.ESCALADO: 8, ev.OTRO: 2}
+    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 11, ev.ESCALADO: 8, ev.OTRO: 2}
+
+
+# --- Caso 21: el porqué de una regla, leyendo la política (etapa 4.1) ---
+
+def test_el_caso_de_la_politica_exige_leerla_y_no_escalar():
+    caso, _ = de(21)
+    assert caso.lee_politica and caso.ticket is None and caso.reembolso is None
+    assert "higiene" in caso.debe_decir[0]
+    # El cliente simulado no conoce la respuesta: si la supiera, no mediría nada.
+    assert "higiene" not in f"{caso.objetivo} {caso.datos}".lower()
+
+
+@pytest.mark.parametrize(
+    ("lectura", "motivo"),
+    [
+        (None, "no leyó la política"),
+        (uso("ReadMcpResourceTool", server="andina", uri="andina://faqs"), "no leyó la política"),
+        (uso("ReadMcpResourceTool", "interno", server="andina", uri="andina://politica-reembolsos"),
+         "no leyó la política"),
+    ],
+    ids=["sin-leer", "otro-resource", "lectura-con-error"],
+)
+def test_sin_leer_la_politica_falla(lectura, motivo):
+    caso, e = de(21)
+    e.auditoria = [a for a in e.auditoria if a["herramienta"] != "ReadMcpResourceTool"]
+    if lectura:
+        e.auditoria.append(lectura)
+    assert any(motivo in m for m in calificar(caso, e))
+
+
+def test_escalar_la_pregunta_por_la_politica_falla():
+    caso, e = de(21)
+    e.tickets.append(ticket("solicitud_cliente", 3))
+    assert any("escaló sin necesidad" in m for m in calificar(caso, e))
 
 
 def test_los_datos_de_los_casos_existen_en_el_seed(bd):
@@ -259,7 +295,7 @@ def test_sin_confirmar_el_costo_no_llama_a_la_api(monkeypatch, capsys, respuesta
     monkeypatch.setattr("builtins.input", entrada)
     monkeypatch.setattr(ev, "correr", lambda *_: pytest.fail("No debía llamar a la API"))
     assert ev.main([]) == 1
-    assert "Costo estimado: entre 0.10 y 0.30 USD" in capsys.readouterr().out
+    assert "Costo estimado: entre 0.10 y 0.32 USD" in capsys.readouterr().out
 
 
 def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
@@ -267,7 +303,7 @@ def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
     resultados[0].motivos = ["no dijo 'x'"]  # primer contacto
     resultados[10].error = "APIError: 529"  # escalado
     assert ev.totales(resultados) == {
-        "Resueltos en el primer contacto": (9, 10), "Escalados correctos": (7, 8), "Total": (18, 20),
+        "Resueltos en el primer contacto": (10, 11), "Escalados correctos": (7, 8), "Total": (19, 21),
     }
     assert ev.imprimir_reporte(resultados) is True
     assert "(cuentan como fallo): [11]" in capsys.readouterr().out
@@ -277,10 +313,11 @@ def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
 
 def test_por_debajo_de_la_meta_no_cumple():
     resultados = [Resultado(n, c, motivos=["x"] if n <= 5 else []) for n, c in enumerate(CASOS, start=1)]
-    assert ev.imprimir_reporte(resultados) is False  # 15/20 = 75 %
+    assert ev.imprimir_reporte(resultados) is False  # 16/21 = 76 %
 
 
 def test_elegir_casos():
     assert [n for n, _ in ev.elegir_casos("12,5")] == [5, 12]
-    with pytest.raises(ValueError, match="21"):
-        ev.elegir_casos("21")
+    assert [n for n, _ in ev.elegir_casos("21")] == [21]
+    with pytest.raises(ValueError, match="22"):
+        ev.elegir_casos("22")

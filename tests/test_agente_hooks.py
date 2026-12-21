@@ -1,4 +1,5 @@
-"""Hooks del agente (etapa 3.4b): confirmación del reembolso en código y auditoría. Sin API ni CLI.
+"""Hooks del agente (etapas 3.4b y 4.1): confirmación del reembolso, resources solo de andina y auditoría.
+Sin API ni CLI.
 
 Los hooks son funciones async que el SDK llamaría; aquí se llaman directamente con los mismos datos.
 """
@@ -10,11 +11,15 @@ import pytest
 
 from agente.configuracion import HERRAMIENTAS_AGENTE, TIEMPO_CONFIRMACION_S, crear_opciones
 from agente.hooks import (
+    HERRAMIENTA_LEER_RECURSO,
+    HERRAMIENTA_LISTAR_RECURSOS,
     HERRAMIENTA_REEMBOLSO,
     MENSAJE_NO_CONFIRMADO,
+    MENSAJE_RECURSO_BLOQUEADO,
     Auditoria,
     crear_hook_auditoria,
     crear_hook_confirmacion,
+    crear_hook_recursos,
 )
 
 ENTRADA_REEMBOLSO = {"numero": "PED-0008", "monto": 300000, "motivo": "Llegó rayado"}
@@ -125,7 +130,9 @@ def test_el_agente_tiene_los_hooks(tmp_path):
 
 
 def test_la_confirmacion_solo_aplica_al_reembolso_y_falla_cerrada(tmp_path):
-    (matcher,) = opciones_de_prueba(tmp_path).hooks["PreToolUse"]
+    pre = opciones_de_prueba(tmp_path).hooks["PreToolUse"]
+    assert [m.matcher for m in pre] == [HERRAMIENTA_REEMBOLSO, "ListMcpResourcesTool|ReadMcpResourceTool"]
+    matcher = pre[0]
     assert matcher.matcher == HERRAMIENTA_REEMBOLSO  # Nombre exacto: ninguna otra herramienta pregunta
     assert matcher.on_failure == "block"
     assert matcher.timeout == TIEMPO_CONFIRMACION_S
@@ -140,7 +147,7 @@ def test_la_auditoria_aplica_a_todas_las_herramientas(tmp_path):
 
 def test_los_hooks_no_cambian_el_minimo_privilegio(tmp_path):
     opciones = opciones_de_prueba(tmp_path)
-    assert opciones.tools == []
+    assert sorted(opciones.tools) == ["ListMcpResourcesTool", "ReadMcpResourceTool"]
     assert opciones.setting_sources == []
     assert opciones.can_use_tool is None
 
@@ -273,3 +280,64 @@ def test_la_confirmacion_queda_registrada(tmp_path, respuesta, confirmado):
     assert linea["herramienta"] == "procesar_reembolso"
     assert linea["confirmado"] is confirmado
     assert linea["entrada"]["numero"] == "PED-0008"
+
+
+# --- Resources solo de andina (etapa 4.1) ---
+
+def hook_recursos(entrada: dict, herramienta: str = HERRAMIENTA_LEER_RECURSO, auditoria=None) -> dict:
+    hook = crear_hook_recursos("andina", auditoria)
+    return asyncio.run(hook(pre_tool_use(herramienta, entrada), "toolu_1", None))
+
+
+@pytest.mark.parametrize(
+    ("herramienta", "entrada"),
+    [
+        (HERRAMIENTA_LISTAR_RECURSOS, {"server": "andina"}),
+        (HERRAMIENTA_LEER_RECURSO, {"server": "andina", "uri": "andina://politica-reembolsos"}),
+    ],
+)
+def test_el_hook_de_resources_permite_andina(herramienta, entrada):
+    assert hook_recursos(entrada, herramienta) == {}
+
+
+@pytest.mark.parametrize(
+    ("herramienta", "entrada"),
+    [
+        (HERRAMIENTA_LEER_RECURSO, {"server": "google_drive", "uri": "gdrive://archivo"}),
+        (HERRAMIENTA_LISTAR_RECURSOS, {"server": "otro"}),
+        (HERRAMIENTA_LISTAR_RECURSOS, {}),  # Sin server listaría los resources de todos los servidores
+        (HERRAMIENTA_LISTAR_RECURSOS, {"server": None}),
+        (HERRAMIENTA_LEER_RECURSO, {"server": "", "uri": "andina://faqs"}),
+        (HERRAMIENTA_LEER_RECURSO, {"server": "ANDINA", "uri": "andina://faqs"}),  # Nombre exacto
+    ],
+    ids=["otro-leer", "otro-listar", "listar-sin-server", "server-none", "server-vacio", "mayusculas"],
+)
+def test_el_hook_de_resources_bloquea_otro_servidor(herramienta, entrada, tmp_path):
+    auditoria = Auditoria(tmp_path / "a.log")
+    resultado = hook_recursos(entrada, herramienta, auditoria)
+    assert es_bloqueo(resultado)
+    assert resultado["hookSpecificOutput"]["permissionDecisionReason"] == MENSAJE_RECURSO_BLOQUEADO
+    (evento,) = [json.loads(linea) for linea in auditoria.ruta.read_text(encoding="utf-8").splitlines()]
+    assert evento["evento"] == "recurso_bloqueado"
+
+
+def test_el_hook_de_resources_ignora_las_demas_herramientas():
+    assert hook_recursos({"numero": "PED-0001"}, HERRAMIENTA_REEMBOLSO) == {}
+
+
+def test_el_hook_de_resources_esta_en_el_agente_y_falla_cerrado(tmp_path):
+    (matcher,) = [m for m in opciones_de_prueba(tmp_path).hooks["PreToolUse"] if "Resource" in (m.matcher or "")]
+    assert set(matcher.matcher.split("|")) == {HERRAMIENTA_LISTAR_RECURSOS, HERRAMIENTA_LEER_RECURSO}
+    assert matcher.on_failure == "block"
+
+
+def test_la_auditoria_guarda_que_resource_se_leyo(tmp_path):
+    auditoria = Auditoria(tmp_path / "a.log")
+    datos = post_tool_use(
+        HERRAMIENTA_LEER_RECURSO, {"server": "andina", "uri": "andina://politica-reembolsos"}, {"contents": []}
+    )
+    asyncio.run(crear_hook_auditoria(auditoria)(datos, "toolu_1", None))
+    (evento,) = [json.loads(linea) for linea in auditoria.ruta.read_text(encoding="utf-8").splitlines()]
+    assert evento["herramienta"] == HERRAMIENTA_LEER_RECURSO
+    assert evento["entrada"] == {"server": "andina", "uri": "andina://politica-reembolsos"}
+    assert evento["error"] is False

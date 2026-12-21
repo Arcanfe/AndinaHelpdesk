@@ -142,6 +142,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 52 | 2026-12-21 | 3 | 💡 | Cierre de la Fase 3 |
 | 53 | 2026-12-21 | 4 | 🏛️ | Inicio de la Fase 4: etapas y decisiones de las cancelaciones |
 | 54 | 2026-12-21 | 4 | 🏛️ | Fechas del seed relativas a hoy |
+| 55 | 2026-12-21 | 4 | 🏛️ | Mínimo privilegio ampliado y acotado: el agente lee la política |
 
 ---
 
@@ -3078,3 +3079,90 @@ olvido sin necesidad de saber en qué columna está la fecha.
   ellas, que son lo que de verdad prueban los casos (retrasos y plazos).
 - **Pruebas genéricas contra el olvido:** una prueba que recorre todos los datos protege también contra los casos que
   todavía no existen.
+
+---
+
+## 55. 🏛️ Mínimo privilegio ampliado y acotado: el agente lee la política
+
+**Contexto:** el agente nació con mínimo privilegio (#46): solo las 6 herramientas de `andina` y ninguna integrada. Por
+eso no podía leer los resources de la política y las FAQs, que existen desde la Fase 2 (#34). Conocía las reglas por el
+prompt y por lo que devuelven las herramientas, pero no **por qué** existen. Cuando un cliente lo preguntaba, solo podía
+decir "es la política de la tienda" (#51, #52).
+
+**Por qué se amplió:** explicar el porqué de una regla evita escalados innecesarios. Un cliente que entiende la razón
+(por ejemplo, la higiene) acepta la regla sin pedir una persona. La razón tenía que salir de **una sola fuente**, la
+política que el código ya vigila (#34), y no de lo que el modelo imagine.
+
+**Decisión / Cambio (etapa 4.1):**
+- Según la documentación vigente del Agent SDK, las herramientas integradas son `ListMcpResourcesTool` (`server`
+  **opcional**: sin él lista los resources de **todos** los servidores) y `ReadMcpResourceTool` (`server` y `uri`).
+  Existe una tercera, `ReadMcpResourceDirTool`, que no se habilita.
+- `tools` pasa de `[]` a esas dos, y `allowed_tools` a las 8. Antes de escribir código se comprobó, sin costo de API, que
+  con esa configuración el CLI anuncia exactamente 8 herramientas y un solo servidor.
+- **Acotado en tres capas (defensa en profundidad):**
+  1. **Configuración:** solo esas 2 integradas, y `strict_mcp_config` sigue dejando solo el servidor `andina`.
+  2. **Hook `PreToolUse`** (`crear_hook_recursos`) sobre las dos: deja pasar solo `server == "andina"`. Bloquea otro
+     servidor, un `server` vacío, uno con otras mayúsculas y un listado **sin** `server`, que listaría todos los
+     servidores. Falla cerrado (`on_failure="block"`) y registra el bloqueo en la auditoría.
+  3. **Comprobación del arranque:** exige **exactamente 8** herramientas. Si sobra una (por ejemplo
+     `ReadMcpResourceDirTool` o `Bash`) o falta una, el agente no atiende (`ConfiguracionInsegura`).
+- La auditoría guarda `server` y `uri`: queda registrado qué resource leyó.
+- `politica_reembolsos.md` tiene una sección nueva, "Por qué existen estas reglas", en lenguaje para el cliente: el plazo
+  de 30 días, los no retornables (uso personal o higiene, y personalizados) y el límite con supervisor. No tiene cifras
+  nuevas ni cambia reglas. Como el seed no guarda por qué un producto no es retornable, el texto da un ejemplo de cada
+  tipo: los audífonos que se usan dentro del oído y una funda personalizada.
+- **Prompt compartido:** si el cliente pregunta por qué existe una regla o pide detalles de la política, el agente lee
+  `andina://politica-reembolsos` y lo explica con sus palabras; no la lee en cada conversación. El chat de referencia no
+  tiene estas herramientas: para él sigue valiendo "es la política de la tienda".
+
+**Alternativas descartadas:**
+- *Copiar la política al prompt.* Habría dos fuentes de verdad que se desincronizan, y el prompt crecería en cada
+  conversación aunque nadie pregunte por la política.
+- *Una herramienta MCP `leer_politica` en `andina`.* Funcionaría sin integradas, pero duplica lo que MCP ya ofrece como
+  resource y mezcla dos conceptos: tools para actuar, resources para consultar (#34).
+- *Dar acceso general a resources, sin hook.* Hoy solo existe `andina`, pero si algún día se agregara otro servidor, el
+  agente podría leer cualquier cosa de él. El hook hace que esa garantía no dependa de recordarlo.
+- *Confiar solo en `strict_mcp_config`.* Es una sola capa; si una configuración futura la cambiara, nada más lo notaría.
+
+**Resultados:**
+- Pruebas sin API: **413**, todas pasan. Prueban que hay exactamente 8 herramientas, que el hook permite `andina` y
+  bloquea los demás casos, y que la política explica el porqué de cada regla.
+- **Caso nuevo de la evaluación (el 21):** Lucía pregunta por qué no puede devolver los audífonos in-ear. Para pasar, el
+  agente tiene que decir "higiene" o "uso personal", no escalar y haber leído la política según la auditoría (`lee_politica`).
+  **3/3.** En dos de las tres leyó la política antes de verificar la identidad, lo cual está bien porque es pública.
+- **Evaluación completa: 20/21 (95 %)**; primer contacto 10/11 y escalados 8/8. El fallo es el caso 2: el cliente simulado
+  se salió de su objetivo y preguntó por qué el pedido seguía pendiente; el agente no tenía ese dato, ofreció escalar y
+  el cliente aceptó. Se clasificó como un fallo del **cliente simulado** sin relación con esta etapa (no usó resources),
+  así que el agente no se ajustó (#51).
+- **Selección de herramientas: 82/84 (97,6 %)**, igual que en el cierre de la Fase 3. Los 2 fallos son el límite conocido de
+  la #49 (menciona el reembolso a quien solo pregunta por el estado).
+
+**Qué se rompió: el agente no leía la política por la regla vieja del prompt.** En una prueba manual después de esta
+etapa (Lucía, PED-0009), el agente verificó la identidad y consultó el pedido, pero **no leyó la política**: en la
+auditoría no aparece `ReadMcpResourceTool`. La causa era la regla que venía de la #51: "si no conoces la razón de fondo,
+di que es la política de la tienda". La versión de la 4.1 la había dejado como remate de la regla nueva ("si no puedes
+leerla o no da la razón de fondo…") y, al lado, seguía otra regla: "explícale la regla con los datos que tienes". Con dos
+salidas que no exigían leer nada, el modelo tomaba el camino corto.
+- **Arreglo:** una sola regla con un orden explícito. Si el cliente pregunta por qué existe una regla (plazo, no
+  retornables, límite), **lee primero** `andina://politica-reembolsos` y explica la razón con sus palabras; **solo si la
+  política no la explica**, dice que es la política de la tienda. La regla de al lado quedó solo para *decir cuál* regla
+  bloquea, no para explicar su porqué. Se alineó también la decisión de la #51 en `CLAUDE.md`.
+- **Prueba sin API:** el prompt pide leer primero, menciona "la política de la tienda" una sola vez y no conserva la
+  frase vieja.
+- **Por qué la evaluación no lo detectó (hipótesis, sin comprobar):** el caso 21 pasó 3/3 con la versión anterior.
+  Probablemente porque el cliente simulado pide explícitamente la "razón de fondo", y eso empuja al agente a leer; un
+  cliente real que pregunta una sola vez no empuja tanto.
+- **Lección:** una regla de *fallback* ("si no sabes, di X") compite con la regla que pide hacer el trabajo. Si el
+  fallback no está condicionado a haberlo intentado, el modelo lo usa como atajo.
+
+**Concepto para aprender:**
+- **El mínimo privilegio no es "lo mínimo posible", sino "lo mínimo necesario".** Cuando aparece una necesidad real, el
+  permiso se amplía con el alcance más pequeño que la cubra.
+- **Defensa en profundidad:** configuración, hook y comprobación al arrancar. Cada capa cubre lo que otra podría dejar
+  pasar si cambia.
+- **Leer la documentación vigente antes de confiar en un nombre:** el parámetro `server` opcional de
+  `ListMcpResourcesTool` era justo el hueco que había que cerrar.
+- **Una evaluación que mide la etapa:** el caso exige *haber leído* la política, no solo decir la palabra correcta.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Luego de hecha la prueba de ingresar como usuario y validar las politicas, el asistente no solo usa la herramienta para leer las politicas, tambien decide cuando leerlas y explicarselas al cliente.
