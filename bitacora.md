@@ -2697,4 +2697,5 @@ El nombre puede seguir en `/sesiones`; al abrirlo, la consola avisa que el histo
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Es interesante el funcionamiento del manejo de las sesiones. En efecto, luego de hacer pruebas, puedo retomar una conversacion dejada con anterioridad y retomarla en una conversacion futura. Es importante resaltar la importancia de dejar un nombre 'diciente' y significativo para la sesion pues puede ser olvidado mas adelante.
+- El programa hace tiene un buen desarrollo, pues siempre que se esta iniciando o retomando una conversacion, siempre pide autenticacion antes de proceder.
 - Por otro lado, es interesante el proceso de bifurcacion de una conversacion. Por un lado, que depente enteramente de una conversacion guardada, y por otro, que aun trabajando sobre la misma aplicacion (mismo sistema, misma db), el agente en efecto solo recuerda hasta donde esta guardada la conversacion para asi trabajar sobre esta.
