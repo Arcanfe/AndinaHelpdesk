@@ -2826,3 +2826,4 @@ caso sin saberlo. El límite de 3 por sesión (#49) frena el abuso, pero no esto
   visible, no por la más útil.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+- Al realizar la prueba con los evals, es importante notar que fue necesario hacer ajustes y refinar las instrucciones antes comportamientos poco optimos del asistente. Luego de ajustes, se comprueba que todos los evals pasan satisfactoriamente incluso luego de probarlos varias veces. Algo importante a mencionar es que con el modelo empleado, el costo aproximado es de 0.4 USD por toda la ejecucion de los casos de prueba.
