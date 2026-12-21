@@ -160,8 +160,8 @@ docs/
 
 ## Fases
 
-**Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). La Fase 4 no ha empezado: el usuario define su
-alcance y cuándo empieza.
+**Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
+definida por etapas, ninguna empezada todavía. La 4.0 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -169,7 +169,8 @@ alcance y cuándo empieza.
 | 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skills `/nueva-herramienta` y `/revisar-herramienta`) | ✅ Terminada |
 | 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | ✅ Terminada |
 | 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | ✅ Terminada |
-| 4+ | Por definir por el usuario | ⏳ |
+| 4 | Cierre de los pendientes de la Fase 3 (fechas del seed, resources en el agente, contadores en la base, cancelaciones) y pipeline de extracción. Por etapas (ver abajo) | 🔄 En curso |
+| 5+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
 
@@ -193,6 +194,19 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 
 **Nota de cierre de la Fase 2:** el resource de política cubría solo **reembolsos**. Las reglas de devolución (30 días,
 productos no retornables) se agregaron en la etapa 3.2, primero en código y después en el texto.
+
+### Etapas de la Fase 4
+
+Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitácora #53).
+
+| Etapa | Alcance | Estado |
+|-------|---------|--------|
+| 4.0 | Fechas del seed relativas a hoy, con "hoy" inyectable para que las pruebas y la evaluación usen la fecha fija | ⏳ Pendiente |
+| 4.1 | El agente puede leer solo los resources de `andina` (`andina://politica-reembolsos` y `andina://faqs`) | ⏳ Pendiente |
+| 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ⏳ Pendiente |
+| 4.3 | Cancelaciones de pedidos y reembolso de pedidos cancelados ya pagados | ⏳ Pendiente |
+| 4.4 a 4.8 | Pipeline de extracción, según el plan original de la Fase 4 (se detalla al llegar) | ⏳ Pendiente |
+| 4.9 | Cierre de la fase | ⏳ Pendiente |
 
 ## Decisiones tomadas
 
@@ -285,11 +299,20 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de
-  intentos vive en la sesión, así que `/nuevo` o reiniciar el servidor MCP lo reinicia.
+  intentos vive en la sesión, así que `/nuevo` o reiniciar el servidor MCP lo reinicia. (La etapa 4.2 lo pasa a la base.)
+- Cancelaciones (4.3, bitácora #53; aún sin implementar): el agente puede cancelar **solo** pedidos en estado `pendiente`
+  o `pagado`, con **confirmación en la consola** (como el reembolso: la garantía la da el código, no el prompt).
+- Cancelaciones (4.3): si el pedido estaba `pagado`, la cancelación **registra un reembolso del total**. A ese reembolso
+  **no** se le aplican el plazo de 30 días ni la regla de productos retornables, pero **sí** el límite sin supervisor
+  (800.000 COP acumulados por pedido).
+- Cancelaciones (4.3): los pedidos **ya cancelados y pagados sin reembolso** se reembolsan con la misma regla (total, sin
+  plazo ni retornables, con el límite sin supervisor). Deja de escalarse con `fuera_de_politica` cuando la 4.3 esté hecha.
 
 ## Pendientes para fases futuras
 
-Ninguno está empezado. El usuario decide si se hacen, cuándo y cómo (bitácora #52).
+Ninguno está empezado. El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están
+planeados en la Fase 4: fechas → 4.0, resources → 4.1, intentos de verificación → 4.2, huecos de política → 4.3. El máximo
+de escalados y el control de un ticket por caso siguen siendo por sesión (no entran en la 4.2).
 
 - **Datos de prueba que envejecen:** el seed tiene fechas fijas. PED-0008 y PED-0010 ya están fuera del plazo. El último
   día para reembolsar PED-0005 es el 2026-12-26 y el de PED-0009, el 2027-01-08; después no queda ningún pedido para

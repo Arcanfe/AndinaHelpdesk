@@ -140,6 +140,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 50 | 2026-12-21 | 3 | 🏛️ | Sesiones del agente: se reanuda la memoria, no la identidad |
 | 51 | 2026-12-21 | 3 | 🧪 | Conversaciones completas: qué falla, ¿el agente o la evaluación? |
 | 52 | 2026-12-21 | 3 | 💡 | Cierre de la Fase 3 |
+| 53 | 2026-12-21 | 4 | 🏛️ | Inicio de la Fase 4: etapas y decisiones de las cancelaciones |
 
 ---
 
@@ -2950,3 +2951,80 @@ es mía: varios encajan en más de uno.
   - escalar por criterios, no por el tono del cliente (#49, #51);
   - identidad ambigua: con dos Ana Gómez se piden más datos, no se adivina (#45);
   - evaluar conversaciones completas, separar los resultados por grupo y leer las transcripciones (#51).
+
+---
+
+## 53. 🏛️ Inicio de la Fase 4: etapas y decisiones de las cancelaciones
+
+**Contexto:** la Fase 3 cerró (#52) con cuatro pendientes: datos de prueba que envejecen, el agente que no lee los
+resources, contadores que se reinician con cada sesión y dos huecos de política (pedido cancelado y pagado; cancelar un
+pedido). Hoy los dos huecos se escalan con `fuera_de_politica` (#51).
+
+**Decisión / Cambio:** la Fase 4 arranca **solo en documentación** (`CLAUDE.md`), sin código, igual que la Fase 3 (#42).
+Primero se cierran los pendientes de la Fase 3 y después se construye el pipeline de extracción:
+
+| Etapa | Alcance | Pendiente que cierra |
+|---|---|---|
+| 4.0 | Fechas del seed relativas a hoy, con "hoy" inyectable para las pruebas | Datos que envejecen |
+| 4.1 | El agente puede leer solo los resources de `andina` | El agente no lee la política (#46, #51) |
+| 4.2 | Intentos fallidos de verificación por cliente, en la base y con tiempo de espera | Contadores por sesión (#45) |
+| 4.3 | Cancelaciones y reembolso de pedidos cancelados ya pagados | Huecos de política (#51) |
+| 4.4 a 4.8 | Pipeline de extracción, según el plan original de la Fase 4 (se detalla al llegar) | — |
+| 4.9 | Cierre | — |
+
+El orden tiene la misma lógica que en la Fase 3: la 4.0 va primero porque las demás etapas se prueban con el seed, y desde
+el 9 de enero no quedará ningún pedido para probar reembolsos a mano.
+
+**Decisiones por etapa (el detalle se define al implementarlas):**
+
+**4.0 — Fechas relativas a hoy, con "hoy" inyectable.** El seed calcula las fechas a partir de un "hoy" que recibe; la app
+usa la fecha real, y las pruebas y la evaluación le pasan `HOY_PRUEBAS`.
+- *Alternativa descartada: seguir con fechas fijas y actualizarlas a mano.* Hay que acordarse cada pocas semanas, y el día
+  que se olvida las pruebas manuales fallan sin que nada haya cambiado en el código.
+- *Alternativa descartada: fechas relativas a la fecha real también en las pruebas.* Las pruebas dejarían de ser
+  repetibles: los bordes del plazo (día 30 sí, día 31 no) dependerían del día en que se corren (#36).
+
+**4.1 — El agente lee solo los resources de `andina`.** Se abre una puerta pequeña en el mínimo privilegio (#46): leer la
+política y las FAQs, nada más. Así puede dar la razón de fondo de una regla (#51) sin inventarla.
+- *Alternativa descartada: copiar la política al prompt.* Dos fuentes de verdad: el `.md` y el prompt se desincronizan.
+- *Alternativa descartada: darle acceso general a resources o herramientas de lectura.* Rompe el mínimo privilegio que se
+  comprueba al arrancar (`ConfiguracionInsegura`).
+
+**4.2 — Intentos fallidos por cliente, en la base, con tiempo de espera.** El contador deja de vivir en la `Sesion` y ya
+no se reinicia con `/nuevo`, al reanudar ni al reiniciar el servidor MCP. Tras el bloqueo, se puede volver a intentar
+después de un tiempo.
+- *Alternativa descartada: dejarlo en la sesión.* Es el límite aceptado de #45: frena el abuso, no lo impide.
+- *Alternativa descartada: bloqueo permanente en la base.* Un cliente legítimo que se equivoca tres veces quedaría
+  bloqueado hasta que alguien de la tienda lo desbloquee, y no hay herramienta para eso.
+
+**4.3 — Cancelaciones (decisiones de negocio del usuario).**
+1. El agente puede cancelar **solo** pedidos `pendiente` o `pagado`, con **confirmación en la consola**, como el reembolso
+   (#48).
+   - *Alternativa descartada: cancelar también pedidos `enviado`.* El paquete ya salió; cancelarlo es en realidad una
+     devolución, con logística de por medio.
+   - *Alternativa descartada: cancelar solo con la confirmación del prompt.* Cancelar no se deshace con un mensaje; la
+     garantía va en el código (#9, #48).
+2. Si el pedido estaba `pagado`, la cancelación **registra un reembolso del total**, **sin** plazo de 30 días ni regla de
+   retornables, pero **con** el límite sin supervisor.
+   - *Alternativa descartada: aplicarle las reglas de devolución.* El plazo cuenta desde `fecha_entrega` y la regla de
+     retornables protege productos que el cliente ya recibió; en un pedido que nunca salió no tienen sentido.
+   - *Alternativa descartada: reembolso sin ningún límite.* El límite sin supervisor protege a la tienda de un movimiento
+     de dinero grande sin revisión humana, venga de una devolución o de una cancelación.
+   - *Alternativa descartada: cancelar sin reembolsar y escalar el dinero aparte.* El cliente pagó por algo que no va a
+     recibir; dejarlo esperando un ticket para un caso sin dudas es mal servicio.
+3. Los pedidos **ya cancelados y pagados sin reembolso** se reembolsan con la **misma regla**.
+   - *Alternativa descartada: seguir escalándolos con `fuera_de_politica`.* Ya existe una regla; con ella, el caso deja de
+     estar fuera de la política (#51).
+
+**Preguntas abiertas para la 4.3** (se resuelven con el usuario al llegar, no se asumen):
+- Si el total de un pedido `pagado` supera el límite sin supervisor, ¿se cancela y el reembolso se escala, o no se cancela?
+- ¿Cómo se sabe que un pedido `cancelado` fue pagado? Hoy el estado no guarda si hubo pago antes de cancelar.
+
+**Concepto para aprender:**
+- **Convertir pendientes en etapas:** cada límite aceptado en la fase anterior (#45, #46, #51) se vuelve una etapa con
+  alcance claro, en vez de una lista que crece.
+- **Una regla nueva cambia la categoría de escalado:** lo que hoy es `fuera_de_politica` pasa a resolverse, o a
+  `supera_autoridad` si supera el límite (#51).
+- **Inyectar dependencias del entorno** (la fecha) para que el código sea real en producción y repetible en las pruebas.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
