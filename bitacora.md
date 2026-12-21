@@ -139,6 +139,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 49 | 2026-12-21 | 3 | 🏛️ | Escalado a un humano: escalar_a_humano y el handoff en JSON |
 | 50 | 2026-12-21 | 3 | 🏛️ | Sesiones del agente: se reanuda la memoria, no la identidad |
 | 51 | 2026-12-21 | 3 | 🧪 | Conversaciones completas: qué falla, ¿el agente o la evaluación? |
+| 52 | 2026-12-21 | 3 | 💡 | Cierre de la Fase 3 |
 
 ---
 
@@ -2827,3 +2828,125 @@ caso sin saberlo. El límite de 3 por sesión (#49) frena el abuso, pero no esto
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Al realizar la prueba con los evals, es importante notar que fue necesario hacer ajustes y refinar las instrucciones antes comportamientos poco optimos del asistente. Luego de ajustes, se comprueba que todos los evals pasan satisfactoriamente incluso luego de probarlos varias veces. Algo importante a mencionar es que con el modelo empleado, el costo aproximado es de 0.4 USD por toda la ejecucion de los casos de prueba.
+
+## 52. 💡 Cierre de la Fase 3
+
+**Objetivo de la fase:** pasar de unas herramientas con reglas a un **agente** que atiende al cliente de principio a fin:
+sabe quién es, resuelve lo que puede, pide confirmación antes de mover dinero y le pasa el resto a una persona.
+
+### Qué se construyó, etapa por etapa
+
+| Etapa | Qué quedó | Dónde | Entradas |
+|---|---|---|---|
+| 3.1 | Tercera puerta: `deny` y un hook que bloquea escrituras en `andina.db` desde Bash y PowerShell | `.claude/settings.json`, `.claude/hooks/proteger_andina.py` | #43 |
+| 3.2 | Devoluciones en código: plazo de 30 días y productos no retornables. El detalle del pedido calcula cuánto se puede reembolsar, hasta cuándo y, si no se puede, por qué | `asistente/herramientas.py`, `mcp_server/recursos/` | #44, #47 |
+| 3.3 | Identidad: `verificar_identidad` (email + pedido) y un `cliente_id` que vive en la sesión | `asistente/sesion.py` | #45 |
+| 3.4a | Agente con el Claude Agent SDK sobre el MCP `andina`, con mínimo privilegio | `agente/configuracion.py`, `agente/consola.py` | #46 |
+| 3.4b | Hooks del agente: confirmación del reembolso en la consola y auditoría | `agente/hooks.py` | #48 |
+| 3.5 | `escalar_a_humano`: ticket con un handoff en JSON validado, también sin identidad verificada | `pedidos/tickets.py`, `base_datos/esquema.sql` | #49 |
+| 3.6 | Sesiones: guardar, reanudar y bifurcar conversaciones; la identidad no se reanuda | `agente/sesiones.py` | #50 |
+| 3.7 | Evaluación de 20 conversaciones completas con un cliente simulado. De ahí salieron las categorías de escalado sin solape y un solo ticket por caso | `evals/conversaciones.py` | #51 |
+| 3.8 | Este cierre | `CLAUDE.md`, `bitacora.md` | #52 |
+
+### Decisiones principales
+
+- **Primero los huecos, después el agente.** Reglas e identidad se cerraron antes de construirlo, así que nació usando
+  herramientas seguras (#42).
+- **`chat.py` se conserva como referencia:** muestra a mano el bucle que el Agent SDK trae hecho (#42).
+- **La identidad la guarda el código.** Claude nunca envía un `cliente_id`. Un pedido ajeno responde igual que uno
+  inexistente (#45).
+- **Mínimo privilegio comprobado al arrancar:** si el agente ve una herramienta que no es de `andina`, no atiende (#46).
+- **Un 0 viene con su motivo.** El nombre de un campo es documentación para el modelo (#47).
+- **La confirmación del reembolso va en un hook,** no en el prompt ni en `can_use_tool`. La respuesta del cliente no pasa
+  por el modelo, y si el hook falla, bloquea (#48).
+- **Auditoría con lista blanca:** solo se registra lo que alguien decidió registrar (#48).
+- **Se puede escalar sin identidad,** pero sin buscar ni adjuntar datos de la base (#49).
+- **Se reanuda la memoria, no la identidad** (#50).
+- **La evaluación se califica en código, sin modelo-juez,** y cada fallo se clasifica antes de tocar el agente (#51).
+
+### Resultados
+
+**Pruebas automáticas:** de 38 al cerrar la Fase 2 a **363**, todas en verde. No llaman a la API ni tocan `andina.db`.
+
+**Selección de herramientas** (meta 90 %), repetida para este cierre con la versión final: **82/84 = 97,6 %**. Los 2 fallos
+son del caso 8, una conversación reanudada: Claude pide verificar la identidad antes de consultar. Es prudente, pero no es
+lo que el caso espera.
+
+**Conversaciones completas** (meta 80 %):
+
+| Corrida | Primer contacto | Escalados correctos | Total | Costo |
+|---|---|---|---|---|
+| Primera | 8/12 | 6/6 | 16/20 | 0,037 USD |
+| Tras ajustar casos, cliente simulado y prompt | 10/10 | 4/8 | 16/20 | 0,042 USD |
+| Con las categorías sin solape (16:36) | 10/10 | 8/8 | 20/20 | 0,041 USD |
+| **Versión final, con un ticket por caso (16:49)** | **10/10** | **8/8** | **20/20** | **0,043 USD** |
+
+**Cómo leer el 20/20:** no es una garantía. Son los mismos 20 casos que se usaron para ajustar el agente, y dos de ellos
+cambiaron de resultado esperado y de grupo (#51). Muestra que los problemas encontrados se corrigieron, no cómo le iría con
+casos nuevos. Para saberlo harían falta casos que el agente no haya "visto" durante los ajustes.
+
+### Qué se descubrió en el camino
+
+- **Las reglas en código protegen la acción, no la explicación.** Con un reembolso bien bloqueado, Claude dio un motivo
+  falso (#47).
+- **Una regla nueva del prompt puede dañar otra que no menciona.** Pasó en la #50 y en la #51. Por eso se corre toda la
+  evaluación y se miran los casos, no solo el total.
+- **Un fallo de la evaluación puede ser de la evaluación:** del caso o del cliente simulado (#51).
+- **Las categorías que se solapan fallan igual que las herramientas que se solapan** (#38, #51). El arreglo es el mismo: una
+  regla de desempate.
+
+### Pendientes, para decidir en fases futuras
+
+También están en `CLAUDE.md`. Ninguno está empezado: el alcance de la Fase 4 lo define el usuario.
+- **Datos de prueba que envejecen.** El seed tiene fechas fijas. Último día para reembolsar cada pedido entregado:
+
+  | Pedido | Último día |
+  |---|---|
+  | PED-0010 | 2026-11-29 (vencido a propósito) |
+  | PED-0008 | 2026-12-19 (ya vencido) |
+  | PED-0005 | 2026-12-26 |
+  | PED-0007 | 2026-12-30 |
+  | PED-0001 | 2026-12-31 |
+  | PED-0006 | 2027-01-03 |
+  | PED-0009 | 2027-01-08 |
+
+  Desde el 9 de enero no quedará ninguno para probar reembolsos a mano. *Opción:* que el seed calcule las fechas de entrega
+  en relación con hoy. Las pruebas y la evaluación no se afectan hoy, porque usan una fecha fija; con esa opción habría que
+  darle al seed la misma fecha fija.
+- **Huecos de política:** qué pasa con un pedido cancelado y ya pagado, y si se pueden cancelar pedidos pendientes. Hoy los
+  dos se escalan (#51).
+- **El agente no lee los resources de la política,** por el mínimo privilegio (#46). Conoce las reglas por el prompt y por
+  lo que devuelven las herramientas, así que no siempre puede dar la razón de fondo (#51).
+- **Contadores por sesión:** los 3 intentos de verificación, los 3 escalados y el control de un ticket por caso empiezan de
+  cero con una conversación nueva o al reanudar (#45, #49, #50, #51). Frenan el abuso, no lo impiden.
+
+### Conceptos de examen practicados
+
+Agrupados por los cinco dominios de *Claude Certified Architect – Foundations*. La asignación de cada concepto a un dominio
+es mía: varios encajan en más de uno.
+
+- **Arquitectura agéntica y orquestación** (*Agentic Architecture & Orchestration*):
+  - el bucle del agente: escrito a mano en `chat.py`, incluido en el Agent SDK (#6, #46);
+  - hooks `PreToolUse` y `PostToolUse`, y su diferencia con `can_use_tool` (#48);
+  - garantía en código frente a instrucción en el prompt (#45, #48);
+  - sesiones: `resume` y `fork_session` (#50);
+  - escalado con un handoff estructurado (#49).
+- **Diseño de herramientas e integración MCP** (*Tool Design & MCP Integration*):
+  - descripciones y categorías sin solape, con desempate (#38, #51);
+  - errores estructurados que dicen qué hacer: `identidad_requerida`, `no_encontrado` (#45);
+  - nombres de campos que no engañan al modelo (#47);
+  - solo las herramientas necesarias para cada agente (#46);
+  - tools para actuar, resources para consultar, y qué pasa si el agente no puede leerlos (#34, #51).
+- **Configuración y flujos de Claude Code** (*Claude Code Configuration & Workflows*):
+  - `deny`, `ask` y `allow`, y un hook del proyecto para lo que los permisos no alcanzan a ver (#43);
+  - `CLAUDE.md`, reglas por carpeta y plan antes de implementar;
+  - refinamiento iterativo: observar, ajustar y volver a medir (#50, #51).
+- **Prompts y salida estructurada** (*Prompt Engineering & Structured Output*):
+  - criterios explícitos para escalar y para no escalar (#49);
+  - `input_schema` con enum, más validación en código y en la base (#49);
+  - medir cada línea del prompt por separado (#50).
+- **Manejo del contexto y confiabilidad** (*Context Management & Reliability*):
+  - el historial es una foto: los datos viejos se consultan de nuevo (#50);
+  - escalar por criterios, no por el tono del cliente (#49, #51);
+  - identidad ambigua: con dos Ana Gómez se piden más datos, no se adivina (#45);
+  - evaluar conversaciones completas, separar los resultados por grupo y leer las transcripciones (#51).

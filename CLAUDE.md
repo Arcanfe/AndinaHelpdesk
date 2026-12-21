@@ -18,7 +18,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   herramientas queda en `registros/agente_auditoria.log` (JSON por línea; no va a git).
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
-  sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP, los resources o el hook.
+  sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP, los resources, el agente,
+  las evaluaciones o los hooks.
 - Evaluación de selección de herramientas: `python evals/seleccion_herramientas.py [--repeticiones N]`.
   ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; 84 llamadas a Haiku con 3 repeticiones).
   No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA` en `asistente/prompt.py`) o las descripciones
@@ -64,7 +65,7 @@ scripts/
   entorno_pruebas.py # HOY_PRUEBAS y ARRANQUE_CON_HOY_FIJO: fecha fija para tests/ y evals/ (la app no lo usa)
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
-  sesion.py       # Sesion: cliente verificado e intentos fallidos (una por conversación o por proceso MCP)
+  sesion.py       # Sesion: cliente verificado, intentos fallidos y casos ya escalados (una por conversación o por proceso MCP)
   prompt.py       # SISTEMA y prompt_sistema(): el prompt, una sola fuente para el chat y el agente
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz);
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
@@ -72,7 +73,7 @@ agente/           # Agente con el Claude Agent SDK (python -m agente); se conect
   configuracion.py # crear_opciones(): mínimo privilegio y hooks; comprobar_herramientas() e inspeccionar() al arrancar
   hooks.py        # PreToolUse: confirmación del reembolso en la consola y reverificación al reanudar; PostToolUse(Failure): auditoría (lista blanca)
   sesiones.py     # RegistroSesiones: nombre corto → session_id (registros/sesiones.json, fuera de git)
-  consola.py      # Chat de consola del agente: conversaciones, /reanudar y /bifurcar
+  consola.py      # Chat de consola del agente: conversaciones, /reanudar y /bifurcar; enviar() también la usa evals/
 mcp_server/
   __main__.py     # Entrada: python -m mcp_server
   servidor.py     # Servidor MCP (stdio): publica herramientas de DEFINICIONES y ejecuta con herramientas.ejecutar();
@@ -81,7 +82,7 @@ mcp_server/
     politica_reembolsos.md # andina://politica-reembolsos (solo reglas que el código aplica hoy)
     faqs.md       # andina://faqs (preguntas frecuentes; no prometer nada que el sistema no haga)
 tests/
-  conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos; vigila andina.db
+  conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos/_repo_tickets; vigila andina.db
   test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
   test_tipos_error.py      # validacion, no_encontrado, regla_negocio, transitorio, interno; vacío no es error
   test_servidor_mcp.py     # Cliente MCP por stdio: herramientas, resources y URI desconocida
@@ -94,7 +95,7 @@ tests/
   test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan) y auditoría
   test_agente_sesiones.py  # Reanudar y bifurcar: opciones, registro de nombres, reverificación y consola
   test_eval_conversaciones.py # Calificación de evals/conversaciones.py: qué acepta y qué rechaza (sin API)
-  test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, esquema
+  test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, un ticket por caso, esquema
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
@@ -131,8 +132,8 @@ docs/
 
 - Las reglas por carpeta están en `.claude/rules/`: `datos.md` (`pedidos/`, `base_datos/`, `scripts/`) y `asistente.md` (`asistente/`).
   Se cargan solas al trabajar con esos archivos; no repetirlas aquí.
-- El chat usa los repositorios SQL, que se eligen en `asistente/herramientas.py` (`_repo_pedidos`, `_repo_reembolsos`)
-  y se pasan al servicio con `repositorio=`.
+- El chat usa los repositorios SQL, que se eligen en `asistente/herramientas.py` (`_repo_pedidos`, `_repo_reembolsos`,
+  `_repo_tickets`); el de pedidos se pasa al servicio con `repositorio=`.
 - **Dinero:** siempre en `Decimal`, nunca `float`.
 - **Reglas de negocio:** siempre en código, nunca solo en el prompt.
   - **Tercera puerta (cerrada en la etapa 3.1, bitácora #35 y #43):** no se escribe en `andina.db` desde la terminal;
@@ -159,15 +160,15 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.7 terminadas; la 3.8 empieza cuando el usuario lo indique. Las fases
-siguientes las define el usuario cuando corresponda.
+**Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). La Fase 4 no ha empezado: el usuario define su
+alcance y cuándo empieza.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
 | 0 | Base del proyecto: consulta de pedidos en memoria, configuración de la llave de Claude, chat en terminal con Claude (Haiku) usando herramientas, y `procesar_reembolso` con reglas de negocio en código | ✅ Terminada |
 | 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skills `/nueva-herramienta` y `/revisar-herramienta`) | ✅ Terminada |
 | 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | ✅ Terminada |
-| 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | 🔄 En curso |
+| 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | ✅ Terminada |
 | 4+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
@@ -181,12 +182,12 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal (hook también para PowerShell) | ✅ Terminada |
 | 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_para_reembolso` (antes `disponible_sin_supervisor`, #47), su motivo y `estado_reembolso` calculados en el detalle del pedido | ✅ Terminada |
 | 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ✅ Terminada |
-| 3.4a | Agente básico con el Claude Agent SDK que se conecta al servidor MCP `andina` por stdio, con mínimo privilegio (solo sus 5 herramientas, sin configuraciones del proyecto ni del usuario), sin hooks | ✅ Terminada |
+| 3.4a | Agente básico con el Claude Agent SDK que se conecta al servidor MCP `andina` por stdio, con mínimo privilegio (solo sus herramientas: 5 entonces, 6 desde la 3.5; sin configuraciones del proyecto ni del usuario), sin hooks | ✅ Terminada |
 | 3.4b | Hooks `PreToolUse` (confirmación del reembolso en la consola) y `PostToolUse` (auditoría) en el agente | ✅ Terminada |
 | 3.5 | Escalado a un humano: `escalar_a_humano`, ticket `escalado` con handoff en JSON validado en código, también sin identidad verificada | ✅ Terminada |
 | 3.6 | Sesiones en el agente: guardar con un nombre corto, `/sesiones`, `/reanudar` y `/bifurcar`; la identidad no se reanuda | ✅ Terminada |
-| 3.7 | Evaluación de 20 conversaciones completas con un cliente simulado (meta: 80 % del total; resultado: 16/20, bitácora #51) | ✅ Terminada |
-| 3.8 | Cierre de la fase | ⏳ |
+| 3.7 | Evaluación de 20 conversaciones completas con un cliente simulado (meta: 80 % del total; primera corrida: 16/20; versión final: 20/20, bitácora #51 y #52) | ✅ Terminada |
+| 3.8 | Cierre de la fase (bitácora #52) | ✅ Terminada |
 
 **Fuera del alcance de la Fase 3:** interfaz web, canales reales (correo, WhatsApp, etc.) y varios agentes.
 
@@ -237,7 +238,7 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Reembolsos (simplificación, etapa 3.2): un producto **no retornable** no se reembolsa por este canal, **aunque
   llegue defectuoso**. El caso real (reparar o reembolsar un personalizado dañado) se escala con `escalar_a_humano` (etapa 3.5).
 - Reembolsos: un pedido `entregado` sin `fecha_entrega` se bloquea, porque no se puede verificar el plazo.
-- Agente (3.4a): **mínimo privilegio**. Solo el servidor MCP `andina` (`strict_mcp_config`) y sus 5 herramientas
+- Agente (3.4a): **mínimo privilegio**. Solo el servidor MCP `andina` (`strict_mcp_config`) y sus 6 herramientas
   (`tools=[]`, ninguna integrada); sin configuraciones de archivos (`setting_sources=[]`, sin skills, subagentes ni
   memoria automática); trabaja en una carpeta temporal fuera del proyecto; modelo desde `config`. Si al arrancar ve
   otras herramientas, no atiende (`ConfiguracionInsegura`).
@@ -286,11 +287,16 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de
   intentos vive en la sesión, así que `/nuevo` o reiniciar el servidor MCP lo reinicia.
 
-## Preguntas abiertas
+## Pendientes para fases futuras
 
-- Política: ¿qué pasa con un pedido **cancelado y ya pagado**? Ninguna regla lo cubre (bitácora #51).
-- ¿El sistema debe poder **cancelar** pedidos pendientes? Hoy no hay herramienta (bitácora #51).
-- El agente no puede leer los resources de política y FAQs (mínimo privilegio, 3.4a). ¿Debe poder?
-- Pendiente: las fechas del seed son **fijas**. Con la regla de 30 días, los pedidos sembrados van saliendo del plazo
-  en el chat real (PED-0008, desde el 2026-12-20). Las pruebas no se afectan (usan `HOY_PRUEBAS`). Decidido en la
-  etapa 3.2: no cambiar el seed por ahora.
+Ninguno está empezado. El usuario decide si se hacen, cuándo y cómo (bitácora #52).
+
+- **Datos de prueba que envejecen:** el seed tiene fechas fijas. PED-0008 y PED-0010 ya están fuera del plazo. El último
+  día para reembolsar PED-0005 es el 2026-12-26 y el de PED-0009, el 2027-01-08; después no queda ningún pedido para
+  probar reembolsos a mano. Las pruebas y la evaluación no se afectan (usan `HOY_PRUEBAS`). **Opción:** que el seed
+  calcule las fechas de entrega en relación con hoy. En la etapa 3.2 se decidió no cambiarlo por ahora.
+- **Huecos de política** (bitácora #51): ¿qué pasa con un pedido **cancelado y ya pagado**? ¿Se deben poder **cancelar**
+  pedidos pendientes? Hoy no hay regla ni herramienta: los dos casos se escalan.
+- **El agente no lee los resources** de política y FAQs (mínimo privilegio, bitácora #46). ¿Debe poder?
+- **Contadores por sesión:** los intentos de verificación, el máximo de escalados y el control de un ticket por caso se
+  reinician con una conversación nueva o al reanudar (bitácora #45, #49, #50 y #51).
