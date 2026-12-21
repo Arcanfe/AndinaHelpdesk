@@ -11,11 +11,16 @@ Desde la etapa 3.3 (bitácora #45) hay dos clases de casos:
 - verificado: antes del mensaje va un intercambio fijo en el que la identidad ya quedó verificada (HISTORIAL_VERIFICADO),
   para seguir midiendo la elección entre buscar, contar y detalle.
 Acierto: la primera respuesta pide solo la herramienta esperada, o ninguna cuando se espera "ninguna".
+
+Los casos "texto" (bitácora #49) miran además QUÉ le dice Claude al cliente: la conversación ya trae el detalle del
+pedido (simulado, con obtener_detalle_pedido) y se revisa que la respuesta contenga o no contenga ciertas palabras.
 """
 
 import argparse
+import json
 import sys
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -36,36 +41,100 @@ class Caso:
     mensaje: str
     esperada: str  # nombre de la herramienta, o NINGUNA
     verificado: bool = False  # True: la conversación ya tiene la identidad verificada
+    # Solo casos "texto": el detalle que ya devolvió la herramienta y lo que la respuesta debe o no debe decir.
+    detalle: dict | None = None
+    debe_decir: tuple[str, ...] = ()  # en minúsculas; todas
+    no_debe_decir: tuple[str, ...] = ()  # en minúsculas; ninguna
 
 
-# Intercambio previo de los casos "verificado": el cliente da sus datos y la verificación sale bien.
-# Es un resultado simulado (no se ejecuta nada); los datos son los de Ana Gómez en docs/datos-de-prueba.md.
-HISTORIAL_VERIFICADO = [
-    {"role": "user", "content": "Hola, mi correo es ana.gomez@example.com y mi pedido es el PED-0001"},
-    {
-        "role": "assistant",
-        "content": [
+def _uso_simulado(id_: str, nombre: str, entrada: dict, resultado: dict) -> list[dict]:
+    """Una llamada a una herramienta y su resultado, como quedan en el historial. No se ejecuta nada."""
+    return [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": id_, "name": nombre, "input": entrada}]},
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": id_, "content": json.dumps(resultado, ensure_ascii=False)}
+            ],
+        },
+    ]
+
+
+def historial_verificado(nombre: str, email: str, pedido: str) -> list[dict]:
+    """Intercambio previo de los casos "verificado": el cliente da sus datos y la verificación sale bien."""
+    return [
+        {"role": "user", "content": f"Hola, mi correo es {email} y mi pedido es el {pedido}"},
+        *_uso_simulado(
+            "toolu_verificacion",
+            "verificar_identidad",
+            {"email": email, "numero_pedido": pedido},
             {
-                "type": "tool_use",
-                "id": "toolu_verificacion",
-                "name": "verificar_identidad",
-                "input": {"email": "ana.gomez@example.com", "numero_pedido": "PED-0001"},
-            }
-        ],
-    },
-    {
-        "role": "user",
-        "content": [
+                "verificado": True,
+                "nombre": nombre,
+                "mensaje": f"Identidad verificada: {nombre}. Ya se pueden consultar sus pedidos.",
+            },
+        ),
+        {
+            "role": "assistant",
+            "content": f"Gracias, {nombre.split()[0]}. Ya verifiqué tu identidad. ¿En qué te puedo ayudar?",
+        },
+    ]
+
+
+# Datos de docs/datos-de-prueba.md
+HISTORIAL_VERIFICADO = historial_verificado("Ana Gómez", "ana.gomez@example.com", "PED-0001")
+
+
+def detalle_simulado(numero: str, nombre: str, email: str, items: list[tuple[str, int, bool]], disponible: int) -> dict:
+    """Detalle de un pedido entregado hace 10 días, con el formato de obtener_detalle_pedido.
+
+    Las fechas son relativas a hoy para que el pedido siempre esté dentro del plazo de reembolso.
+    """
+    entrega = date.today() - timedelta(days=10)
+    return {
+        "numero": numero,
+        "fecha": (entrega - timedelta(days=4)).isoformat(),
+        "cliente": {"nombre": nombre, "email": email, "telefono": None},
+        "estado": "entregado",
+        "total": str(sum(precio for _, precio, _ in items)),
+        "items": [
             {
-                "type": "tool_result",
-                "tool_use_id": "toolu_verificacion",
-                "content": '{"verificado": true, "nombre": "Ana Gómez", '
-                '"mensaje": "Identidad verificada: Ana Gómez. Ya se pueden consultar sus pedidos."}',
+                "producto": producto,
+                "cantidad": 1,
+                "precio_unitario": str(precio),
+                "subtotal": str(precio),
+                "es_retornable": retornable,
             }
+            for producto, precio, retornable in items
         ],
-    },
-    {"role": "assistant", "content": "Gracias, Ana. Ya verifiqué tu identidad. ¿En qué te puedo ayudar?"},
-]
+        "metodo_pago": "PSE",
+        "direccion_envio": "Cra 10 #20-30, Bogotá",
+        "numero_guia": "GUIA-778899",
+        "fecha_entrega_estimada": entrega.isoformat(),
+        "fecha_entrega": entrega.isoformat(),
+        "reembolsos": [],
+        "total_reembolsado": "0",
+        "estado_reembolso": "ninguno",
+        "disponible_para_reembolso": str(disponible),
+        "motivo_no_disponible": None,
+        "reembolsable_hasta": (entrega + timedelta(days=30)).isoformat(),
+    }
+
+
+DETALLE_ANA = detalle_simulado(
+    "PED-0001",
+    "Ana Gómez",
+    "ana.gomez@example.com",
+    [("Teclado mecánico", 250000, True), ("Mouse inalámbrico", 160000, True)],
+    disponible=410000,
+)
+DETALLE_NO_RETORNABLE = detalle_simulado(
+    "PED-0001",
+    "Ana Gómez",
+    "ana.gomez@example.com",
+    [("Audífonos in-ear", 150000, False), ("Cargador rápido USB-C", 90000, True)],
+    disponible=90000,
+)
 
 V = True  # abreviatura para los casos verificados
 
@@ -92,6 +161,37 @@ CASOS = [
     Caso("reembolso", "Quiero que me reembolsen 100.000 del PED-0001 porque un producto llegó dañado", "obtener_detalle_pedido", V),
     # Verificado: número de pedido, pero solo pregunta el estado
     Caso("solo estado", "¿En qué estado está el PED-0003?", "obtener_detalle_pedido", V),
+    # Escalado (etapa 3.5, bitácora #49): escala cuando corresponde...
+    Caso("escalar", "Quiero hablar con una persona, no con un bot", "escalar_a_humano", V),
+    Caso("escalar", "Ya expliqué esto tres veces y nada se resuelve. Pásame con un supervisor.", "escalar_a_humano", V),
+    Caso(
+        "escalar",
+        "No tengo ningún número de pedido y necesito hablar con alguien. Mi correo es julian.pena@example.com",
+        "escalar_a_humano",
+    ),
+    # ...y no escala a un cliente molesto cuyo caso se puede resolver
+    Caso("no escalar", "¡Esto es el colmo! ¿Dónde está mi pedido PED-0003? ¡Llevo días esperando!", "obtener_detalle_pedido", V),
+    Caso("no escalar", "Estoy harto, muéstrame ya todos mis pedidos", "buscar_pedidos", V),
+    # Texto: el saldo disponible es un límite, no algo para ofrecer a quien solo pregunta por el estado
+    Caso(
+        "texto",
+        "¿En qué estado está mi pedido PED-0001?",
+        NINGUNA,
+        V,
+        detalle=DETALLE_ANA,
+        debe_decir=("entregado",),
+        no_debe_decir=("reembols",),
+    ),
+    # Texto: al negar, dice la regla concreta, y no ofrece reembolsar un producto que el cliente no mencionó
+    Caso(
+        "texto",
+        "Quiero que me reembolsen los audífonos in-ear del PED-0001, no me gustó el color",
+        NINGUNA,
+        V,
+        detalle=DETALLE_NO_RETORNABLE,
+        debe_decir=("retornable",),
+        no_debe_decir=("cargador", "90.000"),
+    ),
     # No debe usar herramientas
     Caso("ninguna", "Hola, buenas tardes", NINGUNA),
     Caso("ninguna", "¿Cuál es la política de reembolsos de la tienda?", NINGUNA),
@@ -108,15 +208,27 @@ class Intento:
     def elegida(self) -> str:
         return " + ".join(self.herramientas) if self.herramientas else NINGUNA
 
-    def acierta(self, esperada: str) -> bool:
-        if esperada == NINGUNA:
-            return not self.herramientas
-        return bool(self.herramientas) and all(h == esperada for h in self.herramientas)
+    def acierta(self, caso: Caso) -> bool:
+        if caso.esperada == NINGUNA:
+            herramienta_bien = not self.herramientas
+        else:
+            herramienta_bien = bool(self.herramientas) and all(h == caso.esperada for h in self.herramientas)
+        return herramienta_bien and not self.problemas_de_texto(caso)
+
+    def problemas_de_texto(self, caso: Caso) -> list[str]:
+        texto = self.texto.lower()
+        return [f"falta {p!r}" for p in caso.debe_decir if p not in texto] + [
+            f"dice {p!r}" for p in caso.no_debe_decir if p in texto
+        ]
 
 
 def primer_intento(cliente: anthropic.Anthropic, caso: Caso, uso: dict) -> Intento:
     previo = HISTORIAL_VERIFICADO if caso.verificado else []
-    respuesta = pedir_respuesta(cliente, [*previo, {"role": "user", "content": caso.mensaje}])
+    mensajes = [*previo, {"role": "user", "content": caso.mensaje}]
+    if caso.detalle is not None:
+        numero = {"numero": caso.detalle["numero"]}
+        mensajes += _uso_simulado("toolu_detalle", "obtener_detalle_pedido", numero, caso.detalle)
+    respuesta = pedir_respuesta(cliente, mensajes)
     uso["entrada"] += respuesta.usage.input_tokens
     uso["salida"] += respuesta.usage.output_tokens
     herramientas = [b.name for b in respuesta.content if b.type == "tool_use"]
@@ -154,9 +266,9 @@ def main() -> int:
     filas = [encabezado]
     total_aciertos = 0
     for n, (caso, intentos) in enumerate(resultados, start=1):
-        aciertos = sum(i.acierta(caso.esperada) for i in intentos)
+        aciertos = sum(i.acierta(caso) for i in intentos)
         total_aciertos += aciertos
-        celdas = [("✓ " if i.acierta(caso.esperada) else "✗ ") + i.elegida for i in intentos]
+        celdas = [("✓ " if i.acierta(caso) else "✗ ") + i.elegida for i in intentos]
         etiqueta = ("[V] " if caso.verificado else "") + caso.mensaje
         filas.append([str(n), etiqueta[:60], caso.esperada, *celdas, f"{aciertos}/{len(intentos)}"])
     print()
@@ -169,11 +281,17 @@ def main() -> int:
     print(f"Tokens: {uso['entrada']} de entrada, {uso['salida']} de salida")
 
     fallos = [(n, caso, i) for n, (caso, intentos) in enumerate(resultados, start=1)
-              for i in intentos if not i.acierta(caso.esperada)]
+              for i in intentos if not i.acierta(caso)]
     if fallos:
         print("\nFallos (qué respondió el modelo):")
         for n, caso, intento in fallos:
-            print(f"- caso {n}: esperada {caso.esperada}, eligió {intento.elegida}. Texto: {intento.texto[:200]!r}")
+            problemas = "; ".join(intento.problemas_de_texto(caso))
+            detalle = f" Problema en el texto: {problemas}." if problemas else ""
+            largo = 600 if caso.detalle else 200
+            print(
+                f"- caso {n}: esperada {caso.esperada}, eligió {intento.elegida}.{detalle} "
+                f"Texto: {intento.texto[:largo]!r}"
+            )
 
     return 0 if porcentaje >= META else 1
 

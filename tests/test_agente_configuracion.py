@@ -33,9 +33,9 @@ def opciones():
 
 # --- Herramientas permitidas ---
 
-def test_las_herramientas_del_agente_son_las_5_de_andina():
+def test_las_herramientas_del_agente_son_las_6_de_andina():
     assert HERRAMIENTAS_AGENTE == tuple(f"mcp__andina__{n}" for n in HERRAMIENTAS_EXPUESTAS)
-    assert len(HERRAMIENTAS_AGENTE) == 5
+    assert len(HERRAMIENTAS_AGENTE) == 6
 
 
 def test_ninguna_herramienta_integrada(opciones):

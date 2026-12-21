@@ -15,18 +15,24 @@ from typing import Any, Callable
 import config
 from base_datos import ErrorBaseDatos
 from pedidos import (
+    CATEGORIAS_ESCALADO,
     EstadoPedido,
+    Handoff,
+    HandoffInvalido,
     Pedido,
     Reembolso,
     RepositorioPedidos,
     RepositorioPedidosSQL,
     RepositorioReembolsos,
     RepositorioReembolsosSQL,
+    RepositorioTickets,
+    RepositorioTicketsSQL,
     consultar_pedidos,
+    numero_ticket,
     obtener_pedido,
 )
 
-from .sesion import MAX_INTENTOS_VERIFICACION, Sesion
+from .sesion import MAX_ESCALADOS_POR_SESION, MAX_INTENTOS_VERIFICACION, Sesion
 
 LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
 PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todavía se permite
@@ -34,9 +40,10 @@ PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todaví
 # Registro de errores internos. Va a stderr: en el MCP, stdout es el canal del protocolo.
 log = logging.getLogger("asistente.herramientas")
 
-# De dónde salen los datos. Para usar los repositorios en memoria basta con cambiar estas dos líneas.
+# De dónde salen los datos. Para usar los repositorios en memoria basta con cambiar estas líneas.
 _repo_pedidos: RepositorioPedidos = RepositorioPedidosSQL(config.RUTA_BD)
 _repo_reembolsos: RepositorioReembolsos = RepositorioReembolsosSQL(config.RUTA_BD)
+_repo_tickets: RepositorioTickets = RepositorioTicketsSQL(config.RUTA_BD)
 
 # Qué día es hoy para las reglas de plazo. Las pruebas la reemplazan por una fecha fija (tests/conftest.py).
 _hoy: Callable[[], date] = date.today
@@ -150,6 +157,46 @@ DEFINICIONES: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "escalar_a_humano",
+        "description": (
+            "Escala el caso a una persona del equipo: registra un ticket escalado con un resumen para quien lo "
+            "reciba y devuelve el número de ticket (ej. TCK-0004) para dárselo al cliente. Úsala cuando el cliente "
+            "pide hablar con una persona, cuando lo que pide supera lo que se puede hacer por este canal (por "
+            "ejemplo, un reembolso que requiere supervisor), cuando la política no cubre el caso, cuando no se puede "
+            "verificar su identidad o cuando no hay avance tras varios intentos. No la uses si el caso se puede "
+            "resolver con las otras herramientas, aunque el cliente esté molesto, ni para saltarse una regla clara. "
+            "Funciona sin identidad verificada: en ese caso pide antes al cliente un email o teléfono de contacto "
+            "y envíalo en contacto. Con identidad verificada, el pedido (si se indica) debe ser del cliente."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "categoria": {
+                    "type": "string",
+                    "enum": list(CATEGORIAS_ESCALADO),
+                    "description": (
+                        "Por qué se escala: solicitud_cliente (pidió una persona), supera_autoridad (requiere "
+                        "aprobación, ej. supervisor), fuera_de_politica (la política no cubre el caso), "
+                        "identidad_no_verificable o sin_avance."
+                    ),
+                },
+                "resumen": {"type": "string", "description": "Lo que pidió el cliente, en una o dos frases."},
+                "intentado": {"type": "string", "description": "Lo que ya se hizo o se consultó en la conversación."},
+                "sugerencia": {"type": "string", "description": "El siguiente paso sugerido para la persona."},
+                "numero": {"type": "string", "description": "Número del pedido relacionado, ej. PED-0005 (opcional)."},
+                "contacto": {
+                    "type": "string",
+                    "description": (
+                        "Email o teléfono que dio el cliente para que lo contacten. Obligatorio si su identidad "
+                        "no está verificada."
+                    ),
+                },
+            },
+            "required": ["categoria", "resumen", "intentado", "sugerencia"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -212,7 +259,8 @@ MENSAJE_DATOS_NO_COINCIDEN = (
 )
 
 # Herramientas que se pueden usar sin cliente verificado. Todas las demás lo exigen (una nueva queda protegida).
-_SIN_IDENTIDAD = {"verificar_identidad"}
+# escalar_a_humano: quien no puede verificarse también necesita una salida; sin identidad no toca la base (#49).
+_SIN_IDENTIDAD = {"verificar_identidad", "escalar_a_humano"}
 
 
 class ErrorTransitorio(ErrorHerramienta):
@@ -510,6 +558,50 @@ def _disponibilidad(pedido: Pedido, ya_reembolsado: Decimal) -> tuple[Decimal, s
     return tope - ya_reembolsado, None
 
 
+MENSAJE_CONTACTO_REQUERIDO = (
+    "Para escalar sin identidad verificada se necesita un contacto: pide al cliente un email o un teléfono donde "
+    "una persona lo pueda contactar y envíalo en 'contacto'."
+)
+
+
+def _escalar_a_humano(
+    sesion: Sesion, categoria: str, resumen: str, intentado: str, sugerencia: str, numero=None, contacto=None
+) -> dict:
+    if sesion.escalados >= MAX_ESCALADOS_POR_SESION:
+        raise ReglaBloqueada(
+            f"Ya se registraron {MAX_ESCALADOS_POR_SESION} casos escalados en esta conversación: no se registró otro. "
+            "Una persona revisará los que ya están; dale al cliente los números de ticket que ya tiene."
+        )
+    contacto = contacto.strip() if contacto and contacto.strip() else None  # Vacío = no enviado
+    if sesion.verificada:
+        # El pedido, si se indica, debe ser del cliente: uno ajeno responde igual que uno inexistente.
+        pedido = _pedido_del_cliente(sesion, numero).numero if numero else None
+        datos = {"identidad_verificada": True, "cliente_id": sesion.cliente_id, "pedido": pedido}
+    else:
+        # Sin identidad (nunca verificada o bloqueada): no se consulta la base. El número de pedido se guarda solo
+        # como texto declarado, sin comprobar que exista: la respuesta no revela nada de la base.
+        if contacto is None:
+            raise ErrorHerramienta(MENSAJE_CONTACTO_REQUERIDO)
+        datos = {"identidad_verificada": False, "pedido_declarado": (numero or "").strip() or None}
+    try:
+        handoff = Handoff(
+            categoria=categoria, resumen=resumen, intentado=intentado, sugerencia=sugerencia, contacto=contacto, **datos
+        )
+    except HandoffInvalido as e:
+        raise ErrorHerramienta(str(e)) from e
+    ticket = numero_ticket(_repo_tickets.registrar_escalado(handoff))
+    sesion.escalados += 1
+    return {
+        "ticket": ticket,
+        "estado": "escalado",
+        "identidad_verificada": handoff.identidad_verificada,
+        "mensaje": (
+            f"Caso escalado a una persona con el ticket {ticket}. Dale este número al cliente; una persona del "
+            "equipo revisará el caso. No vuelvas a intentar la acción que estaba bloqueada."
+        ),
+    }
+
+
 def _pedidos_del_cliente(sesion: Sesion, **filtros) -> list[Pedido]:
     """Pedidos del cliente verificado de la sesión, con los filtros de consultar_pedidos."""
     pedidos = consultar_pedidos(repositorio=_repo_pedidos, **filtros)
@@ -530,6 +622,7 @@ _EJECUTORES: dict[str, Callable[..., dict]] = {
     "obtener_detalle_pedido": _obtener_detalle_pedido,
     "contar_pedidos_por_estado": _contar_pedidos_por_estado,
     "procesar_reembolso": _procesar_reembolso,
+    "escalar_a_humano": _escalar_a_humano,
 }
 
 

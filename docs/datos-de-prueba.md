@@ -19,7 +19,8 @@ datos: el **email** y el **número de uno de los pedidos** de ese cliente.
 | Marta Salazar | 6 | marta.salazar@example.com | PED-0008 | PED-0008 (entregado) |
 
 **Julián Peña** (`cliente_id` 7, julian.pena@example.com) no tiene pedidos: **no puede verificarse**, porque la
-verificación pide el número de uno de sus pedidos.
+verificación pide el número de uno de sus pedidos. Desde la etapa 3.5 sí puede **escalar a una persona**: el ticket
+queda como "identidad no verificada", con el contacto que él declare y sin datos de la base.
 
 ## Casos para probar
 

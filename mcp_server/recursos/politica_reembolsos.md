@@ -29,6 +29,8 @@ Los montos están en pesos colombianos (COP).
 ## Qué pasa después
 
 - Si el reembolso cumple las reglas, queda registrado con su monto, motivo y fecha.
+- Si el reembolso requiere aprobación de un supervisor, o la política no cubre el caso (por ejemplo, un producto no
+  retornable que llegó defectuoso), el caso se puede escalar a una persona del equipo con un ticket.
 - Si alguna regla lo impide, no se registra nada y se informa el motivo. Cuando aplica, el mensaje indica cuánto ya
   se reembolsó y cuánto todavía se puede reembolsar.
 - Registrar un reembolso **no cambia el estado del pedido**. El detalle del pedido muestra si tiene reembolsos

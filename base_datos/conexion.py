@@ -33,6 +33,7 @@ def verificar(ruta: Path) -> None:
         with conectar(ruta) as con:
             con.execute("SELECT 1 FROM pedidos LIMIT 1")
             con.execute("SELECT 1 FROM reembolsos LIMIT 1")
+            con.execute("SELECT handoff FROM tickets LIMIT 1")  # Esquema de la etapa 3.5 (bitácora #49)
     except sqlite3.Error as e:
         raise ErrorBaseDatos(
             f"La base de datos {ruta.name} no está lista ({e}). Recréala con: python scripts/seed.py"

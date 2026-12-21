@@ -51,13 +51,22 @@ CREATE TABLE reembolsos (
 ) STRICT;
 
 CREATE TABLE tickets (
-    id            INTEGER PRIMARY KEY,
-    cliente_id    INTEGER NOT NULL REFERENCES clientes (id),
-    pedido_numero TEXT REFERENCES pedidos (numero),  -- Puede faltar: consulta sin pedido
-    categoria     TEXT NOT NULL,
-    estado        TEXT NOT NULL DEFAULT 'abierto' CHECK (estado IN ('abierto', 'escalado', 'resuelto')),
-    descripcion   TEXT NOT NULL,
-    fecha         TEXT NOT NULL
+    id                   INTEGER PRIMARY KEY,                  -- Ante el cliente: TCK-0001
+    cliente_id           INTEGER REFERENCES clientes (id),     -- NULL: identidad no verificada (bitácora #49)
+    pedido_numero        TEXT REFERENCES pedidos (numero),     -- Puede faltar: consulta sin pedido
+    categoria            TEXT NOT NULL,
+    estado               TEXT NOT NULL DEFAULT 'abierto' CHECK (estado IN ('abierto', 'escalado', 'resuelto')),
+    descripcion          TEXT NOT NULL,
+    fecha                TEXT NOT NULL,
+    identidad_verificada INTEGER NOT NULL DEFAULT 1 CHECK (identidad_verificada IN (0, 1)),
+    contacto_declarado   TEXT,                                 -- Solo lo que escribió el cliente
+    handoff              TEXT CHECK (handoff IS NULL OR json_valid(handoff)),  -- JSON del escalado
+    -- Verificado: tiene cliente. No verificado: sin cliente, sin pedido enlazado y con un contacto declarado.
+    CHECK (
+        (identidad_verificada = 1 AND cliente_id IS NOT NULL)
+        OR (identidad_verificada = 0 AND cliente_id IS NULL AND pedido_numero IS NULL
+            AND contacto_declarado IS NOT NULL)
+    )
 ) STRICT;
 
 CREATE INDEX idx_pedidos_cliente ON pedidos (cliente_id);

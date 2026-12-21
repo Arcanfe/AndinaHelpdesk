@@ -233,6 +233,22 @@ def test_registra_un_fallo_de_la_herramienta(tmp_path):
     assert linea["entrada"] == {"estado": "enviado"}
 
 
+def test_auditoria_de_escalar_sin_textos_ni_contacto(tmp_path):
+    entrada = {
+        "categoria": "identidad_no_verificable",
+        "resumen": "Julián Peña no recuerda su pedido",
+        "intentado": "Se pidió el email",
+        "sugerencia": "Llamar al 3001234567",
+        "contacto": "julian@correo.test",
+        "numero": "PED-0001",
+    }
+    (linea,) = auditar(tmp_path, post_tool_use("escalar_a_humano", entrada, '{"ticket": "TCK-0004"}'))
+    assert linea["entrada"] == {"categoria": "identidad_no_verificable", "numero": "PED-0001"}
+    texto = (tmp_path / "auditoria.log").read_text(encoding="utf-8")
+    for dato in ("Julián", "3001234567", "julian@correo.test"):
+        assert dato not in texto
+
+
 def test_recorta_el_motivo(tmp_path):
     entrada = {**ENTRADA_REEMBOLSO, "motivo": "x" * 1000}
     (linea,) = auditar(tmp_path, post_tool_use("procesar_reembolso", entrada, "{}"))

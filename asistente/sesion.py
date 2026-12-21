@@ -8,6 +8,7 @@ Cada puerta crea la suya y la pasa a `herramientas.ejecutar()`:
 from dataclasses import dataclass
 
 MAX_INTENTOS_VERIFICACION = 3
+MAX_ESCALADOS_POR_SESION = 3  # escalar_a_humano se permite sin identidad: el límite frena el abuso (bitácora #49)
 
 
 @dataclass
@@ -15,6 +16,7 @@ class Sesion:
     cliente_id: int | None = None
     nombre: str | None = None
     intentos_fallidos: int = 0
+    escalados: int = 0  # Tickets escalados en esta sesión (solo cuentan los que se registraron)
 
     @property
     def verificada(self) -> bool:

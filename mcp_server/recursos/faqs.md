@@ -45,13 +45,21 @@ puede reembolsar.
 ## ¿Qué productos no se pueden reembolsar?
 
 Los productos no retornables, por ejemplo los personalizados o los de higiene personal. En el detalle del pedido se
-indica si cada producto es retornable. Por este canal no se reembolsan, aunque lleguen defectuosos.
+indica si cada producto es retornable. Por este canal no se reembolsan, aunque lleguen defectuosos. Si un producto
+no retornable llegó defectuoso, el caso se puede escalar a una persona del equipo.
 
 ## Mi reembolso necesita aprobación de un supervisor, ¿qué puedo hacer?
 
 Los reembolsos que hacen que lo acumulado en un pedido pase de 800.000 COP requieren aprobación de un supervisor, y
 por este canal no se pueden procesar. Lo que sí puedes hacer aquí es pedir un monto menor que no supere ese límite;
-se te indica cuánto queda disponible sin supervisor.
+se te indica cuánto queda disponible sin supervisor. Si necesitas el monto completo, el caso se puede escalar a una
+persona del equipo, que lo revisará.
+
+## ¿Puedo hablar con una persona?
+
+Sí. Pide que tu caso se escale a una persona: se registra un ticket con lo que pediste y lo que ya se hizo, y se te
+da su número (por ejemplo, TCK-0004) para que lo tengas como referencia. Si no puedes verificar tu identidad, también
+se puede escalar: en ese caso se te pide un email o un teléfono donde contactarte.
 
 ## ¿Pedir un reembolso cambia el estado de mi pedido?
 

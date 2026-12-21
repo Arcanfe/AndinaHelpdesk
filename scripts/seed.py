@@ -119,7 +119,8 @@ REEMBOLSOS = [
     Reembolso("PED-0008", Decimal("500000"), "La tableta llegó con la pantalla rota", datetime(2026, 11, 22, 10, 30)),
 ]
 
-# (cliente_id, pedido, categoría, estado, descripción, fecha)
+# (cliente_id, pedido, categoría, estado, descripción, fecha). Las columnas de la etapa 3.5 (identidad_verificada,
+# contacto_declarado, handoff) toman su valor por defecto: tickets de clientes verificados, sin handoff.
 TICKETS = [
     (2, "PED-0002", "envio", "abierto", "El monitor no ha llegado y la fecha estimada ya pasó.", "2026-12-08"),
     (2, "PED-0005", "reembolso", "escalado", "Pide 1.500.000 por una silla dañada; supera el límite.", "2026-12-02"),

@@ -12,14 +12,14 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba)
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/salir`). Usa la API (cuesta).
-  Al arrancar comprueba, sin costo, que solo ve las 5 herramientas de `andina` (~15 s); si ve otras, no arranca.
+  Al arrancar comprueba, sin costo, que solo ve las 6 herramientas de `andina` (~15 s); si ve otras, no arranca.
   Antes de cada reembolso pregunta en la consola "¿Confirmas…? (s/n)": solo `s` lo deja seguir. La auditoría de
   herramientas queda en `registros/agente_auditoria.log` (JSON por línea; no va a git).
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
   sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP, los resources o el hook.
 - Evaluación de selección de herramientas: `python evals/seleccion_herramientas.py [--repeticiones N]`.
-  ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; ~45 llamadas a Haiku con 3 repeticiones).
+  ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; 78 llamadas a Haiku con 3 repeticiones).
   No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA` en `asistente/prompt.py`) o las descripciones
   de las herramientas.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
@@ -49,6 +49,7 @@ pedidos/
   repositorio.py  # RepositorioPedidos (interfaz) + implementación en memoria con datos de ejemplo
   repositorio_sql.py # RepositorioPedidosSQL: misma interfaz, sobre SQLite
   reembolsos.py   # Reembolso + RepositorioReembolsos (interfaz, en memoria y SQL)
+  tickets.py      # Handoff (validado al crearlo) + RepositorioTickets (en memoria y SQL): tickets escalados
   servicio.py     # obtener_pedido(numero), consultar_pedidos(texto, estado, desde, hasta)
 base_datos/
   esquema.sql     # Tablas de andina.db
@@ -82,11 +83,12 @@ tests/
   test_hook_andina.py      # Hook proteger_andina: deny / ask / pasa, con el JSON de Claude Code; deny y hook en settings
   test_identidad.py        # Verificación, mensajes sin pistas, bloqueo, las dos Ana Gómez, identidad_requerida
   test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
-  test_agente_configuracion.py # Agente: solo las 5 de andina, sin configuraciones, modelo, prompt de una sola fuente
+  test_agente_configuracion.py # Agente: solo las de andina, sin configuraciones, modelo, prompt de una sola fuente
   test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan) y auditoría
+  test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, esquema
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
-  seleccion_herramientas.py # 15 casos: ¿Claude elige la herramienta correcta? Usa la API (cuesta); no es pytest
+  seleccion_herramientas.py # 26 casos: ¿elige la herramienta correcta? 2 revisan también el texto. Usa la API (cuesta); no es pytest
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -147,7 +149,7 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.4b terminadas; la 3.5 empieza cuando el usuario lo indique. Las fases
+**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.5 terminadas; la 3.6 empieza cuando el usuario lo indique. Las fases
 siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
@@ -171,7 +173,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ✅ Terminada |
 | 3.4a | Agente básico con el Claude Agent SDK que se conecta al servidor MCP `andina` por stdio, con mínimo privilegio (solo sus 5 herramientas, sin configuraciones del proyecto ni del usuario), sin hooks | ✅ Terminada |
 | 3.4b | Hooks `PreToolUse` (confirmación del reembolso en la consola) y `PostToolUse` (auditoría) en el agente | ✅ Terminada |
-| 3.5 | Escalado y handoff en JSON | ⏳ |
+| 3.5 | Escalado a un humano: `escalar_a_humano`, ticket `escalado` con handoff en JSON validado en código, también sin identidad verificada | ✅ Terminada |
 | 3.6 | Sesiones | ⏳ |
 | 3.7 | Evaluación de 20 casos (meta: 80 % resueltos en el primer contacto) | ⏳ |
 | 3.8 | Cierre de la fase | ⏳ |
@@ -188,7 +190,8 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Claude resuelve casos, procesa reembolsos dentro de las reglas y **escala el resto**.
 - Moneda: **COP**. Operación en Colombia.
 - Base de datos: **SQLite** (`andina.db`). No se sube a git: se regenera con `scripts/seed.py`.
-- En la Fase 1, `tickets` es solo una tabla con datos de prueba: Claude **no** puede crear ni modificar tickets.
+- Tickets: desde la etapa 3.5, Claude **solo crea tickets escalados** con `escalar_a_humano`; **nunca** modifica ni
+  cierra tickets. (En la Fase 1 `tickets` era solo una tabla con datos de prueba.)
 - Interfaz: chat en terminal; la lógica del chat vive en `asistente/` para reutilizarla en una web después.
 - `effort: "low"` en el chat: las consultas son simples y así responde más rápido y barato.
 - Modelo de Claude: **Haiku** (`claude-haiku-5-5`), elegido por el usuario por ser el más óptimo en costo/velocidad
@@ -222,7 +225,7 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
   se **calcula** a partir de la tabla `reembolsos` y **no se guarda** en la base.
   `estado_reembolso` compara lo reembolsado con el **total del pedido**, no con el máximo reembolsable.
 - Reembolsos (simplificación, etapa 3.2): un producto **no retornable** no se reembolsa por este canal, **aunque
-  llegue defectuoso**. El caso real (reparar o reembolsar un personalizado dañado) se deberá escalar (etapa 3.5).
+  llegue defectuoso**. El caso real (reparar o reembolsar un personalizado dañado) se escala con `escalar_a_humano` (etapa 3.5).
 - Reembolsos: un pedido `entregado` sin `fecha_entrega` se bloquea, porque no se puede verificar el plazo.
 - Agente (3.4a): **mínimo privilegio**. Solo el servidor MCP `andina` (`strict_mcp_config`) y sus 5 herramientas
   (`tools=[]`, ninguna integrada); sin configuraciones de archivos (`setting_sources=[]`, sin skills, subagentes ni
@@ -230,6 +233,21 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
   otras herramientas, no atiende (`ConfiguracionInsegura`).
 - Prompt: **una sola fuente**, `asistente/prompt.py`, para el chat y el agente.
 - Identidad: se verifica con **email + número de uno de sus pedidos**; nunca solo con el nombre (hay homónimos).
+- Escalado (3.5, bitácora #49): `escalar_a_humano(categoria, resumen, intentado, sugerencia, numero?, contacto?)`
+  registra un ticket `escalado` y devuelve su número (`TCK-0004`). Categorías: `solicitud_cliente`, `supera_autoridad`,
+  `fuera_de_politica`, `identidad_no_verificable`, `sin_avance`. El handoff se guarda como JSON en `tickets.handoff`,
+  validado en código (`Handoff` en `pedidos/tickets.py`) y en la base (`json_valid`).
+- Escalado con identidad verificada: el ticket usa el `cliente_id` de la sesión; el pedido, si se indica, debe ser del
+  cliente (si no, `no_encontrado`).
+- Escalado **sin identidad verificada** (Julián, o sesión bloqueada): se permite (está en `_SIN_IDENTIDAD`), pero el
+  ticket queda con `identidad_verificada = 0`, sin `cliente_id` ni pedido enlazado, con el `contacto` que declaró el
+  cliente (obligatorio) y **sin buscar ni adjuntar datos de la base**: el número de pedido se guarda solo como texto
+  declarado, sin comprobar que exista.
+- Escalado: **máximo 3 por sesión** (`MAX_ESCALADOS_POR_SESION`), porque se permite sin identidad. Sin confirmación
+  en la consola del agente (no mueve dinero). En `.claude/settings.json` está en `allow`.
+- Esquema (3.5): `tickets.cliente_id` acepta NULL; columnas nuevas `identidad_verificada`, `contacto_declarado` y
+  `handoff`, con un CHECK de coherencia. Los tickets del seed no cambian (toman los valores por defecto). Una base
+  anterior se recrea con `python scripts/seed.py`.
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de

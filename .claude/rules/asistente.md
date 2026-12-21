@@ -55,8 +55,11 @@ paths:
 - `ejecutar(nombre, entrada, sesion)`: la sesión (`asistente/sesion.py`) es **obligatoria** y la crea la puerta
   (chat: una por conversación; MCP: una por proceso). Nunca hay sesión global en `herramientas.py`.
 - Los ejecutores reciben la sesión como primer argumento: `def _mi_herramienta(sesion, ...)`.
-- **Toda herramienta exige un cliente verificado**, salvo las de `_SIN_IDENTIDAD` (hoy solo `verificar_identidad`).
-  La comprobación es central, en `ejecutar()`: una herramienta nueva queda protegida sin hacer nada.
+- **Toda herramienta exige un cliente verificado**, salvo las de `_SIN_IDENTIDAD` (`verificar_identidad` y
+  `escalar_a_humano`). La comprobación es central, en `ejecutar()`: una herramienta nueva queda protegida sin hacer nada.
+- `escalar_a_humano` sin identidad: quien no puede verificarse también necesita una salida. Por eso, sin sesión
+  verificada **no consulta la base** (ni para comprobar que un pedido existe), exige un `contacto` declarado y lo
+  limita `MAX_ESCALADOS_POR_SESION`. Agregar otra herramienta a `_SIN_IDENTIDAD` exige el mismo cuidado.
 - Ningún `input_schema` recibe `cliente_id`. Los pedidos se obtienen con `_pedidos_del_cliente` /
   `_pedido_del_cliente`, nunca con `consultar_pedidos` / `obtener_pedido` directo en un ejecutor.
 - Los fallos de verificación cuentan para **toda la sesión**: una verificación correcta **no** reinicia

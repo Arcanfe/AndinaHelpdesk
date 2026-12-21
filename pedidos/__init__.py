@@ -8,8 +8,24 @@ from .reembolsos import (
 from .repositorio import RepositorioPedidos, RepositorioPedidosEnMemoria
 from .repositorio_sql import RepositorioPedidosSQL
 from .servicio import consultar_pedidos, obtener_pedido
+from .tickets import (
+    CATEGORIAS_ESCALADO,
+    Handoff,
+    HandoffInvalido,
+    RepositorioTickets,
+    RepositorioTicketsEnMemoria,
+    RepositorioTicketsSQL,
+    numero_ticket,
+)
 
 __all__ = [
+    "CATEGORIAS_ESCALADO",
+    "Handoff",
+    "HandoffInvalido",
+    "RepositorioTickets",
+    "RepositorioTicketsEnMemoria",
+    "RepositorioTicketsSQL",
+    "numero_ticket",
     "Cliente",
     "EstadoPedido",
     "ItemPedido",

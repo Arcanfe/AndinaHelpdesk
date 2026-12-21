@@ -45,9 +45,9 @@ def servidor() -> dict:
     return asyncio.run(_consultar_servidor())
 
 
-def test_lista_las_5_herramientas(servidor):
+def test_lista_las_6_herramientas(servidor):
     nombres = {h.name for h in servidor["herramientas"]}
-    assert nombres == {"verificar_identidad", "buscar_pedidos", "obtener_detalle_pedido", "contar_pedidos_por_estado", "procesar_reembolso"}
+    assert nombres == {"verificar_identidad", "buscar_pedidos", "obtener_detalle_pedido", "contar_pedidos_por_estado", "procesar_reembolso", "escalar_a_humano"}
 
 
 def test_lista_los_2_resources(servidor):
@@ -135,6 +135,25 @@ def test_reembolso_bloqueado_por_mcp_con_base_temporal(bd, filas_reembolsos):
     assert "supervisor" in error["mensaje"]
     assert "ya reembolsado 450000 COP" in error["mensaje"]  # leyó la base temporal
     assert filas_reembolsos() == antes
+
+
+def test_escalar_sin_verificar_por_mcp(bd):
+    # escalar_a_humano no exige identidad (bitácora #49): el ticket queda sin cliente y con el contacto declarado.
+    escalar = ("escalar_a_humano", {
+        "categoria": "identidad_no_verificable",
+        "resumen": "No recuerda ningún número de pedido y quiere revisar una compra.",
+        "intentado": "Se le pidieron el email y un número de pedido; no tiene el número.",
+        "sugerencia": "Contactarlo y verificar su identidad por otro medio.",
+        "contacto": "julian@correo.test",
+    })
+    (resultado,) = asyncio.run(_llamar_con_base(bd, escalar))
+    assert resultado.is_error is False
+    datos = json.loads(resultado.content[0].text)
+    assert datos["ticket"] == "TCK-0004"  # Los 3 sembrados son TCK-0001…0003: escribió en la base temporal
+    assert datos["identidad_verificada"] is False
+    with sqlite3.connect(bd) as con:
+        fila = con.execute("SELECT cliente_id, identidad_verificada, estado FROM tickets WHERE id = 4").fetchone()
+    assert fila == (None, 0, "escalado")
 
 
 def test_uri_desconocida_da_error(servidor):

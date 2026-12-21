@@ -167,9 +167,10 @@ def test_claude_no_puede_enviar_un_cliente_id():
     assert error["mensaje"].startswith("Dato desconocido: 'cliente_id'.")
 
 
-def test_toda_herramienta_salvo_verificar_exige_identidad():
+def test_toda_herramienta_salvo_verificar_y_escalar_exige_identidad():
     # Una herramienta nueva queda protegida por defecto: solo las de _SIN_IDENTIDAD se libran.
-    assert herramientas._SIN_IDENTIDAD == {"verificar_identidad"}
+    # escalar_a_humano se libra desde la etapa 3.5 (bitácora #49): sin identidad no toca la base (test_escalado.py).
+    assert herramientas._SIN_IDENTIDAD == {"verificar_identidad", "escalar_a_humano"}
 
 
 # --- Aislamiento entre clientes: las dos Ana Gómez ---

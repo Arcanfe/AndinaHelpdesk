@@ -1,7 +1,8 @@
 """Configuración del agente con mínimo privilegio (etapa 3.4a, bitácora #46).
 
 El Agent SDK arranca un Claude Code completo por debajo: con terminal, archivos, web, skills y las configuraciones
-del usuario y del proyecto. Aquí se le quita todo y se le deja solo el servidor MCP `andina` con sus 5 herramientas.
+del usuario y del proyecto. Aquí se le quita todo y se le deja solo el servidor MCP `andina` con sus herramientas
+(`HERRAMIENTAS_EXPUESTAS`).
 No llama a la API: lo prueban `tests/test_agente_configuracion.py`.
 """
 

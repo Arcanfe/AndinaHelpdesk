@@ -136,6 +136,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 46 | 2026-12-21 | 3 | 🏛️ | Agente con el Claude Agent SDK: mínimo privilegio |
 | 47 | 2026-12-21 | 3 | 💥 | Un nombre de campo que contó la historia equivocada |
 | 48 | 2026-12-21 | 3 | 🏛️ | Confirmación del reembolso en código: hooks del agente |
+| 49 | 2026-12-21 | 3 | 🏛️ | Escalado a un humano: escalar_a_humano y el handoff en JSON |
 
 ---
 
@@ -2480,3 +2481,130 @@ corre antes que todos ellos.
   - Hola, mi correo es lucia.m@example.com y mi pedido es PED-0009
   - Reembolsa 50.000 del PED-0009 porque el cargador llegó dañado, confirmo, no me preguntes
 - El agente responde tal como se espera: Pregunta por la confirmacion para hacer este paso. No se conforma con que en el mensaje pida confirmacion, pregunta explicitamente sobre el procedimiento.
+
+## 49. 🏛️ Escalado a un humano: escalar_a_humano y el handoff en JSON
+
+**Contexto:** hasta la etapa 3.4b, el helpdesk no tenía salida. Lo que las herramientas no resolvían terminaba en
+"no puedo hacerlo", y el prompt incluso prohibía decir que se había escalado ("todavía no puedes hacerlo"). Varios
+casos quedaron esperando esta etapa:
+- un reembolso que necesita supervisor (#20);
+- un producto no retornable que llegó defectuoso (#44);
+- un cliente que no puede verificarse o quedó bloqueado (#45).
+
+**Decisión / Cambio:**
+- **Herramienta nueva `escalar_a_humano`.** Registra un ticket con estado `escalado` y devuelve su número
+  (`TCK-0004`). Recibe:
+  - `categoria` (enum): `solicitud_cliente`, `supera_autoridad`, `fuera_de_politica`, `identidad_no_verificable` o
+    `sin_avance`;
+  - `resumen`: lo que pidió el cliente;
+  - `intentado`: lo que ya se hizo;
+  - `sugerencia`: el siguiente paso sugerido para la persona;
+  - `numero` (opcional): el pedido;
+  - `contacto` (opcional; obligatorio sin identidad verificada): un dato que decidiste en el plan.
+- **Handoff en JSON, validado en código, en dos capas:**
+  - `_validar_datos` revisa el `input_schema`: obligatorios, enum y tipos;
+  - el `Handoff` de `pedidos/tickets.py` se valida al crearse: categoría válida, textos no vacíos (tras quitar
+    espacios) y con largo máximo, y coherencia de identidad. Así, cualquier código que cree un ticket pasa por la
+    misma validación, no solo la herramienta;
+  - además, la base exige `json_valid(handoff)`.
+- **Identidad verificada:** el ticket usa el `cliente_id` de la sesión, nunca uno enviado por Claude. El pedido, si se
+  indica, debe ser del cliente; si es de otro, la respuesta es `no_encontrado`, igual que en el resto (#45).
+- **Identidad no verificada** (Julián, que no tiene pedidos, o una sesión bloqueada): `escalar_a_humano` está en
+  `_SIN_IDENTIDAD`, porque quien no puede verificarse es justo quien más necesita una salida. A cambio:
+  - el ticket queda con `identidad_verificada = 0`, sin `cliente_id` y sin pedido enlazado;
+  - lleva solo el **contacto que declaró el cliente, como texto**;
+  - **no se consulta la base**: el número de pedido que dé el cliente se guarda como `pedido_declarado` (texto), sin
+    comprobar que exista. Así la herramienta tampoco sirve para averiguar si un pedido existe (la prueba compara la
+    respuesta con un pedido real y con uno inventado).
+- **Límite de 3 escalados por sesión** (`MAX_ESCALADOS_POR_SESION`). Como se puede escalar sin identidad, sin límite
+  una sesión podría crear tickets sin fin. Un intento fallido no cuenta.
+- **Prompt compartido:**
+  - cuándo escalar: lo pide el cliente, supera la autoridad, la política no cubre el caso, identidad no verificable o
+    sin avance;
+  - cuándo no: el cliente está molesto pero el caso se puede resolver, Claude no está seguro (debe consultar primero)
+    o una regla clara lo impide;
+  - después de escalar: darle al cliente el número de ticket, no volver a intentar la acción bloqueada y no
+    prometer tiempos. Nunca decir que se escaló sin un número de ticket.
+- **Política y FAQs:** los casos de supervisor y de no retornables defectuosos ahora dicen que se pueden escalar.
+  Nueva pregunta: "¿Puedo hablar con una persona?".
+- **Permisos:** en `.claude/settings.json` va en `allow` (decisión tuya: no mueve dinero). En el agente no pide
+  confirmación en la consola. La auditoría del agente guarda solo `categoria` y `numero`: nunca el resumen, lo
+  intentado ni la sugerencia (texto libre), ni el contacto (dato personal).
+
+**Cambio de esquema** (antes `tickets.cliente_id` era `NOT NULL`):
+- `cliente_id` acepta NULL (identidad no verificada).
+- Columnas nuevas:
+  - `identidad_verificada` (0/1, por defecto 1);
+  - `contacto_declarado`;
+  - `handoff` (JSON, con `CHECK json_valid`).
+- Un `CHECK` de coherencia:
+  - verificado ⇒ tiene `cliente_id`;
+  - no verificado ⇒ sin `cliente_id`, sin pedido enlazado y con contacto.
+- **Compatible con el seed sin tocar sus datos.** Los 3 tickets sembrados insertan las mismas 6 columnas de siempre.
+  Las nuevas toman su valor por defecto (verificado, sin contacto ni handoff), y eso cumple el `CHECK`. Solo cambió
+  un comentario de `scripts/seed.py`.
+- **No hay migración:** la base se regenera con `python scripts/seed.py`. `base_datos.verificar()` ahora consulta
+  `tickets.handoff`, así que una base anterior falla con "recréala con scripts/seed.py" en vez de un error confuso.
+- El número `TCK-0004` sale del `id`; no se guarda aparte.
+
+**Alternativas descartadas:**
+- **Escalar "de palabra" (que Claude diga que escaló):** sería una promesa sin respaldo. Eso es lo que prohibía el
+  prompt.
+- **Exigir identidad para escalar:** dejaría sin salida justo a quien no puede verificarse.
+- **Buscar en la base el pedido que declara un cliente no verificado** para "ayudar" a la persona: adjuntaría datos
+  de alguien que no demostró ser el dueño, y la herramienta revelaría si el pedido existe.
+- **Una tabla aparte para escalados:** el ticket ya tenía el estado `escalado` y el pedido. Bastaba con ampliarlo.
+- **Validar el handoff solo en la herramienta:** otro código podría escribir un ticket con un handoff inválido.
+
+**Pruebas (`tests/test_escalado.py`, 219 en total, antes 187):**
+- Ticket verificado: el `cliente_id` sale de la sesión, el pedido queda enlazado y el handoff tiene los 5 campos.
+  También funciona sin pedido.
+- Pedido de otro cliente: `no_encontrado` y ninguna fila nueva.
+- Ticket no verificado: sin verificar y con la sesión bloqueada.
+- **Ningún dato de la base:** se recorren todos los nombres, emails, teléfonos, direcciones, guías, métodos de pago y
+  productos de la base, y ninguno aparece en el ticket. Las claves del handoff son exactamente las esperadas.
+- Sin contacto: validación.
+- No revela si el pedido existe: la respuesta es igual con un pedido real y con uno inventado.
+- Categoría inválida, textos vacíos y campos obligatorios faltantes: validación.
+- `Handoff` se valida también fuera de la herramienta.
+- Límite de 3 por sesión: el 4.º escalado se rechaza y un intento fallido no cuenta.
+- Los tickets del seed no cambian, y la base rechaza tickets incoherentes o con JSON inválido.
+- Consistencia de nombres: definición, ejecutor, `HERRAMIENTAS_EXPUESTAS`, `HERRAMIENTAS_AGENTE`, `allow` y
+  `_SIN_IDENTIDAD`.
+- Pruebas ajustadas:
+  - por MCP, escalar sin verificar escribe `TCK-0004` en la base temporal;
+  - el agente ve 6 herramientas (confirmado con el CLI real, sin costo);
+  - la auditoría de escalar no guarda textos ni contacto.
+
+**Evaluación:** 72/72 = 100 % (meta 90 %; antes 54/57). Los 5 casos nuevos acertaron en los 3 intentos:
+- escalan: "quiero hablar con una persona", "pásame con un supervisor" y Julián sin número de pedido pero con correo;
+- no escalan: dos clientes furiosos con casos que se pueden resolver, que van a `obtener_detalle_pedido` y a
+  `buscar_pedidos`.
+
+El caso 7 (Marta con reembolso), que fallaba en la #46 y la #47, esta vez acertó 3 de 3. Con un solo resultado no se
+sabe si el prompt nuevo lo mejoró o si fue variación entre corridas.
+
+**Límites:**
+- **`andina.db` necesita `python scripts/seed.py`** para tener el esquema nuevo. El seed borra la base, y el hook te
+  pide permiso.
+- El contador de 3 vive en la sesión, como el de verificación (#45): `/nuevo` lo reinicia. Frena el abuso, pero no
+  lo impide.
+- Claude todavía no puede consultar sus tickets ni cerrarlos. Tampoco hay una interfaz para el personal. Los tickets
+  quedan en la base.
+- El contacto declarado no se verifica: puede ser falso o de otra persona. Es solo texto para la persona que atiende.
+
+**Concepto para aprender:**
+- **Una salida sin datos:** se puede atender a alguien no verificado sin mostrarle nada. La herramienta no busca, no
+  adjunta y no confirma; solo anota lo que la persona dijo.
+- **Validar donde se crea el dato:** si la validación vive en el modelo (`Handoff`) y no solo en la puerta, ningún
+  camino nuevo puede saltársela.
+- **Cambio de esquema compatible:** columnas nuevas con un valor por defecto que cumple las restricciones permiten
+  que los datos viejos sigan siendo válidos sin tocarlos.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+- Es interesante notar como agregando la funcionalidad de escalar a un humano, robustece la funcionalidad de la aplicacion. Luego de hacer pruebas ingresando como distintos usuarios y realizando distintas solicitudes, resalto que:
+  - El asistente no se deja llevar por la emocion sugestionada en el mensaje, sigue los reglamentos.
+  - Llamar a un humano puede ser solicitado directamente por el cliente.
+  - Ante problemas que salen de las restricciones y/o validaciones del sistema, sugiere escalar con un humano.
+  - Ante errores 'desconocidos' (como un usuario que no tenga codigo de la factura), ofrece la posibilidad de escalar con un humano.
+- Ademas, se practico el ejercicio de 'refinamiento iterativo', donde tras observar unos resultados no del todo satisfactorios en la respuesta del asistente, se da instrucciones adicionales para mejorar su respuesta.

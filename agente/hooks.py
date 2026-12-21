@@ -36,6 +36,8 @@ CAMPOS_AUDITADOS: dict[str, tuple[str, ...]] = {
     "contar_pedidos_por_estado": ("desde", "hasta"),
     "obtener_detalle_pedido": ("numero",),
     "procesar_reembolso": ("numero", "monto", "motivo"),
+    # Ni resumen, ni intentado, ni sugerencia (texto libre) ni contacto (dato personal): basta con el ticket.
+    "escalar_a_humano": ("categoria", "numero"),
 }
 MAX_MOTIVO = 200
 
