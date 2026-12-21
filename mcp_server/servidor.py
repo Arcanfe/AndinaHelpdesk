@@ -22,7 +22,7 @@ from mcp.shared.exceptions import MCPError
 from asistente import herramientas
 from asistente.sesion import Sesion
 
-logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="[andina-mcp] %(levelname)s %(message)s")
+# El registro se configura en main(), no al importar: el agente importa HERRAMIENTAS_EXPUESTAS de aquí.
 log = logging.getLogger("andina-mcp")
 
 # Lista blanca: solo estas herramientas se publican y se pueden llamar por MCP.
@@ -161,4 +161,5 @@ async def _correr() -> None:
 
 
 def main() -> None:
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="[andina-mcp] %(levelname)s %(message)s")
     asyncio.run(_correr())

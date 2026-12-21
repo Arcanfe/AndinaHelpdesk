@@ -133,6 +133,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 43 | 2026-12-16 | 3 | 🏛️ | Tercera puerta cerrada: deny + hook |
 | 44 | 2026-12-16 | 3 | 🏛️ | Devoluciones en código: plazo, retornables y disponible calculado |
 | 45 | 2026-12-17 | 3 | 🏛️ | Identidad del cliente: verificación y sesión en el código |
+| 46 | 2026-12-21 | 3 | 🏛️ | Agente con el Claude Agent SDK: mínimo privilegio |
 
 ---
 
@@ -2158,3 +2159,107 @@ Resultado: **57/57 = 100 %** (antes 45/45 = 100 %). Se corrió sin `PYTHONIOENCO
 
   - En todos los casos, el chat responde segun se espera, y es interesante ver que siempre pide la validacion de identidad, asi sea por medio del correo para contestar acerca de los pedidos que le competen.
   - Por otro lado, En el ultimo caso, el de la sesion nueva, el sistema lo trata como un intento fallido puesto que no reconoce el correo dentro de los que tiene listados.
+
+---
+
+## 46. 🏛️ Agente con el Claude Agent SDK: mínimo privilegio
+
+**Contexto:** la decisión de la Fase 3 (#42) es un agente nuevo con el **Claude Agent SDK**, conectado al servidor
+MCP `andina`, y conservar `chat.py` como referencia. La etapa 3.4 se partió en dos: **3.4a**, el agente básico (esta
+entrada), y **3.4b**, sus hooks `PreToolUse` y `PostToolUse`.
+
+**Lo que trae el SDK por defecto:** el SDK no es "la API con herramientas": arranca un **Claude Code completo** (un
+`claude.exe` incluido en el paquete) y habla con él. Con las opciones por defecto, el agente vería **34
+herramientas: 29 integradas** (`Bash`, `PowerShell`, `Read`, `Write`, `Edit`, `WebFetch`, `WebSearch`, `Task`,
+`Skill`, `Cron*`, `NotebookEdit`…) **y las 5 de andina**. Además cargaría `~/.claude`, el `.claude/` y el
+`CLAUDE.md` del proyecto, los MCP del usuario, skills, subagentes y memoria automática. Para un agente que habla con
+**clientes**, eso es una terminal y un disco duro a un mensaje de distancia. Sería otra vez la tercera puerta (#35),
+y peor: la abriría un desconocido.
+
+**Decisión / Cambio:** `agente/configuracion.py`, `crear_opciones()`. Cada opción quita algo:
+
+| Opción | Qué quita | Por qué |
+|---|---|---|
+| `tools=[]` | Las 29 integradas | Lista vacía = ninguna (confirmado en el código del SDK: la documentación web no lo decía) |
+| `mcp_servers={"andina": …}` + `strict_mcp_config=True` | `.mcp.json` del proyecto, MCP del usuario, plugins, conectores de claude.ai | Solo el servidor que se le da, y desde un solo lugar |
+| `setting_sources=[]` | `~/.claude/settings.json`, `.claude/settings*.json`, `CLAUDE.md` | Sin `"project"` no se carga `CLAUDE.md`; las configuraciones del proyecto además pueden correr hooks |
+| `skills=[]`, `agents={}` | El listado de skills y subagentes propios | Sin `Skill` ni `Agent` no los podría usar, pero no deben estar en su contexto |
+| `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | La memoria automática | Una conversación de un cliente no debe dejar rastro para la siguiente |
+| `cwd` = carpeta temporal vacía fuera del proyecto | Encontrar `CLAUDE.md`, `.claude/` o `docs/` subiendo carpetas | Segunda capa, por si `setting_sources` cambiara |
+| `allowed_tools` = las 5 de andina | — (auto-aprueba) | En el agente no hay nadie de la tienda aprobando llamadas. **`allowed_tools` no restringe**: solo evita la pregunta de permiso |
+| `permission_mode="default"` | — | Nunca `bypassPermissions`: aprobaría cualquier herramienta |
+| `system_prompt=prompt_sistema()` | El prompt de Claude Code | Prompt propio, de una sola fuente |
+| `model=config.ANTHROPIC_MODEL`, `effort="low"`, `max_turns=10` | — | Igual que el chat: Haiku, rápido y barato, sin bucles |
+
+- **El servidor es el de `.mcp.json`:** `servidor_andina()` lee esa entrada y expande `${ANDINA_PYTHON:-python}`
+  como Claude Code. Sin la variable, usa el Python que corre el agente. El SDK no acepta `cwd` para un servidor
+  stdio, así que se pasa `PYTHONPATH` con la raíz del proyecto.
+- **Comprobación al arrancar.** `inspeccionar()` arranca el CLI con la misma configuración, pero con una **llave
+  inválida**. El CLI anuncia sus herramientas en el mensaje `init` **antes** de llamar a la API, y la llamada falla
+  por la llave: se obtiene la lista real **sin costo**. `comprobar_herramientas()` exige **exactamente** las 5,
+  `andina` conectado y ningún otro servidor. Si no, `ConfiguracionInsegura` y el agente no atiende. La misma
+  comprobación se repite con el `init` de cada turno, antes de mostrar la respuesta. Tarda unos 15 s.
+- **Control negativo con el CLI real:** con `tools=["Bash"]`, el arranque se detiene con "ve herramientas que no
+  debería: Bash"; sin `tools`, la lista de sobrantes son las 29 integradas.
+- **Prompt de una sola fuente:** `SISTEMA` y `prompt_sistema()` pasaron de `asistente/chat.py` a
+  `asistente/prompt.py`. El chat, la evaluación y el agente lo importan. Una prueba busca la primera línea del
+  prompt en todos los `.py` y exige que aparezca en uno solo.
+- **Confirmación del reembolso** (decisión de #42), en el prompt compartido: antes de `procesar_reembolso`, resumir
+  pedido, monto y motivo y esperar una confirmación explícita en el siguiente mensaje.
+- **`/nuevo` reconecta el cliente del SDK:** eso arranca **otro proceso** del servidor MCP, o sea, una `Sesion` nueva
+  (identidad y contador de intentos, #45).
+- **Arreglo de paso en `mcp_server/servidor.py`:** su `logging.basicConfig` se ejecutaba al **importar** el módulo, y
+  el agente lo importa para leer `HERRAMIENTAS_EXPUESTAS`. Los avisos del SDK salían con el formato `[andina-mcp]`.
+  Se movió a `main()`: configurar el registro es cosa de quien arranca el programa, no de quien lo importa.
+
+**Comparación `chat.py` vs. agente:**
+
+| | `chat.py` (Fase 0, referencia) | `python -m agente` (3.4a) |
+|---|---|---|
+| Quién hace el bucle de herramientas | El código del proyecto (`AsistenteHelpdesk.enviar`, a mano) | El CLI de Claude Code, dentro del SDK |
+| Cómo llega a las herramientas | Llama a `herramientas.ejecutar()` directamente, en el mismo proceso | Por el **servidor MCP** `andina` (stdio, otro proceso), la misma puerta que Claude Code |
+| Sesión de identidad | Un objeto `Sesion` en memoria por conversación | La `Sesion` del proceso del MCP; una conversación = un proceso |
+| Qué puede hacer además | Nada: solo existen las herramientas de `DEFINICIONES` | Todo lo de Claude Code, **salvo que se quite**: la configuración es lo que lo limita |
+| Riesgo por defecto | Bajo (lista blanca implícita) | Alto (29 integradas, configuraciones, memoria) → mínimo privilegio explícito y comprobado |
+| Arranque | Inmediato | Unos 15 s de comprobación + arranque del CLI y del MCP |
+| Dónde se puede intervenir | En el bucle propio (callbacks `al_usar_herramienta`) | Hooks del SDK (`PreToolUse`, `PostToolUse`), en la 3.4b |
+| Dependencias | `anthropic` | `claude-agent-sdk` (trae el CLI de Claude Code) + `mcp` |
+| Para qué sirve hoy | Entender el bucle por dentro; la evaluación de selección | El agente de la Fase 3: sesiones, escalado y hooks se construyen aquí |
+
+**Alternativas descartadas:**
+- *Solo `allowed_tools` con las 5:* parece restringir y no lo hace. Las otras 29 siguen visibles y solo pasan a
+  pedir permiso. Es el error más fácil de cometer con el SDK.
+- *`disallowed_tools` con la lista de integradas:* lista negra. Una herramienta nueva en otra versión del CLI quedaría
+  permitida. `tools=[]` es lista blanca, y la comprobación al arrancar avisa si algo cambia.
+- *Comprobar solo con `get_mcp_status()`:* sin costo y sin esperar, pero solo ve las herramientas de MCP, no las
+  integradas.
+- *Comprobar con el primer mensaje real del cliente:* la lista llegaría cuando el modelo ya está respondiendo.
+- *Copiar el prompt en el agente:* dos textos que con el tiempo dirían cosas distintas.
+
+**Evaluación** (cambió el prompt compartido): **56/57 = 98,2 %** (meta 90 %; antes 57/57). Único fallo: 1 de 3
+intentos del caso "Quiero un reembolso del PED-0008, mi correo es marta.salazar@…", que pidió "el número de uno de
+tus pedidos" en vez de verificar. Parece que leyó el pedido del reembolso como algo distinto de "uno de sus
+pedidos". Queda en observación; no se cambió nada por un solo intento.
+
+**Límites:**
+- **La confirmación del reembolso es solo de prompt.** Contradice a medias la regla de #9 ("reglas en código"), y es
+  consciente: un hook `PreToolUse` en la 3.4b puede exigirla en código.
+- **La comprobación al arrancar usa una llamada con llave inválida:** no cuesta, pero necesita red. Sin red, el
+  agente igual no podría atender.
+- **El `init` sigue mostrando skills y subagentes integrados** del CLI (`skills=[]` los oculta al modelo, pero no del
+  listado). Sin las herramientas `Skill` ni `Agent` no se pueden usar. La comprobación mira las herramientas, que es
+  lo que el modelo puede ejecutar.
+- Las pruebas de `pytest` revisan la configuración sin arrancar el CLI ni llamar a la API. El CLI real se comprueba
+  al arrancar el agente y en el control negativo de arriba.
+
+**Concepto para aprender:**
+- **Mínimo privilegio se configura y se comprueba.** No basta con no pedirle a la herramienta que use la terminal:
+  hay que quitársela, y verificar al arrancar que de verdad no la tiene.
+- **Lista blanca vs. lista negra:** `tools=[]` + las 5 permitidas sobrevive a versiones nuevas; una lista de
+  prohibidas no.
+- **Permitir ≠ disponer:** `allowed_tools` decide qué se aprueba sin preguntar; `tools` y `strict_mcp_config` deciden
+  qué existe.
+- **Importar no debe tener efectos:** un módulo que configura el registro al importarse le cambia el comportamiento a
+  quien solo quería leer una constante.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

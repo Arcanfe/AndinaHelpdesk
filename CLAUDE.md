@@ -11,12 +11,14 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Python 3.14. Dependencias en `requirements.txt` → `pip install -r requirements.txt`
 - Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba)
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
+- Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/salir`). Usa la API (cuesta).
+  Al arrancar comprueba, sin costo, que solo ve las 5 herramientas de `andina` (~15 s); si ve otras, no arranca.
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
   sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP, los resources o el hook.
 - Evaluación de selección de herramientas: `python evals/seleccion_herramientas.py [--repeticiones N]`.
   ⚠️ **Llama a la API de Claude y cuesta** (necesita `ANTHROPIC_API_KEY`; ~45 llamadas a Haiku con 3 repeticiones).
-  No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA`) o las descripciones
+  No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA` en `asistente/prompt.py`) o las descripciones
   de las herramientas.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
@@ -54,8 +56,12 @@ scripts/
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
   sesion.py       # Sesion: cliente verificado e intentos fallidos (una por conversación o por proceso MCP)
+  prompt.py       # SISTEMA y prompt_sistema(): el prompt, una sola fuente para el chat y el agente
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz);
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
+agente/           # Agente con el Claude Agent SDK (python -m agente); se conecta al MCP andina
+  configuracion.py # crear_opciones(): mínimo privilegio; comprobar_herramientas() e inspeccionar() al arrancar
+  consola.py      # Chat de consola del agente
 mcp_server/
   __main__.py     # Entrada: python -m mcp_server
   servidor.py     # Servidor MCP (stdio): publica herramientas de DEFINICIONES y ejecuta con herramientas.ejecutar();
@@ -73,6 +79,7 @@ tests/
   test_hook_andina.py      # Hook proteger_andina: deny / ask / pasa, con el JSON de Claude Code; deny y hook en settings
   test_identidad.py        # Verificación, mensajes sin pistas, bloqueo, las dos Ana Gómez, identidad_requerida
   test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
+  test_agente_configuracion.py # Agente: solo las 5 de andina, sin configuraciones, modelo, prompt de una sola fuente
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 15 casos: ¿Claude elige la herramienta correcta? Usa la API (cuesta); no es pytest
@@ -135,7 +142,7 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.3 terminadas; la 3.4 empieza cuando el usuario lo indique. Las fases
+**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.3 y 3.4a terminadas; la 3.4b empieza cuando el usuario lo indique. Las fases
 siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
@@ -157,7 +164,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | 3.1 | Tercera puerta: permiso `deny` y hook en Claude Code para que no se escriba en `andina.db` desde la terminal (hook también para PowerShell) | ✅ Terminada |
 | 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_sin_supervisor` y `estado_reembolso` calculado en el detalle del pedido | ✅ Terminada |
 | 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ✅ Terminada |
-| 3.4 | Agente con el Claude Agent SDK que se conecta al servidor MCP `andina`, con hooks `PreToolUse` y `PostToolUse` | ⏳ |
+| 3.4a | Agente básico con el Claude Agent SDK que se conecta al servidor MCP `andina` por stdio, con mínimo privilegio (solo sus 5 herramientas, sin configuraciones del proyecto ni del usuario), sin hooks | ✅ Terminada |
+| 3.4b | Hooks `PreToolUse` y `PostToolUse` en el agente | ⏳ |
 | 3.5 | Escalado y handoff en JSON | ⏳ |
 | 3.6 | Sesiones | ⏳ |
 | 3.7 | Evaluación de 20 casos (meta: 80 % resueltos en el primer contacto) | ⏳ |
@@ -194,13 +202,19 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
   reembolso cambia en el código, se actualiza también `politica_reembolsos.md`: el texto describe, el código decide.
 - Fase 3: el agente nuevo se construye con el **Claude Agent SDK** y se conecta al servidor MCP `andina`.
   `chat.py` (y `asistente/chat.py`) se **conserva como referencia**: no se borra ni se reemplaza.
-- Reembolsos: Claude **debe confirmar con el cliente** antes de procesar un reembolso.
+- Reembolsos: Claude **debe confirmar con el cliente** antes de procesar un reembolso: resume pedido, monto y motivo
+  y espera una confirmación explícita. Por ahora está **solo en el prompt** (compartido); se reforzará con hooks (3.4b).
 - Reembolsos: un reembolso **no cambia el estado del pedido**. `estado_reembolso` (`ninguno`, `parcial`, `total`)
   se **calcula** a partir de la tabla `reembolsos` y **no se guarda** en la base.
   `estado_reembolso` compara lo reembolsado con el **total del pedido**, no con el máximo reembolsable.
 - Reembolsos (simplificación, etapa 3.2): un producto **no retornable** no se reembolsa por este canal, **aunque
   llegue defectuoso**. El caso real (reparar o reembolsar un personalizado dañado) se deberá escalar (etapa 3.5).
 - Reembolsos: un pedido `entregado` sin `fecha_entrega` se bloquea, porque no se puede verificar el plazo.
+- Agente (3.4a): **mínimo privilegio**. Solo el servidor MCP `andina` (`strict_mcp_config`) y sus 5 herramientas
+  (`tools=[]`, ninguna integrada); sin configuraciones de archivos (`setting_sources=[]`, sin skills, subagentes ni
+  memoria automática); trabaja en una carpeta temporal fuera del proyecto; modelo desde `config`. Si al arrancar ve
+  otras herramientas, no atiende (`ConfiguracionInsegura`).
+- Prompt: **una sola fuente**, `asistente/prompt.py`, para el chat y el agente.
 - Identidad: se verifica con **email + número de uno de sus pedidos**; nunca solo con el nombre (hay homónimos).
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.

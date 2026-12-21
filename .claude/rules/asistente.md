@@ -10,7 +10,9 @@ paths:
 - Claude (vía API) decide qué herramienta usar según lo que escribe el cliente; la app ejecuta la función
   y le devuelve el resultado en JSON.
 - Bucle de herramientas manual con `client.messages.create`; el historial guarda `response.content` completo.
-- El prompt de sistema está en `asistente/chat.py` (`SISTEMA`): no inventar datos, responder en español, montos en COP.
+- El prompt de sistema está en `asistente/prompt.py` (`SISTEMA`, `prompt_sistema()`): una sola fuente para el chat y el
+  agente (`agente/`). No copiarlo en otro archivo (lo revisa `tests/test_agente_configuracion.py`). Incluye: no inventar
+  datos, responder en español, montos en COP, verificar identidad y confirmar el reembolso antes de procesarlo.
 - **Herramientas:** cada una tiene su definición en `DEFINICIONES` (nombre, descripción, `input_schema`)
   y su ejecutor en `_EJECUTORES`, ambos en `asistente/herramientas.py`.
 - **Nombres de herramientas:** solo letras (sin tildes ni ñ), números, guion (`-`) y guion bajo (`_`).
