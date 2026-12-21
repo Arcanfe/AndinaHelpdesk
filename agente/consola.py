@@ -13,6 +13,7 @@ import asyncio
 import json
 import sys
 from dataclasses import dataclass, field
+from typing import Callable
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -57,11 +58,33 @@ async def leer(texto: str) -> str:
     return (await asyncio.to_thread(input, texto)).strip()
 
 
-async def responder(cliente: ClaudeSDKClient, conversacion: Conversacion, mensaje: str) -> None:
-    """Envía un mensaje del cliente y muestra la respuesta. Vuelve a comprobar las herramientas en cada turno."""
+@dataclass
+class Respuesta:
+    """Lo que contestó el agente en un turno."""
+
+    texto: str
+    es_error: bool = False
+    costo_usd: float = 0.0  # Acumulado de la conversación, según el SDK
+
+
+def mostrar_herramienta(nombre: str, entrada: dict) -> None:
+    print(f"  [herramienta] {nombre}({json.dumps(entrada, ensure_ascii=False)})")
+
+
+async def enviar(
+    cliente: ClaudeSDKClient,
+    conversacion: Conversacion,
+    mensaje: str,
+    al_usar_herramienta: Callable[[str, dict], None] = mostrar_herramienta,
+) -> Respuesta:
+    """Envía un mensaje y espera la respuesta completa. La usan la consola y `evals/conversaciones.py`.
+
+    Vuelve a comprobar las herramientas en cada turno.
+    """
     conversacion.mensajes.append(mensaje)  # Antes de enviarlo: lo lee el hook de reverificación
     await cliente.query(mensaje)
     textos: list[str] = []
+    respuesta = Respuesta("")
     async for m in cliente.receive_response():
         if isinstance(m, SystemMessage) and m.subtype == "init":
             # Llega antes de que el modelo responda: si algo cambió, se corta aquí.
@@ -69,14 +92,23 @@ async def responder(cliente: ClaudeSDKClient, conversacion: Conversacion, mensaj
         elif isinstance(m, AssistantMessage):
             for bloque in m.content:
                 if isinstance(bloque, ToolUseBlock):
-                    print(f"  [herramienta] {bloque.name}({json.dumps(bloque.input, ensure_ascii=False)})")
+                    al_usar_herramienta(bloque.name, bloque.input)
                 elif isinstance(bloque, TextBlock) and bloque.text.strip():
                     textos.append(bloque.text.strip())
         elif isinstance(m, ResultMessage):
             conversacion.session_id = m.session_id  # En una bifurcación, el id nuevo
+            respuesta.costo_usd = m.total_cost_usd or respuesta.costo_usd
             if m.is_error:
+                respuesta.es_error = True
                 textos.append(f"(Error: {m.result or m.subtype})")
-    print(f"Asistente: {' '.join(textos) or '(Sin respuesta.)'}\n")
+    respuesta.texto = " ".join(textos) or "(Sin respuesta.)"
+    return respuesta
+
+
+async def responder(cliente: ClaudeSDKClient, conversacion: Conversacion, mensaje: str) -> None:
+    """Envía un mensaje del cliente y muestra la respuesta."""
+    respuesta = await enviar(cliente, conversacion, mensaje)
+    print(f"Asistente: {respuesta.texto}\n")
 
 
 def historial_existe(session_id: str) -> bool:

@@ -29,6 +29,6 @@ Hablas directamente con los clientes: les ayudas a consultar sus pedidos y a res
 - Después de escalar, dale al cliente el número de ticket y no vuelvas a intentar la acción que estaba bloqueada. No prometas tiempos de respuesta. Nunca digas que escalaste un caso si escalar_a_humano no devolvió un número de ticket."""
 
 
-def prompt_sistema() -> str:
-    """El prompt de sistema completo que recibe Claude: SISTEMA + la fecha de hoy."""
-    return f"{SISTEMA}\n\nFecha de hoy: {date.today().isoformat()}."
+def prompt_sistema(hoy: date | None = None) -> str:
+    """El prompt de sistema completo que recibe Claude: SISTEMA + la fecha de hoy (`hoy` la fija en la evaluación)."""
+    return f"{SISTEMA}\n\nFecha de hoy: {(hoy or date.today()).isoformat()}."
