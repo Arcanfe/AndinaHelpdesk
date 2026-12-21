@@ -185,6 +185,16 @@ class IdentidadRequerida(ErrorHerramienta):
     tipo = "identidad_requerida"
 
 
+class VerificacionFallida(ErrorHerramienta):
+    """verificar_identidad no aceptó los datos, o la verificación ya está bloqueada en la sesión.
+
+    Un solo tipo para los dos casos: Claude debe pedirle al cliente que revise sus datos, o informar el bloqueo;
+    nunca reintentar con los mismos datos.
+    """
+
+    tipo = "verificacion_fallida"
+
+
 MENSAJE_IDENTIDAD_REQUERIDA = (
     "Primero hay que verificar la identidad del cliente: pídele el email con el que compró y el número de uno de "
     "sus pedidos (ej. PED-0001), y usa verificar_identidad."
@@ -292,19 +302,20 @@ def _es_del_tipo(valor: Any, tipo: str) -> bool:
 
 def _verificar_identidad(sesion: Sesion, email: str, numero_pedido: str) -> dict:
     if sesion.bloqueada:
-        raise ReglaBloqueada(MENSAJE_VERIFICACION_BLOQUEADA)
+        raise VerificacionFallida(MENSAJE_VERIFICACION_BLOQUEADA)
     pedido = obtener_pedido(numero_pedido, repositorio=_repo_pedidos)
     if pedido is None or pedido.cliente.email.strip().lower() != email.strip().lower():
         # Mismo mensaje si el pedido no existe, si es de otro cliente o si el email no es: no da pistas.
         # Un fallo no borra una identidad ya verificada.
         sesion.intentos_fallidos += 1
         if sesion.bloqueada:
-            raise ErrorHerramienta(f"Los datos no coinciden. {MENSAJE_VERIFICACION_BLOQUEADA}")
+            raise VerificacionFallida(f"Los datos no coinciden. {MENSAJE_VERIFICACION_BLOQUEADA}")
         restantes = MAX_INTENTOS_VERIFICACION - sesion.intentos_fallidos
-        raise ErrorHerramienta(MENSAJE_DATOS_NO_COINCIDEN.format(restantes=restantes))
+        raise VerificacionFallida(MENSAJE_DATOS_NO_COINCIDEN.format(restantes=restantes))
+    # Un éxito NO reinicia intentos_fallidos: los fallos cuentan para toda la sesión. Si se reiniciaran, verificarse
+    # con datos propios entre intento e intento permitiría probar datos ajenos sin fin (bitácora #45).
     sesion.cliente_id = pedido.cliente.id
     sesion.nombre = pedido.cliente.nombre
-    sesion.intentos_fallidos = 0
     return {
         "verificado": True,
         "nombre": pedido.cliente.nombre,

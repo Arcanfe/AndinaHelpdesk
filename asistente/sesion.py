@@ -22,5 +22,5 @@ class Sesion:
 
     @property
     def bloqueada(self) -> bool:
-        """Tras MAX_INTENTOS_VERIFICACION fallos, la verificación ya no se acepta en esta sesión."""
+        """Tras MAX_INTENTOS_VERIFICACION fallos en toda la sesión (no se reinician), la verificación se bloquea."""
         return self.intentos_fallidos >= MAX_INTENTOS_VERIFICACION

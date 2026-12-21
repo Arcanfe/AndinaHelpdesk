@@ -2011,10 +2011,12 @@ nombre ni siquiera identificaba a una persona. Era el pendiente de seguridad de 
 
 1. **Herramienta `verificar_identidad(email, numero_pedido)`.** Busca el pedido y compara el email de su dueño (sin
    mayúsculas ni espacios). Si coincide, el **código** guarda `cliente_id` y `nombre` en la sesión y responde con el
-   nombre. Si no, responde `validacion`: "Los datos no coinciden. Pide al cliente que revise su email y el número
-   de pedido. Intentos restantes: N." El mensaje es **el mismo** si el email no existe, si el pedido no existe o si
-   el pedido es de otro cliente. Al tercer fallo la verificación queda bloqueada en esa sesión (`regla_negocio`,
-   aunque después lleguen los datos correctos). Faltar un dato es un error de esquema y no cuenta como intento.
+   nombre. Si no, responde `verificacion_fallida`: "Los datos no coinciden. Pide al cliente que revise su email y
+   el número de pedido. Intentos restantes: N." El mensaje es **el mismo** si el email no existe, si el pedido no
+   existe o si el pedido es de otro cliente. Al tercer fallo **de la sesión** la verificación queda bloqueada
+   (mismo tipo `verificacion_fallida`, aunque después lleguen los datos correctos). Los fallos **no se reinician**
+   con una verificación correcta (ver "Corrección" más abajo). Faltar un dato es un error de esquema y no cuenta
+   como intento.
 2. **La sesión vive en el código** (`asistente/sesion.py`): `Sesion(cliente_id, nombre, intentos_fallidos)`.
    - `ejecutar(nombre, entrada, sesion)`: la sesión es un parámetro **obligatorio**, sin valor por defecto.
    - **Chat:** `AsistenteHelpdesk` crea una por conversación; `/nuevo` crea otra.
@@ -2056,7 +2058,7 @@ nombre ni siquiera identificaba a una persona. Era el pendiente de seguridad de 
   herramientas separadas, con su propia verificación.
 - *Dejar `texto` como filtro opcional:* con el cliente ya fijado sobraba, y su descripción hablaba de nombres y emails.
 
-**Pruebas:** 117 en verde (las de reglas ahora actúan como el dueño de cada pedido, con `sesion_de()`, que verifica
+**Pruebas:** 117 en verde; 119 después de la corrección de más abajo (las de reglas ahora actúan como el dueño de cada pedido, con `sesion_de()`, que verifica
 con la herramienta real). Nuevas: verificación correcta e incorrecta, un único mensaje para todos los fallos y sin
 pistas, bloqueo tras 3 intentos (y que una sesión nueva no hereda el bloqueo), las dos Ana Gómez aisladas,
 `no_encontrado` para el pedido ajeno igual que para uno inexistente, reembolso sin verificar →
@@ -2082,6 +2084,27 @@ Resultado: **57/57 = 100 %** (antes 45/45 = 100 %). Se corrió sin `PYTHONIOENCO
 - **Las pruebas existentes no se podían dejar igual:** todas llamaban a las herramientas sin sesión. Se resolvió
   con un ayudante que verifica de verdad (`sesion_de()`), en vez de fabricar una sesión con `cliente_id` a mano: así
   las pruebas de reglas también pasan por la puerta de identidad.
+
+**Corrección: el contador de intentos se reiniciaba (fuerza bruta intercalada).**
+- **El agujero:** la primera versión ponía `intentos_fallidos = 0` después de cada verificación correcta. Parecía
+  razonable ("ya se identificó, empieza de cero"), pero abría un ataque: un cliente con datos propios válidos podía
+  probar 2 combinaciones ajenas, verificarse con las suyas (contador a 0), probar 2 más, y así sin fin. En la
+  revisión de la etapa se vio que bastaban 10 fallos sin ningún bloqueo. El límite de 3 intentos no limitaba nada
+  para quien ya tenía una cuenta.
+- **Cómo se encontró:** revisando el código con la pregunta "¿qué cambia el contador además de un fallo?", no
+  corriendo las pruebas, que estaban en verde.
+- **Por qué la prueba original no lo detectaba:** `test_bloqueo_tras_3_intentos_fallidos` hacía 3 fallos
+  **seguidos**. Nunca había un éxito en medio, así que el camino que reiniciaba el contador no se ejecutaba. La
+  prueba comprobaba el caso de alguien que se equivoca, no el de alguien que ataca. Una prueba solo cubre las
+  secuencias que alguien imaginó.
+- **Arreglo:** un éxito ya no toca `intentos_fallidos`: los fallos cuentan para toda la sesión. Prueba nueva con el
+  ataque: 2 fallos → verificación correcta → 2 fallos más → la sesión queda bloqueada, incluso para los datos propios.
+  **Control negativo:** con el reinicio puesto de nuevo (solo en memoria, con un plugin de pytest fuera del
+  proyecto), la prueba nueva falla y la de bloqueo original sigue pasando, que es justo lo que explica el agujero.
+- **Un solo tipo de error para la verificación:** antes, "no coinciden" era `validacion` y "bloqueada" era
+  `regla_negocio`. Dos tipos para la misma herramienta y el mismo motivo confundían: `validacion` sugiere "corrige
+  el dato y reintenta", y `regla_negocio` dispara en el chat el aviso de regla bloqueada de los reembolsos. Ahora
+  hay una clase propia, `VerificacionFallida` (`verificacion_fallida`, no reintentable), para los dos casos.
 
 **Límites (aceptados por ahora):**
 - **Email + número de pedido no es autenticación real:** son datos que se conocen y se pueden compartir o filtrar

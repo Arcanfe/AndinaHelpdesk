@@ -48,7 +48,8 @@ def test_el_email_no_distingue_mayusculas_ni_espacios():
 def test_verificacion_incorrecta_no_guarda_nada(datos):
     sesion = Sesion()
     error = fallar_verificacion(sesion, datos)
-    assert error["tipo"] == "validacion"
+    assert error["tipo"] == "verificacion_fallida"
+    assert error["reintentable"] is False
     assert error["mensaje"].startswith("Los datos no coinciden.")
     assert sesion.cliente_id is None
     assert sesion.intentos_fallidos == 1
@@ -88,7 +89,8 @@ def test_bloqueo_tras_3_intentos_fallidos():
 
     # Con los datos correctos ya no se acepta en esta sesión.
     error = ejecutar_error("verificar_identidad", ANA_1, sesion)
-    assert error["tipo"] == "regla_negocio"
+    assert error["tipo"] == "verificacion_fallida"
+    assert error["reintentable"] is False
     assert "bloqueada" in error["mensaje"]
     assert sesion.cliente_id is None
 
@@ -96,6 +98,34 @@ def test_bloqueo_tras_3_intentos_fallidos():
     error = ejecutar_error("buscar_pedidos", {}, sesion)
     assert error["tipo"] == "identidad_requerida"
     assert "bloqueada" in error["mensaje"]
+
+
+def test_todos_los_fallos_de_verificacion_tienen_el_mismo_tipo():
+    # Datos que no coinciden, el fallo que bloquea y un intento ya bloqueado: un solo tipo, no reintentable.
+    sesion = Sesion()
+    malo = DATOS_QUE_NO_COINCIDEN["email de otro cliente"]
+    errores = [fallar_verificacion(sesion, malo) for _ in range(MAX_INTENTOS_VERIFICACION)]
+    errores.append(ejecutar_error("verificar_identidad", ANA_1, sesion))
+    assert {(e["tipo"], e["reintentable"]) for e in errores} == {("verificacion_fallida", False)}
+
+
+def test_verificarse_con_datos_propios_no_reinicia_el_contador():
+    # Ataque: intercalar verificaciones correctas (con datos propios) entre intentos con datos ajenos.
+    # Si un éxito reiniciara el contador, se podrían probar datos ajenos sin fin.
+    sesion = Sesion()
+    ajeno = {"email": "carlos.ruiz@example.com", "numero_pedido": "PED-0001"}
+    fallar_verificacion(sesion, ajeno)
+    fallar_verificacion(sesion, ajeno)
+    assert ejecutar_ok("verificar_identidad", ANA_1, sesion)["verificado"] is True
+    assert sesion.intentos_fallidos == 2
+
+    assert "bloqueada" in fallar_verificacion(sesion, ajeno)["mensaje"]  # 3.er fallo de la sesión
+    assert sesion.bloqueada
+    error = fallar_verificacion(sesion, ajeno)  # 4.º intento: ya ni se evalúa
+    assert error["tipo"] == "verificacion_fallida"
+    assert "bloqueada" in error["mensaje"]
+    # Tampoco con los datos propios: la verificación quedó bloqueada para toda la sesión.
+    assert "bloqueada" in ejecutar_error("verificar_identidad", ANA_1, sesion)["mensaje"]
 
 
 def test_una_sesion_nueva_no_esta_bloqueada():

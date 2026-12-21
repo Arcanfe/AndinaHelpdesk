@@ -25,6 +25,7 @@ paths:
   | `ErrorHerramienta` | `validacion` | no | Dato mal escrito o faltante, argumento desconocido, herramienta inexistente |
   | `PedidoNoEncontrado` | `no_encontrado` | no | El pedido no existe **o es de otro cliente** (mismo mensaje) |
   | `IdentidadRequerida` | `identidad_requerida` | no | La sesión no tiene cliente verificado; el mensaje dice qué datos pedir |
+  | `VerificacionFallida` | `verificacion_fallida` | no | `verificar_identidad`: datos que no coinciden, el fallo que bloquea y todo intento ya bloqueado (un solo tipo) |
   | `ReglaBloqueada` | `regla_negocio` | no | Una regla de negocio impide la operación |
   | `ErrorTransitorio` | `transitorio` | **sí** | La base de datos no está disponible |
   | `ErrorInterno` | `interno` | no | Cualquier otra excepción: un error de programación de la app |
@@ -54,6 +55,8 @@ paths:
   La comprobación es central, en `ejecutar()`: una herramienta nueva queda protegida sin hacer nada.
 - Ningún `input_schema` recibe `cliente_id`. Los pedidos se obtienen con `_pedidos_del_cliente` /
   `_pedido_del_cliente`, nunca con `consultar_pedidos` / `obtener_pedido` directo en un ejecutor.
+- Los fallos de verificación cuentan para **toda la sesión**: una verificación correcta **no** reinicia
+  `intentos_fallidos` (si lo hiciera, intercalar verificaciones propias permitiría fuerza bruta).
 - Sin modo administrador ni token de superacceso: el acceso del personal, si se necesita, irá en herramientas aparte.
 
 ## Reembolsos: `procesar_reembolso(numero, monto, motivo)`
