@@ -449,7 +449,7 @@ async def correr_caso(numero: int, caso: Caso, api: anthropic.AsyncAnthropic) ->
     with tempfile.TemporaryDirectory(prefix="andina-eval-", ignore_cleanup_errors=True) as carpeta:
         ruta_bd = Path(carpeta) / "caso.db"
         with contextlib.redirect_stdout(io.StringIO()):  # sembrar() imprime un resumen
-            sembrar(ruta_bd)
+            sembrar(ruta_bd, hoy=HOY_PRUEBAS)
         antes = {t: _ultimo_id(ruta_bd, t) for t in ("reembolsos", "tickets")}
         auditoria = Auditoria(Path(carpeta) / "auditoria.log")
 

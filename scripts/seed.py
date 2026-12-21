@@ -4,12 +4,16 @@ Uso:  python scripts/seed.py
 
 ATENCIÓN: borra todo lo que haya en la base (incluidos los reembolsos hechos desde el chat)
 y la deja en su estado inicial. Es solo para datos de prueba.
+
+Las fechas son relativas a "hoy" (etapa 4.0, bitácora #54): están escritas para FECHA_REFERENCIA y sembrar() las
+desplaza todas los mismos días que separan "hoy" de esa referencia. Así los plazos y retrasos no envejecen.
 """
 
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import date, datetime
+from dataclasses import fields, replace
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -28,6 +32,10 @@ from pedidos import (  # noqa: E402
 )
 
 TABLAS = ("tickets", "reembolsos", "items_pedido", "pedidos", "productos", "clientes")  # De hijas a padres
+
+# "Hoy" para el que están escritas todas las fechas de este archivo y de pedidos/repositorio.py. Es la misma fecha de
+# las pruebas (HOY_PRUEBAS): sembrar con hoy=FECHA_REFERENCIA deja los datos exactamente como están escritos.
+FECHA_REFERENCIA = date(2026, 12, 16)
 
 # --- Casos difíciles ----------------------------------------------------------
 # PED-0001 a PED-0005 vienen de los datos en memoria. PED-0002 ya cubre "enviado con entrega vencida".
@@ -122,15 +130,35 @@ REEMBOLSOS = [
 # (cliente_id, pedido, categoría, estado, descripción, fecha). Las columnas de la etapa 3.5 (identidad_verificada,
 # contacto_declarado, handoff) toman su valor por defecto: tickets de clientes verificados, sin handoff.
 TICKETS = [
-    (2, "PED-0002", "envio", "abierto", "El monitor no ha llegado y la fecha estimada ya pasó.", "2026-12-08"),
-    (2, "PED-0005", "reembolso", "escalado", "Pide 1.500.000 por una silla dañada; supera el límite.", "2026-12-02"),
-    (6, "PED-0008", "reembolso", "resuelto", "Tableta con pantalla rota; se reembolsaron 500.000.", "2026-11-22"),
+    (2, "PED-0002", "envio", "abierto", "El monitor no ha llegado y la fecha estimada ya pasó.", date(2026, 12, 8)),
+    (
+        2, "PED-0005", "reembolso", "escalado", "Pide 1.500.000 por una silla dañada; supera el límite.",
+        date(2026, 12, 2),
+    ),
+    (6, "PED-0008", "reembolso", "resuelto", "Tableta con pantalla rota; se reembolsaron 500.000.", date(2026, 11, 22)),
 ]
 
 
-def sembrar(ruta: Path) -> None:
-    """Borra el contenido de la base y la vuelve a crear con los datos de prueba."""
-    pedidos = PEDIDOS_EN_MEMORIA + PEDIDOS_DIFICILES
+def _desplazar(objeto, delta: timedelta):
+    """Copia del dataclass con cada campo date o datetime movido `delta` días (datetime es subclase de date).
+
+    Es genérico a propósito: si un modelo gana un campo de fecha, también se desplaza sin tocar este archivo.
+    """
+    cambios = {f.name: valor + delta for f in fields(objeto) if isinstance(valor := getattr(objeto, f.name), date)}
+    return replace(objeto, **cambios)
+
+
+def sembrar(ruta: Path, *, hoy: date | None = None) -> None:
+    """Borra el contenido de la base y la vuelve a crear con los datos de prueba.
+
+    `hoy`: día al que se ajustan las fechas (por defecto, la fecha real). Las pruebas y las evaluaciones pasan
+    HOY_PRUEBAS, que es FECHA_REFERENCIA, así que sus datos no cambian.
+    """
+    hoy = hoy or date.today()
+    delta = hoy - FECHA_REFERENCIA
+    pedidos = [_desplazar(p, delta) for p in PEDIDOS_EN_MEMORIA + PEDIDOS_DIFICILES]
+    reembolsos = [_desplazar(r, delta) for r in REEMBOLSOS]
+    tickets = [(*t[:-1], (t[-1] + delta).isoformat()) for t in TICKETS]
     clientes = {p.cliente.id: p.cliente for p in pedidos} | {sin_pedidos.id: sin_pedidos}
     catalogo = {i.producto: (i.precio_unitario, i.es_retornable) for p in pedidos for i in p.items}
     productos = {nombre: (id_, *datos) for id_, (nombre, datos) in enumerate(catalogo.items(), start=1)}
@@ -179,14 +207,15 @@ def sembrar(ruta: Path) -> None:
             )
             con.executemany(
                 "INSERT INTO reembolsos (pedido_numero, monto, motivo, fecha) VALUES (?, ?, ?, ?)",
-                [(r.numero_pedido, a_pesos(r.monto), r.motivo, r.fecha.isoformat()) for r in REEMBOLSOS],
+                [(r.numero_pedido, a_pesos(r.monto), r.motivo, r.fecha.isoformat()) for r in reembolsos],
             )
             con.executemany(
                 "INSERT INTO tickets (cliente_id, pedido_numero, categoria, estado, descripcion, fecha) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                TICKETS,
+                tickets,
             )
         print(f"Base de datos lista: {ruta}")
+        print(f"  Fechas relativas a hoy = {hoy.isoformat()} (desplazadas {delta.days} días desde {FECHA_REFERENCIA})")
         for tabla in reversed(TABLAS):
             cantidad = con.execute(f"SELECT COUNT(*) FROM {tabla}").fetchone()[0]
             print(f"  {tabla:<13} {cantidad}")

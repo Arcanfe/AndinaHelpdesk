@@ -141,6 +141,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 51 | 2026-12-21 | 3 | 🧪 | Conversaciones completas: qué falla, ¿el agente o la evaluación? |
 | 52 | 2026-12-21 | 3 | 💡 | Cierre de la Fase 3 |
 | 53 | 2026-12-21 | 4 | 🏛️ | Inicio de la Fase 4: etapas y decisiones de las cancelaciones |
+| 54 | 2026-12-21 | 4 | 🏛️ | Fechas del seed relativas a hoy |
 
 ---
 
@@ -3028,3 +3029,52 @@ después de un tiempo.
 - **Inyectar dependencias del entorno** (la fecha) para que el código sea real en producción y repetible en las pruebas.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 54. 🏛️ Fechas del seed relativas a hoy
+
+**Contexto:** el seed tenía fechas fijas, escritas para el 2026-12-16. El 21 de diciembre PED-0008 ya había salido del
+plazo, y desde el 9 de enero no quedaría ningún pedido para probar reembolsos a mano (#52). Las pruebas no se afectaban
+porque fijan "hoy" en `HOY_PRUEBAS`, pero las pruebas manuales con `python scripts/seed.py` sí.
+
+**Decisión / Cambio (etapa 4.0):**
+- `scripts/seed.py` define `FECHA_REFERENCIA = 2026-12-16`: el "hoy" para el que están escritas todas las fechas, las del
+  seed y las de `pedidos/repositorio.py`. Es la misma fecha que `HOY_PRUEBAS`, y una prueba lo comprueba.
+- `sembrar(ruta, *, hoy=None)` calcula `delta = hoy - FECHA_REFERENCIA` y desplaza **todas** las fechas ese número de días:
+  la del pedido, la entrega estimada, la entrega real, los reembolsos y los tickets. Sin `hoy`, usa la fecha real.
+- El desplazamiento lo hace un helper genérico, `_desplazar()`, que mueve cualquier campo `date` o `datetime` del
+  dataclass. Si un modelo gana un campo de fecha, se desplaza sin tocar el seed.
+- `tests/conftest.py` y `evals/conversaciones.py` siembran con `hoy=HOY_PRUEBAS`: sus datos son exactamente los de antes.
+- `pedidos/repositorio.py` no cambia: el seed desplaza copias. La demo en memoria (`main.py`) sigue con fechas fijas.
+- `docs/datos-de-prueba.md` muestra las fechas como relativas ("entregado hace 7 días", "quedan 23 días"), y una prueba
+  compara esa tabla con la base.
+
+**Pruebas (`tests/test_seed_fechas.py`):**
+- con la referencia, las 29 fechas coinciden con una tabla literal de los valores de antes;
+- con +100, −30 y +400 días, se compara celda por celda todo el contenido de la base: cada valor con forma de fecha se movió
+  exactamente esos días, el resto no cambió, y hay exactamente 29 fechas desplazadas;
+- con otra fecha y `_hoy` fijado en ella, las herramientas reales muestran que PED-0005 sigue llegando un día tarde,
+  PED-0010 sigue fuera de plazo, PED-0009 sigue reembolsable y a PED-0008 le siguen quedando 3 días.
+
+**Alternativas descartadas:**
+- *Escribir cada fecha como "hoy menos N días" en el código.* Más código, y es fácil olvidar una: justo el tipo de error que
+  la prueba genérica detecta.
+- *Mover solo las fechas de entrega,* que son las que deciden el plazo. Se rompería el orden: un pedido podría quedar
+  hecho después de entregado, y los tickets y el reembolso quedarían con fechas viejas.
+- *Usar la fecha real también en las pruebas.* Dejarían de ser repetibles: los bordes del plazo (día 30 sí, día 31 no)
+  dependerían del día en que se corren (#36).
+- *Cambiar las fechas en `pedidos/repositorio.py`.* Afectaría a la demo en memoria, y el desplazamiento es un asunto del
+  seed, no del repositorio.
+
+**Qué se descubrió:** al guardar los tickets con fechas en texto (`"2026-12-08"`), un helper que solo mira objetos `date`
+no los habría movido. Se pasaron a `date(...)`. La prueba que revisa toda la base, celda por celda, encuentra este tipo de
+olvido sin necesidad de saber en qué columna está la fecha.
+
+**Concepto para aprender:**
+- **Inyectar el reloj:** el código recibe "hoy" en vez de leerlo por su cuenta. En producción se usa la fecha real; en las
+  pruebas, una fija.
+- **Transformaciones que conservan relaciones:** sumar el mismo `delta` a todas las fechas mantiene las diferencias entre
+  ellas, que son lo que de verdad prueban los casos (retrasos y plazos).
+- **Pruebas genéricas contra el olvido:** una prueba que recorre todos los datos protege también contra los casos que
+  todavía no existen.

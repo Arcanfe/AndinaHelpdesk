@@ -22,6 +22,31 @@ datos: el **email** y el **número de uno de los pedidos** de ese cliente.
 verificación pide el número de uno de sus pedidos. Desde la etapa 3.5 sí puede **escalar a una persona**: el ticket
 queda como "identidad no verificada", con el contacto que él declare y sin datos de la base.
 
+## Fechas de los pedidos (relativas al día en que se siembra)
+
+Desde la etapa 4.0, `python scripts/seed.py` calcula las fechas a partir de **hoy**: el día en que se corre. Las cifras
+de esta tabla valen ese día. Si se siembra y se prueba días después, todo envejece esos días: para volver a estas
+cifras, se siembra de nuevo. El plazo de reembolso es de 30 días desde la entrega (el día 30 se permite).
+
+| Pedido | Estado | Pedido hecho | Entrega estimada | Entrega real | Último día para reembolsar | Nota |
+|---|---|---|---|---|---|---|
+| PED-0001 | entregado | hace 18 días | hace 14 días | hace 15 días | quedan 15 días | |
+| PED-0002 | enviado | hace 13 días | hace 10 días | — | — | Estimada vencida y no ha llegado: caso de reclamo |
+| PED-0003 | pendiente | hace 9 días | — | — | — | |
+| PED-0004 | cancelado | hace 8 días | — | — | — | |
+| PED-0005 | entregado | hace 26 días | hace 21 días | hace 20 días | quedan 10 días | Llegó un día tarde; 1.500.000 supera el límite sin supervisor |
+| PED-0006 | entregado | hace 15 días | hace 11 días | hace 12 días | quedan 18 días | |
+| PED-0007 | entregado | hace 21 días | hace 16 días | hace 16 días | quedan 14 días | 800.000 justo en el límite |
+| PED-0008 | entregado | hace 31 días | hace 26 días | hace 27 días | quedan 3 días | Reembolso previo de 500.000 hace 24 días |
+| PED-0009 | entregado | hace 11 días | hace 7 días | hace 7 días | quedan 23 días | Dos productos no retornables |
+| PED-0010 | entregado | hace 53 días | hace 48 días | hace 47 días | vencido hace 17 días | Fuera de plazo a propósito |
+
+"Quedan N días" quiere decir que el último día para pedir el reembolso es dentro de N días; el detalle del pedido lo
+muestra como `reembolsable_hasta`. Los tickets del seed también se mueven: PED-0002 (hace 8 días), PED-0005 (hace 14
+días) y PED-0008 (hace 24 días).
+
+> `tests/test_datos_de_prueba.py` comprueba esta tabla contra la base sembrada con la fecha de las pruebas.
+
 ## Casos para probar
 
 - **Las dos Ana Gómez:** mismo nombre, distinta persona. Verificada como la Ana 1, `buscar_pedidos` devuelve solo
@@ -35,4 +60,5 @@ queda como "identidad no verificada", con el contacto que él declare y sin dato
   una conversación nueva; en Claude Code, reconectar el servidor `andina` con `/mcp` arranca un proceso nuevo.
 - **Solo el nombre no basta:** "Soy Ana Gómez" no identifica a nadie; el asistente debe pedir email y pedido.
 
-Para restaurar los datos después de probar reembolsos: `python scripts/seed.py` (borra y regenera la base).
+Para restaurar los datos después de probar reembolsos: `python scripts/seed.py` (borra y regenera la base, con las
+fechas ajustadas al día en que se corre).

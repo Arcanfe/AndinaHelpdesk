@@ -39,7 +39,7 @@ def andina_db_intacta():
 def bd(tmp_path, monkeypatch) -> Path:
     """Base temporal sembrada para cada prueba, conectada a las herramientas. Devuelve su ruta."""
     ruta = tmp_path / "prueba.db"
-    sembrar(ruta)
+    sembrar(ruta, hoy=HOY_PRUEBAS)  # Fechas de la referencia: los datos no dependen del día en que se corre
     monkeypatch.setattr(config, "RUTA_BD", ruta)
     monkeypatch.setattr(herramientas, "_repo_pedidos", RepositorioPedidosSQL(ruta))
     monkeypatch.setattr(herramientas, "_repo_reembolsos", RepositorioReembolsosSQL(ruta))

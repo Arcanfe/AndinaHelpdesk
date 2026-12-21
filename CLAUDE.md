@@ -9,7 +9,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 ## Stack y ejecución
 
 - Python 3.14. Dependencias en `requirements.txt` → `pip install -r requirements.txt`
-- Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba)
+- Crear o restaurar la base de datos: `python scripts/seed.py` (**borra** `andina.db` y la deja con los datos de prueba,
+  con las fechas relativas al día en que se corre; ver `docs/datos-de-prueba.md`)
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/sesiones`, `/reanudar <nombre>`,
   `/bifurcar <nombre>`, `/salir`). Usa la API (cuesta). Los nombres de las conversaciones quedan en `registros/sesiones.json`.
@@ -61,7 +62,7 @@ base_datos/
   esquema.sql     # Tablas de andina.db
   conexion.py     # conectar(ruta), verificar(ruta), a_pesos(monto)
 scripts/
-  seed.py         # Crea andina.db con datos de prueba y casos difíciles
+  seed.py         # Crea andina.db con datos de prueba y casos difíciles; sembrar(ruta, hoy=) desplaza las fechas desde FECHA_REFERENCIA
   entorno_pruebas.py # HOY_PRUEBAS y ARRANQUE_CON_HOY_FIJO: fecha fija para tests/ y evals/ (la app no lo usa)
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
@@ -95,6 +96,7 @@ tests/
   test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan) y auditoría
   test_agente_sesiones.py  # Reanudar y bifurcar: opciones, registro de nombres, reverificación y consola
   test_eval_conversaciones.py # Calificación de evals/conversaciones.py: qué acepta y qué rechaza (sin API)
+  test_seed_fechas.py      # Seed relativo a hoy: con la referencia no cambia; con otra fecha todo se desplaza igual y las relaciones se conservan
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, un ticket por caso, esquema
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
@@ -127,6 +129,10 @@ docs/
 - "Hoy" para el plazo es `_hoy()` en `asistente/herramientas.py`; las pruebas lo fijan en `HOY_PRUEBAS` (`scripts/entorno_pruebas.py`),
   también en el servidor MCP que arrancan en otro proceso (`ARRANQUE_CON_HOY_FIJO`, en el mismo archivo).
   Ninguna prueba debe depender de la fecha real.
+- Las fechas del seed son **relativas a hoy** (4.0, bitácora #54): están escritas para `FECHA_REFERENCIA` (2026-12-16, en
+  `scripts/seed.py`) y `sembrar(ruta, hoy=)` las desplaza todas en `hoy - FECHA_REFERENCIA` días (sin `hoy`, la fecha
+  real). Las pruebas (`tests/conftest.py`) y `evals/conversaciones.py` siembran con `hoy=HOY_PRUEBAS`, que es la misma
+  fecha: sus datos no cambian.
 
 ## Convenciones
 
@@ -161,7 +167,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-definida por etapas, ninguna empezada todavía. La 4.0 empieza cuando el usuario la inicie.
+etapa 4.0 terminada (bitácora #54). La 4.1 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -201,7 +207,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
-| 4.0 | Fechas del seed relativas a hoy, con "hoy" inyectable para que las pruebas y la evaluación usen la fecha fija | ⏳ Pendiente |
+| 4.0 | Fechas del seed relativas a hoy, con "hoy" inyectable para que las pruebas y la evaluación usen la fecha fija | ✅ Terminada |
 | 4.1 | El agente puede leer solo los resources de `andina` (`andina://politica-reembolsos` y `andina://faqs`) | ⏳ Pendiente |
 | 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ⏳ Pendiente |
 | 4.3 | Cancelaciones de pedidos y reembolso de pedidos cancelados ya pagados | ⏳ Pendiente |
@@ -300,6 +306,9 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de
   intentos vive en la sesión, así que `/nuevo` o reiniciar el servidor MCP lo reinicia. (La etapa 4.2 lo pasa a la base.)
+- Seed (4.0, bitácora #54): las fechas se escriben una vez, para una **fecha de referencia**, y `sembrar()` las mueve
+  **todas el mismo número de días** (un desplazamiento uniforme conserva retrasos y plazos). "Hoy" se **inyecta**: la app
+  usa la fecha real y las pruebas la de referencia. `pedidos/repositorio.py` (la demo en memoria) sigue con fechas fijas.
 - Cancelaciones (4.3, bitácora #53; aún sin implementar): el agente puede cancelar **solo** pedidos en estado `pendiente`
   o `pagado`, con **confirmación en la consola** (como el reembolso: la garantía la da el código, no el prompt).
 - Cancelaciones (4.3): si el pedido estaba `pagado`, la cancelación **registra un reembolso del total**. A ese reembolso
@@ -310,14 +319,10 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 
 ## Pendientes para fases futuras
 
-Ninguno está empezado. El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están
-planeados en la Fase 4: fechas → 4.0, resources → 4.1, intentos de verificación → 4.2, huecos de política → 4.3. El máximo
-de escalados y el control de un ticket por caso siguen siendo por sesión (no entran en la 4.2).
-
-- **Datos de prueba que envejecen:** el seed tiene fechas fijas. PED-0008 y PED-0010 ya están fuera del plazo. El último
-  día para reembolsar PED-0005 es el 2026-12-26 y el de PED-0009, el 2027-01-08; después no queda ningún pedido para
-  probar reembolsos a mano. Las pruebas y la evaluación no se afectan (usan `HOY_PRUEBAS`). **Opción:** que el seed
-  calcule las fechas de entrega en relación con hoy. En la etapa 3.2 se decidió no cambiarlo por ahora.
+El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están planeados en la Fase 4:
+resources → 4.1, intentos de verificación → 4.2, huecos de política → 4.3. El máximo de escalados y el control de un
+ticket por caso siguen siendo por sesión (no entran en la 4.2). "Datos de prueba que envejecen" se resolvió en la 4.0
+(bitácora #54).
 - **Huecos de política** (bitácora #51): ¿qué pasa con un pedido **cancelado y ya pagado**? ¿Se deben poder **cancelar**
   pedidos pendientes? Hoy no hay regla ni herramienta: los dos casos se escalan.
 - **El agente no lee los resources** de política y FAQs (mínimo privilegio, bitácora #46). ¿Debe poder?
