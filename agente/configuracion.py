@@ -14,11 +14,20 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, SystemMessage
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, SystemMessage
 
 import config
 from asistente.prompt import prompt_sistema
 from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
+
+from .hooks import (
+    HERRAMIENTA_REEMBOLSO,
+    Auditoria,
+    Preguntar,
+    crear_hook_auditoria,
+    crear_hook_confirmacion,
+    preguntar_en_consola,
+)
 
 RAIZ = Path(__file__).resolve().parent.parent
 MCP_JSON = RAIZ / ".mcp.json"
@@ -31,6 +40,9 @@ HERRAMIENTAS_AGENTE: tuple[str, ...] = tuple(f"mcp__{SERVIDOR}__{n}" for n in HE
 CARPETA_TRABAJO = Path(tempfile.gettempdir()) / "andina-agente"
 
 MAX_TURNOS = 10  # Como MAX_PASOS_POR_MENSAJE del chat: evita bucles de herramientas
+
+# Tiempo que tiene el cliente para responder la confirmación del reembolso. Si se acaba, la llamada se bloquea.
+TIEMPO_CONFIRMACION_S = 300
 
 # Llave inválida a propósito para inspeccionar() la configuración: el CLI anuncia sus herramientas antes de llamar a
 # la API, y la llamada falla por la llave, así que no cuesta nada.
@@ -64,10 +76,38 @@ def servidor_andina() -> dict[str, Any]:
     }
 
 
-def crear_opciones(api_key: str | None = None) -> ClaudeAgentOptions:
-    """Opciones del agente. Cada una quita algo que el SDK trae por defecto."""
+def crear_hooks(preguntar: Preguntar = preguntar_en_consola, auditoria: Auditoria | None = None) -> dict:
+    """Hooks del agente (3.4b, bitácora #48): confirmación del reembolso en código y auditoría de herramientas.
+
+    Un hook PreToolUse y no el callback de permisos (can_use_tool): los hooks corren antes que las reglas de
+    permisos, y can_use_tool nunca se llamaría para una herramienta de allowed_tools.
+    """
+    auditoria = auditoria or Auditoria()
+    hook_auditoria = crear_hook_auditoria(auditoria)
+    return {
+        "PreToolUse": [
+            HookMatcher(
+                matcher=HERRAMIENTA_REEMBOLSO,
+                hooks=[crear_hook_confirmacion(preguntar, auditoria)],
+                timeout=TIEMPO_CONFIRMACION_S,
+                on_failure="block",  # Si el hook falla, la llamada se bloquea: falla cerrado
+            )
+        ],
+        "PostToolUse": [HookMatcher(hooks=[hook_auditoria])],
+        "PostToolUseFailure": [HookMatcher(hooks=[hook_auditoria])],
+    }
+
+
+def crear_opciones(
+    api_key: str | None = None,
+    preguntar: Preguntar = preguntar_en_consola,
+    auditoria: Auditoria | None = None,
+) -> ClaudeAgentOptions:
+    """Opciones del agente. Cada una quita algo que el SDK trae por defecto; los hooks agregan controles."""
     CARPETA_TRABAJO.mkdir(exist_ok=True)
     return ClaudeAgentOptions(
+        # Callbacks de Python en este proceso: no son configuraciones de archivo (setting_sources sigue vacío).
+        hooks=crear_hooks(preguntar, auditoria),
         # Prompt propio (una sola fuente con el chat); nada del prompt de Claude Code.
         system_prompt=prompt_sistema(),
         model=config.ANTHROPIC_MODEL,

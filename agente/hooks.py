@@ -1,0 +1,207 @@
+"""Hooks del agente (etapa 3.4b, bitácora #48). Son callbacks de Python que el SDK llama en este proceso.
+
+- Confirmación (PreToolUse sobre procesar_reembolso): el programa le pregunta al cliente en la consola, sin pasar por
+  el modelo. Solo "s" deja seguir; cualquier otra respuesta bloquea. Es la garantía en código; el prompt solo pide.
+- Auditoría (PostToolUse y PostToolUseFailure): una línea JSON por herramienta usada, en un archivo (nunca stdout),
+  con una lista blanca de datos de entrada y sin las respuestas de las herramientas.
+
+No llama a la API: lo prueba `tests/test_agente_hooks.py`.
+"""
+
+import asyncio
+import json
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+PREFIJO = "mcp__andina__"
+HERRAMIENTA_REEMBOLSO = f"{PREFIJO}procesar_reembolso"
+
+RUTA_AUDITORIA = Path(__file__).resolve().parent.parent / "registros" / "agente_auditoria.log"
+
+PREGUNTA = "¿Confirmas reembolsar {monto} COP del {pedido} por '{motivo}'? (s/n) "
+
+# Lo que recibe Claude si el cliente no confirma. No incluye la respuesta del cliente: el modelo solo sabe que no
+# confirmó.
+MENSAJE_NO_CONFIRMADO = (
+    "El cliente no confirmó el reembolso en la consola: no se registró nada. Dile que el reembolso no se hizo y no "
+    "vuelvas a usar procesar_reembolso salvo que el cliente lo pida de nuevo."
+)
+
+# Lista blanca de la auditoría: por herramienta, qué datos de entrada se guardan. Lo que no está aquí no se guarda.
+CAMPOS_AUDITADOS: dict[str, tuple[str, ...]] = {
+    "verificar_identidad": ("email", "numero_pedido"),
+    "buscar_pedidos": ("estado", "desde", "hasta"),
+    "contar_pedidos_por_estado": ("desde", "hasta"),
+    "obtener_detalle_pedido": ("numero",),
+    "procesar_reembolso": ("numero", "monto", "motivo"),
+}
+MAX_MOTIVO = 200
+
+Preguntar = Callable[[str], Awaitable[str]]
+
+
+async def preguntar_en_consola(texto: str) -> str:
+    """Pregunta en la consola sin bloquear el bucle del SDK (que sigue atendiendo al CLI mientras tanto)."""
+    return await asyncio.to_thread(input, texto)
+
+
+# --- Auditoría -----------------------------------------------------------------
+
+
+class Auditoria:
+    """Registro de auditoría en un archivo, una línea JSON por evento. Nunca escribe en stdout ni stderr."""
+
+    def __init__(self, ruta: Path = RUTA_AUDITORIA):
+        self.ruta = Path(ruta)
+
+    def registrar(self, evento: dict[str, Any]) -> None:
+        linea = json.dumps({"fecha": datetime.now().isoformat(timespec="seconds"), **evento}, ensure_ascii=False)
+        try:
+            self.ruta.parent.mkdir(parents=True, exist_ok=True)
+            with self.ruta.open("a", encoding="utf-8") as archivo:
+                archivo.write(linea + "\n")
+        except OSError:
+            pass  # La auditoría no debe tumbar la conversación con el cliente.
+
+
+def nombre_corto(herramienta: str) -> str:
+    return herramienta.removeprefix(PREFIJO)
+
+
+def enmascarar_email(email: Any) -> str:
+    """marta.salazar@example.com → m***@example.com: basta para reconocer intentos sin guardar el email entero."""
+    texto = str(email)
+    usuario, arroba, dominio = texto.partition("@")
+    if not arroba or not usuario:
+        return "***"
+    return f"{usuario[0]}***@{dominio}"
+
+
+def entrada_auditada(herramienta: str, entrada: dict[str, Any]) -> dict[str, Any]:
+    """Solo los campos de la lista blanca, con el email enmascarado y el motivo recortado."""
+    resultado: dict[str, Any] = {}
+    for campo in CAMPOS_AUDITADOS.get(nombre_corto(herramienta), ()):
+        if campo not in entrada or entrada[campo] is None:
+            continue
+        valor = entrada[campo]
+        if campo == "email":
+            valor = enmascarar_email(valor)
+        elif campo == "motivo":
+            valor = str(valor)[:MAX_MOTIVO]
+        resultado[campo] = valor
+    return resultado
+
+
+def tipo_de_error(respuesta: Any) -> str | None:
+    """El `tipo` de nuestro JSON de error ({"error": {"tipo": ...}}) dentro de la respuesta, o None si no hay error.
+
+    La respuesta de una herramienta MCP puede llegar como texto, como lista de bloques de texto o como un dict con
+    `content` / `isError`: se revisan las tres formas.
+    """
+    if isinstance(respuesta, str):
+        try:
+            return tipo_de_error(json.loads(respuesta))
+        except (json.JSONDecodeError, RecursionError):
+            return None
+    if isinstance(respuesta, list):
+        for bloque in respuesta:
+            if (tipo := tipo_de_error(bloque)) is not None:
+                return tipo
+        return None
+    if isinstance(respuesta, dict):
+        error = respuesta.get("error")
+        if isinstance(error, dict):
+            return str(error.get("tipo", "desconocido"))
+        for clave in ("text", "content"):
+            if clave in respuesta and (tipo := tipo_de_error(respuesta[clave])) is not None:
+                return tipo
+        if respuesta.get("isError") or respuesta.get("is_error"):
+            return "desconocido"
+    return None
+
+
+def crear_hook_auditoria(auditoria: Auditoria):
+    """Callback para PostToolUse y PostToolUseFailure. Siempre devuelve {}: registra, no decide."""
+
+    async def hook_auditoria(datos: dict[str, Any], tool_use_id: str | None, contexto: Any) -> dict:
+        herramienta = datos.get("tool_name", "")
+        if datos.get("hook_event_name") == "PostToolUseFailure":
+            tipo = tipo_de_error(datos.get("error", "")) or "fallo"
+        else:
+            tipo = tipo_de_error(datos.get("tool_response"))  # Se lee, pero nunca se guarda: trae datos personales
+        auditoria.registrar({
+            "evento": "herramienta",
+            "sesion": datos.get("session_id"),
+            "herramienta": nombre_corto(herramienta),
+            "entrada": entrada_auditada(herramienta, datos.get("tool_input") or {}),
+            "error": tipo is not None,
+            "tipo_error": tipo,
+            "duracion_ms": datos.get("duration_ms"),
+        })
+        return {}
+
+    return hook_auditoria
+
+
+# --- Confirmación del reembolso --------------------------------------------------
+
+
+def formatear_monto(monto: Any) -> str:
+    """300000 → 300.000. Si no es un número entero, tal como vino (la herramienta lo rechazará)."""
+    try:
+        valor = Decimal(str(monto))
+    except InvalidOperation:
+        return str(monto)
+    if not valor.is_finite() or valor != valor.to_integral_value():
+        return str(monto)
+    return f"{int(valor):,}".replace(",", ".")
+
+
+def texto_confirmacion(entrada: dict[str, Any]) -> str:
+    return PREGUNTA.format(
+        monto=formatear_monto(entrada.get("monto")),
+        pedido=entrada.get("numero", "?"),
+        motivo=entrada.get("motivo", ""),
+    )
+
+
+def _bloquear(motivo: str) -> dict:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": motivo,
+        }
+    }
+
+
+def crear_hook_confirmacion(preguntar: Preguntar = preguntar_en_consola, auditoria: Auditoria | None = None):
+    """Callback PreToolUse: antes de procesar_reembolso, el cliente confirma en la consola. Solo "s" deja seguir.
+
+    Con "s" devuelve {} (sin opinión): la llamada sigue el flujo normal de permisos, sin saltarse ninguna regla.
+    Cualquier otra respuesta, o un error al preguntar, la bloquea (deny).
+    """
+
+    async def hook_confirmacion(datos: dict[str, Any], tool_use_id: str | None, contexto: Any) -> dict:
+        herramienta = datos.get("tool_name", "")
+        if herramienta != HERRAMIENTA_REEMBOLSO:
+            return {}  # Segunda capa: el matcher ya filtra, pero ninguna otra herramienta debe preguntar.
+        entrada = datos.get("tool_input") or {}
+        try:
+            respuesta = await preguntar(texto_confirmacion(entrada))
+        except (Exception, KeyboardInterrupt):  # stdin cerrado, Ctrl+C...: no hay confirmación
+            respuesta = ""
+        confirmado = str(respuesta).strip().lower() == "s"
+        if auditoria is not None:
+            auditoria.registrar({
+                "evento": "confirmacion",
+                "sesion": datos.get("session_id"),
+                "herramienta": nombre_corto(herramienta),
+                "entrada": entrada_auditada(herramienta, entrada),
+                "confirmado": confirmado,
+            })
+        return {} if confirmado else _bloquear(MENSAJE_NO_CONFIRMADO)
+
+    return hook_confirmacion

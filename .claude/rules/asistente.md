@@ -13,6 +13,8 @@ paths:
 - El prompt de sistema está en `asistente/prompt.py` (`SISTEMA`, `prompt_sistema()`): una sola fuente para el chat y el
   agente (`agente/`). No copiarlo en otro archivo (lo revisa `tests/test_agente_configuracion.py`). Incluye: no inventar
   datos, responder en español, montos en COP, verificar identidad y confirmar el reembolso antes de procesarlo.
+  En el agente, la confirmación del reembolso la **garantiza el hook** `PreToolUse` de `agente/hooks.py`; el prompt
+  es solo la capa de texto. No quitar el hook confiando en el prompt.
 - **Herramientas:** cada una tiene su definición en `DEFINICIONES` (nombre, descripción, `input_schema`)
   y su ejecutor en `_EJECUTORES`, ambos en `asistente/herramientas.py`.
 - **Nombres de herramientas:** solo letras (sin tildes ni ñ), números, guion (`-`) y guion bajo (`_`).

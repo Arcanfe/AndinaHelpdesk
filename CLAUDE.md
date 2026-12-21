@@ -13,6 +13,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/salir`). Usa la API (cuesta).
   Al arrancar comprueba, sin costo, que solo ve las 5 herramientas de `andina` (~15 s); si ve otras, no arranca.
+  Antes de cada reembolso pregunta en la consola "¿Confirmas…? (s/n)": solo `s` lo deja seguir. La auditoría de
+  herramientas queda en `registros/agente_auditoria.log` (JSON por línea; no va a git).
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
   sembrada con `scripts/seed.py`). Correrlas después de cambiar herramientas, reglas, el servidor MCP, los resources o el hook.
@@ -60,7 +62,8 @@ asistente/
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz);
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
 agente/           # Agente con el Claude Agent SDK (python -m agente); se conecta al MCP andina
-  configuracion.py # crear_opciones(): mínimo privilegio; comprobar_herramientas() e inspeccionar() al arrancar
+  configuracion.py # crear_opciones(): mínimo privilegio y hooks; comprobar_herramientas() e inspeccionar() al arrancar
+  hooks.py        # PreToolUse: confirmación del reembolso en la consola; PostToolUse(Failure): auditoría (lista blanca)
   consola.py      # Chat de consola del agente
 mcp_server/
   __main__.py     # Entrada: python -m mcp_server
@@ -80,6 +83,7 @@ tests/
   test_identidad.py        # Verificación, mensajes sin pistas, bloqueo, las dos Ana Gómez, identidad_requerida
   test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
   test_agente_configuracion.py # Agente: solo las 5 de andina, sin configuraciones, modelo, prompt de una sola fuente
+  test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan) y auditoría
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
   seleccion_herramientas.py # 15 casos: ¿Claude elige la herramienta correcta? Usa la API (cuesta); no es pytest
@@ -143,7 +147,7 @@ docs/
 
 ## Fases
 
-**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.3 y 3.4a terminadas; la 3.4b empieza cuando el usuario lo indique. Las fases
+**Fase actual: Fase 3 en curso.** Etapas 3.1 a 3.4b terminadas; la 3.5 empieza cuando el usuario lo indique. Las fases
 siguientes las define el usuario cuando corresponda.
 
 | Fase | Alcance | Estado |
@@ -166,7 +170,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia.
 | 3.2 | Devoluciones en código (30 días desde la entrega, productos no retornables) y en el resource de política; `disponible_para_reembolso` (antes `disponible_sin_supervisor`, #47), su motivo y `estado_reembolso` calculados en el detalle del pedido | ✅ Terminada |
 | 3.3 | Identidad del cliente: `verificar_identidad`, `cliente_id` de la sesión verificada (nunca enviado por Claude) y manejo de nombres repetidos | ✅ Terminada |
 | 3.4a | Agente básico con el Claude Agent SDK que se conecta al servidor MCP `andina` por stdio, con mínimo privilegio (solo sus 5 herramientas, sin configuraciones del proyecto ni del usuario), sin hooks | ✅ Terminada |
-| 3.4b | Hooks `PreToolUse` y `PostToolUse` en el agente | ⏳ |
+| 3.4b | Hooks `PreToolUse` (confirmación del reembolso en la consola) y `PostToolUse` (auditoría) en el agente | ✅ Terminada |
 | 3.5 | Escalado y handoff en JSON | ⏳ |
 | 3.6 | Sesiones | ⏳ |
 | 3.7 | Evaluación de 20 casos (meta: 80 % resueltos en el primer contacto) | ⏳ |
@@ -204,7 +208,16 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 - Fase 3: el agente nuevo se construye con el **Claude Agent SDK** y se conecta al servidor MCP `andina`.
   `chat.py` (y `asistente/chat.py`) se **conserva como referencia**: no se borra ni se reemplaza.
 - Reembolsos: Claude **debe confirmar con el cliente** antes de procesar un reembolso: resume pedido, monto y motivo
-  y espera una confirmación explícita. Por ahora está **solo en el prompt** (compartido); se reforzará con hooks (3.4b).
+  y espera una confirmación explícita. En el **agente, la garantía la da el código** (3.4b, bitácora #48): un hook
+  `PreToolUse` sobre `procesar_reembolso` le pregunta al cliente en la consola; solo `s` deja seguir, y la respuesta
+  no pasa por el modelo. La instrucción del prompt se mantiene como capa de texto. `chat.py` (referencia) sigue solo
+  con el prompt.
+- Agente (3.4b): la confirmación usa un **hook `PreToolUse`**, no el callback de permisos (`can_use_tool`): el hook
+  corre antes que las reglas de permisos y su `deny` gana siempre; el callback no se llama para herramientas de
+  `allowed_tools`. Falla cerrado (`on_failure="block"`; 5 minutos para responder).
+- Agente (3.4b): **auditoría** con hooks `PostToolUse` y `PostToolUseFailure`: herramienta, entrada filtrada por una
+  **lista blanca** (email enmascarado) y si fue error. Nunca guarda la respuesta de la herramienta. Va a un archivo,
+  nunca a stdout.
 - Reembolsos: un reembolso **no cambia el estado del pedido**. `estado_reembolso` (`ninguno`, `parcial`, `total`)
   se **calcula** a partir de la tabla `reembolsos` y **no se guarda** en la base.
   `estado_reembolso` compara lo reembolsado con el **total del pedido**, no con el máximo reembolsable.

@@ -18,6 +18,7 @@ from claude_agent_sdk import (
 )
 
 from .configuracion import ConfiguracionInsegura, comprobar_herramientas, crear_opciones, inspeccionar
+from .hooks import RUTA_AUDITORIA
 
 
 async def responder(cliente: ClaudeSDKClient, mensaje: str) -> None:
@@ -53,7 +54,8 @@ async def conversar() -> int:
     except ConfiguracionInsegura as e:
         print(f"Error: {e}")
         return 1
-    print(f"OK: solo ve las {len(herramientas)} herramientas de andina.\n")
+    print(f"OK: solo ve las {len(herramientas)} herramientas de andina.")
+    print(f"Auditoría de herramientas: {RUTA_AUDITORIA}\n")
     print("Helpdesk de pedidos — agente (Agent SDK + MCP andina). Escribe /nuevo para reiniciar o /salir para terminar.\n")
 
     while True:
