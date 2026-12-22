@@ -3476,3 +3476,4 @@ la sección "Por qué existen estas reglas" de la política.
 - **Agregar datos de prueba sin tocar los existentes:** un cliente nuevo no mueve ningún resultado que ya se mide.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+- Luego de realizar las pruebas, puedo validar que las reglas, instrucciones y restricciones anteriores se mantienen.
