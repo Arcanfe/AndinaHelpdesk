@@ -34,6 +34,10 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Documentos de prueba de la extracción (4.4): `python -m extraccion.generar_documentos`. Regenera `extraccion/docs/`
   (50 documentos con su respuesta en JSON e `indice.json`); determinista, sin API. Están en git: después de cambiar el
   generador, regenerarlos y subirlos (si no, falla `tests/test_documentos_extraccion.py`).
+- Extracción de los documentos de prueba (4.5): `python -m extraccion.extraer [--ids F-001,D-003] [--paralelo N]`.
+  ⚠️ **Llama a la API de Claude y cuesta** (unos 0,02 USD los 50 con Haiku): muestra el costo estimado y pide
+  confirmación (`s`). Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y
+  `errores.md` en `registros/extraccion/<fecha-hora>/` (fuera de git). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -110,10 +114,14 @@ tests/
   test_arranque.py         # Fallar rápido: esquema viejo (tabla o columna que falta) y sin llave detienen el MCP y el agente
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, un ticket por caso, esquema
   test_documentos_extraccion.py # Documentos de la 4.4: deterministas, iguales a git, mezcla esperada, exactos por construcción, nada real
+  test_extraccion.py       # 4.5 sin API: comparador (null, inventado, normalizado, líneas), casos difíciles, schemas ≡ respuestas, petición, costo
 pytest.ini        # testpaths = tests, pythonpath = .
-extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8). Sin API todavía
+extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija)
   docs/           # <id>.txt + <id>.json (respuesta correcta) e indice.json (tipo, formato, caso difícil); en git, con LF
+  schemas.py      # registrar_factura y registrar_devolucion: input_schema estrictos con los campos de la respuesta (null explícito)
+  comparar.py     # Puro: compara campo por campo (acierto/error/inventado/omitido), casos difíciles y resumen por grupo
+  extraer.py      # Una llamada por documento con la herramienta forzada; costo estimado + confirmación. Usa la API (cuesta)
 .gitattributes    # extraccion/docs/** con LF siempre (la prueba compara byte a byte)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
@@ -188,7 +196,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.4 terminadas (bitácora #54 a #61; la #60 cierra el hueco de la 4.3b). La 4.5 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.5 terminadas (bitácora #54 a #62; la #60 cierra el hueco de la 4.3b). La 4.6 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -235,7 +243,7 @@ de extracción) se detallan cuando el usuario inicie cada una.
 | 4.3a | Cancelar pedidos: `cancelar_pedido` (solo `pendiente` o `pagado`, con reembolso del total si estaba pagado, en una sola transacción) y confirmación en la consola | ✅ Terminada |
 | 4.3b | Reembolso de pedidos que ya estaban cancelados y pagados (por `procesar_reembolso`: total, sin plazo ni retornables, con el límite) | ✅ Terminada |
 | 4.4 | Documentos de prueba con su respuesta correcta: unos 50, generados por un script determinista, con formatos variados y casos difíciles marcados | ✅ Terminada |
-| 4.5 | Schema y extracción con `tool_use`: campos que pueden quedar en `null` y categorías con "otro"; medir la precisión por campo y por tipo de documento | ⏳ Pendiente |
+| 4.5 | Schema y extracción con `tool_use`: campos que pueden quedar en `null` y categorías con "otro"; medir la precisión por campo y por tipo de documento (primera corrida: 99,0 %, bitácora #62) | ✅ Terminada |
 | 4.6 | Ejemplos few-shot para los formatos que fallen en la 4.5; medir antes y después | ⏳ Pendiente |
 | 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento | ⏳ Pendiente |
 | 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos) y guardado en la tabla `facturas` | ⏳ Pendiente |
@@ -414,6 +422,19 @@ de extracción) se detallan cuando el usuario inicie cada una.
   `@example.com`. Las devoluciones usan clientes, pedidos entregados y productos del seed (`scripts/seed.py`).
 - Extracción (4.4, decisión del usuario): `extraccion/docs/` **va en git**; la prueba exige que el script lo regenere
   idéntico. `.gitattributes` fija LF para esa carpeta (con `core.autocrlf`, git los dejaría con CRLF).
+- Extracción (4.5, bitácora #62): **una herramienta por tipo** (`registrar_factura`, `registrar_devolucion`,
+  `extraccion/schemas.py`) con `strict: true` y **`tool_choice` forzado** con el nombre de la herramienta del tipo; el
+  tipo sale del índice, nunca del texto. Todos los campos son **obligatorios**: lo que falta se escribe como `null`
+  explícito (`anyOf [tipo, null]`, solo en los campos que pueden faltar). Las categorías y motivos son `enum` con `otro`,
+  tomados del generador (una sola fuente). Con Haiku 5.5, el `tool_choice` forzado responde sin bloque de thinking.
+- Extracción (4.5): las instrucciones (`INSTRUCCIONES` en `extraccion/extraer.py`) piden extraer **lo que dice el
+  documento** (sin corregir montos ni totales), `null` si un dato no aparece (sin inventarlo ni calcularlo) y corregir
+  **solo** errores evidentes de escaneo.
+- Extracción (4.5): se califica **en código, sin modelo-juez** (`extraccion/comparar.py`): números y fechas exactos;
+  textos sin distinguir mayúsculas, tildes ni espacios; `inventado` (se esperaba `null`) y `omitido` (se esperaba un
+  valor) son clases aparte; las líneas y los productos se comparan **por posición**, y la lista completa es un
+  agregado que no cuenta en las precisiones totales. Una llamada que falla cuenta como error en todos sus campos y
+  **no se reintenta** (eso es de la 4.7).
 
 ## Pendientes para fases futuras
 

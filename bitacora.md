@@ -149,6 +149,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 59 | 2026-12-21 | 4 | 🏛️ | Reembolso de pedidos ya cancelados y pagados: "pagado" según el método de pago |
 | 60 | 2026-12-21 | 4 | 🏛️ | Se cierra el hueco de la #59: la columna `pedidos.pagado` decide, no el método de pago |
 | 61 | 2026-12-22 | 4 | 🏛️ | Documentos de prueba para la extracción: datos primero, texto después |
+| 62 | 2026-12-22 | 4 | 🧪 | Extracción con tool_use forzado y medición campo por campo: 99,0 % en la primera corrida |
 
 ---
 
@@ -3826,5 +3827,111 @@ documentos. Todavía no hay extracción ni llamadas a la API.
   causa del error.
 - **Lo que está en git también se prueba.** Comparar los archivos subidos con lo que genera el script evita que
   diverjan en silencio.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 62. 🧪 Extracción con tool_use forzado y medición campo por campo: 99,0 % en la primera corrida
+
+**Contexto:** la 4.4 (#61) dejó 50 documentos con su respuesta exacta. La 4.5 extrae sus datos con Haiku y mide qué tan
+bien lo hace: por campo, por tipo y por formato, y aparte en los casos difíciles. Sin few-shot (4.6), sin validación
+ni reintentos (4.7) y sin batches (4.8).
+
+**Decisión / Cambio:**
+- **Una herramienta por tipo** (`extraccion/schemas.py`): `registrar_factura` y `registrar_devolucion`.
+  - Su `input_schema` tiene exactamente los campos de la respuesta correcta, y una prueba lo revisa documento por
+    documento.
+  - Todos los campos son obligatorios, con `additionalProperties: false`. Lo que falta se escribe como `null`
+    explícito (`anyOf [tipo, null]`), y solo en los campos que pueden faltar.
+  - Las categorías y los motivos son `enum` con `"otro"`, más un campo de detalle. Las listas se toman del generador.
+- **La llamada** (`extraccion/extraer.py`): una por documento, con `strict: true` y `tool_choice` forzado con el
+  nombre de la herramienta de su tipo. El tipo sale del índice, nunca del texto.
+  - Según la documentación (skill `claude-api`), Haiku 5.5 acepta el `tool_choice` forzado y en ese caso responde
+    sin bloque de thinking. Opus 5.5 y Sonnet 5.5, en cambio, lo rechazan.
+- **Las instrucciones** dicen tres cosas:
+  - extraer lo que dice el documento, sin corregir montos ni totales;
+  - si un dato no aparece, `null`, sin inventarlo ni calcularlo;
+  - corregir solo errores evidentes de escaneo.
+- **La calificación, en código** (`extraccion/comparar.py`):
+  - números y fechas exactos, y textos sin distinguir mayúsculas, tildes ni espacios;
+  - cuatro clases de resultado: acierto, error, **inventado** (se esperaba `null`) y **omitido** (se esperaba un
+    valor);
+  - las líneas se comparan por posición. La lista completa es un "agregado" que no cuenta en el total, para no
+    contar dos veces el mismo error.
+- **Costo:** se estima antes de llamar (caracteres / 3,5) y se pide `s` para seguir. Lo que salió en este caso se
+  guarda en `registros/extraccion/<fecha-hora>/`: `extracciones.json` (la línea base para la 4.6), `resumen.json` y
+  `errores.md`.
+- **Una llamada que falla** cuenta como error en todos sus campos y no se reintenta: eso es de la 4.7.
+
+**Alternativas descartadas:**
+- *Un modelo-juez.* No sería exacto, costaría y mediría al juez además del extractor.
+- *`tool_choice` `auto`.* No garantiza que haya llamada: a veces habría que medir un texto suelto.
+- *Sin `strict`.* La medición mezclaría errores de formato JSON con errores de lectura.
+- *Campos opcionales en lugar de `null` obligatorio.* No se distinguiría "no lo vi" de "no está".
+- *Comparar las líneas como un conjunto.* Escondería una línea leída en otro orden o partida en dos.
+
+**Resultados (una corrida, `claude-haiku-5-5`, 50 documentos, 0,0195 USD; estimado: 0,017 a 0,030):**
+- **Precisión total: 99,0 %** (698/705 campos). 45/50 documentos perfectos y 0 fallos de llamada.
+- **Por tipo:** devoluciones 99,6 % (246/247) y facturas 98,7 % (452/458).
+- **Por formato:**
+
+  | Formato | Precisión |
+  |---|---|
+  | `tabla` | 100 % (145/145) |
+  | `texto_corrido` | 100 % (133/133) |
+  | `correo` | 100 % (131/131) |
+  | `columnas_desalineadas` | 98,6 % (141/143) |
+  | `ocr` | 96,7 % (148/153) |
+
+- **Campos más débiles:** `factura.proveedor` 92 % (23/25), y luego `monto_solicitado`, `fecha_emision`,
+  `fecha_vencimiento` y `lineas` (completa), cada uno con 96 % (24/25).
+- **Casos difíciles: 10/10.**
+  - Los 4 campos faltantes quedaron en `null`, sin inventar nada.
+  - Los 3 totales que no cuadran se guardaron tal como estaban impresos, sin "corregirlos" a la suma.
+  - Los 3 "otro" se usaron, con el detalle igual al del texto.
+
+**Los 7 errores, clasificados (todos del agente; ninguno del caso):**
+1. **Ruido de OCR que se copió en un nombre (2 campos, 2 documentos):** F-016 "M0biliario" y F-019 "Mobi1iario".
+   Las instrucciones pedían corregir justo este tipo de error ("0" por "o", "1" por "l"), y en las palabras comunes
+   sí lo hizo. En el nombre del proveedor copió el ruido, tal vez porque un nombre propio "podría" escribirse así.
+2. **Montos con OCR que perdieron un dígito (3 campos, 2 documentos):** F-017 leyó "90OOOO" como 90.000 (era
+   900.000) y "27000OO" como 270.000 (era 2.700.000). D-018 leyó "$120.00O" como 12.000 (era 120.000). Al mezclar
+   `O` y `0`, se perdió un cero. En F-017 la línea quedó coherente consigo misma (3 × 90.000 = 270.000), pero no con el
+   subtotal impreso: la validación de significado de la 4.7 (que el total coincida con las líneas) lo detectaría.
+3. **Una fecha `dd/mm` leída como `mm/dd` (2 campos, 1 documento):** F-024, "07/11/2026" se leyó como el 11 de julio y
+   no como el 7 de noviembre (y su vencimiento igual). Es ambiguo cuando el día es menor o igual a 12. Las
+   instrucciones dicen que la tienda está en Colombia, pero no dicen que el orden es día/mes. El error cayó en un
+   documento de `columnas_desalineadas`, pero la causa es el formato de fecha, no las columnas.
+
+**Ninguna** de estas clases apareció: campo inventado, `null` omitido, total corregido, "otro" mal usado o detalle
+parafraseado. Lo que más preocupaba de la extracción (inventar o "arreglar" datos) no pasó.
+
+**Pruebas (sin API, `tests/test_extraccion.py`):**
+- **El comparador:** aciertos, números y fechas exactos, textos normalizados, `null` correcto, inventado y omitido,
+  una línea distinta, de más o de menos, y una llamada fallida.
+- **Los casos difíciles:** el `null` que se deja, el total impreso contra el "corregido", y "otro" con el detalle
+  bien y mal.
+- **El resumen:** por campo, por tipo y por formato.
+- **Los schemas:** son estrictos, cubren cada respuesta correcta de las 50, el valor esperado cumple el tipo del
+  schema, solo admiten `null` los campos que pueden faltar y los `enum` son los del generador.
+- **La petición:** fuerza la herramienta del tipo.
+- **Lo demás:** las instrucciones dicen lo que pide la etapa, el costo estimado crece con los documentos y, sin
+  confirmación, no se pide la llave.
+- `python -m pytest`: **625 pasan.**
+
+**Para la 4.6 (sin decidir aquí):** dos de las tres causas son de escaneo (`ocr`) y la tercera es una fecha
+ambigua. Son candidatos naturales a un ejemplo few-shot. La fecha también podría resolverse con una
+línea en las instrucciones. Con 99 % de partida, la 4.6 debe medir sobre los mismos 50 documentos y mirar los 5 que
+fallaron, no el promedio.
+
+**Qué se aprendió:**
+- **`null` obligatorio + `strict` cambian lo que se mide.** Con el formato garantizado, todo error es de lectura, y
+  "no está" se distingue de "no lo vi".
+- **Un error de formato puede esconder su causa.** El error de F-024 aparece bajo "columnas desalineadas", pero viene
+  del formato de fecha. Por eso el resumen también agrupa por formato de fecha y de monto, no solo por formato del
+  documento.
+- **El modelo obedece la regla de no corregir totales, pero corrige de más un dígito.** La misma corrida que copia
+  bien un total mal sumado pierde un cero en un monto con ruido: obedecer una regla no garantiza leer bien.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
