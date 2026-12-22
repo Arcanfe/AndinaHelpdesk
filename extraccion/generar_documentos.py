@@ -70,12 +70,16 @@ TRANSPORTE = (("Flete Bogotá - Cali", 650000), ("Flete Bogotá - Medellín", 48
               ("Cargue y descargue", 120000))
 MUEBLES_EXTRA = (("Escritorio en L", 690000), ("Archivador metálico", 340000))
 
-# Cómo dice el cliente cada motivo de la lista (varias formas, para que no sea una palabra clave).
+# Cómo dice el cliente cada motivo de la lista (varias formas, para que no sea una palabra clave). Cada frase debe
+# poder leerse como un solo motivo: "llegó 10 días después de lo prometido" también sonaba a ya_no_lo_quiere y
+# el modelo la registraba como "otro" en unas corridas sí y en otras no (#63); se cambió en la #64. Ojo: ruido_ocr saca
+# un número aleatorio por cada palabra de 4 letras o más, así que cambiar cuántas tiene una frase corre la secuencia y
+# cambia todos los documentos que se generan después. La frase nueva tiene las mismas 4 que la vieja.
 FRASES_MOTIVO = {
     "defectuoso": ("no enciende desde el primer día", "viene defectuoso y falla todo el tiempo"),
     "llego_danado": ("llegó con la caja rota y el producto golpeado", "vino dañado en el envío"),
     "no_es_lo_pedido": ("me enviaron un modelo distinto al que pedí", "no es el producto que compré"),
-    "llego_tarde": ("llegó una semana después de la fecha prometida", "llegó tarde y ya no lo necesitaba a tiempo"),
+    "llego_tarde": ("llegó una semana después de la fecha prometida", "llegó 10 días después de lo prometido"),
     "ya_no_lo_quiere": ("me arrepentí de la compra", "ya no lo necesito"),
 }
 # Motivos fuera de la lista: van a "otro", con este detalle tal como aparece en el texto.

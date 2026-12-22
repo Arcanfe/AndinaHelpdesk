@@ -56,6 +56,9 @@ def test_dos_corridas_dan_los_mismos_bytes(generados, tmp_path):
 
 def test_lo_que_esta_en_git_es_lo_que_genera_el_script(generados):
     # Si alguien edita un documento a mano, o cambia el script sin regenerar, esto falla.
+    # Cambios a propósito: #64, la frase de llego_tarde "llegó tarde y ya no lo necesitaba a tiempo" (ambigua con
+    # ya_no_lo_quiere) pasó a "llegó 10 días después de lo prometido". Cambiaron solo los textos de D-004, D-008,
+    # D-012, D-013, D-017 y D-025; ninguna respuesta correcta.
     assert _archivos(gen.DESTINO) == _archivos(generados), "Corre: python -m extraccion.generar_documentos"
 
 
@@ -221,3 +224,34 @@ def test_las_devoluciones_usan_pedidos_del_seed(respuestas):
 def test_el_generador_no_usa_la_api():
     fuente = Path(gen.__file__).read_text(encoding="utf-8")
     assert "anthropic" not in fuente and "claude_agent_sdk" not in fuente
+
+
+# --- Motivos sin ambigüedad (#64) ---
+
+# Lo que identifica cada motivo en una frase (en minúsculas). Una frase con señales de dos motivos tiene una respuesta
+# correcta discutible: el modelo la acierta unas veces y otras no, y eso mide ruido, no extracción.
+SENALES_MOTIVO = {
+    "defectuoso": ("defectuoso", "no enciende", "falla"),
+    "llego_danado": ("dañado", "golpeado", "rota"),
+    "no_es_lo_pedido": ("distinto", "no es el producto"),
+    "llego_tarde": ("tarde", "después de"),
+    "ya_no_lo_quiere": ("arrepentí", "ya no lo necesit", "ya no lo quiero"),
+}
+
+
+def test_las_senales_cubren_todos_los_motivos_de_la_lista():
+    assert set(SENALES_MOTIVO) == set(gen.MOTIVOS_DEVOLUCION) - {"otro"} == set(gen.FRASES_MOTIVO)
+
+
+@pytest.mark.parametrize("motivo,frase", [(m, f) for m, fs in gen.FRASES_MOTIVO.items() for f in fs])
+def test_cada_frase_de_motivo_se_lee_como_un_solo_motivo(motivo, frase):
+    texto = frase.lower()
+    assert any(s in texto for s in SENALES_MOTIVO[motivo]), f"Sin señal de {motivo}"
+    otros = [m for m, senales in SENALES_MOTIVO.items() if m != motivo and any(s in texto for s in senales)]
+    assert not otros, f"También suena a {otros}"
+
+
+@pytest.mark.parametrize("detalle", gen.DETALLES_OTRO)
+def test_los_detalles_de_otro_no_suenan_a_un_motivo_de_la_lista(detalle):
+    texto = detalle.lower()
+    assert not [m for m, senales in SENALES_MOTIVO.items() if any(s in texto for s in senales)]

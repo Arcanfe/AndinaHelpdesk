@@ -151,6 +151,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 61 | 2026-12-22 | 4 | 🏛️ | Documentos de prueba para la extracción: datos primero, texto después |
 | 62 | 2026-12-22 | 4 | 🧪 | Extracción con tool_use forzado y medición campo por campo: 99,0 % en la primera corrida |
 | 63 | 2026-12-22 | 4 | 🧪 | Criterio de fechas y ejemplos few-shot, medidos por separado: 98,9 % y 99,2 % |
+| 64 | 2026-12-22 | 4 | 🧪 | Frase de motivo sin ambigüedad y línea base de 3 corridas: errores reales frente a ruido |
 
 ---
 
@@ -4032,5 +4033,77 @@ Lo que estaba bien y se rompió:
 - **Un dato ambiguo en los documentos de prueba aparece como fallo intermitente.** Si la respuesta correcta es
   discutible, el modelo no la acierta siempre. Es un aviso para la 4.7: un reintento no ayuda cuando el problema está
   en el documento.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 64. 🧪 Frase de motivo sin ambigüedad y línea base de 3 corridas: errores reales frente a ruido
+
+**Contexto:** la #63 dejó dos dudas antes de la 4.7:
+- una **respuesta correcta discutible**: el motivo "llegó tarde y ya no lo necesitaba a tiempo" se esperaba como
+  `llego_tarde`, pero también se lee como `ya_no_lo_quiere`, y el modelo lo registraba como `otro` en unas corridas sí
+  y en otras no;
+- con **una corrida por paso**, no se podía separar un error real de uno que aparece por azar.
+
+**Decisión / Cambio:**
+- **La frase:** pasa a ser "llegó 10 días después de lo prometido" (`FRASES_MOTIVO` en
+  `extraccion/generar_documentos.py`).
+- **Revisión de las demás frases:** ninguna otra se lee como dos motivos de la lista. Los dos detalles de `otro` ("el
+  color no combina con mi escritorio", "me lo regalaron repetido en Navidad") rozan con `ya_no_lo_quiere`, pero son
+  casos difíciles a propósito (ningún motivo de la lista los describe exactamente) y el modelo los acertó en las 6
+  corridas de la #62 a la #64. Se dejan.
+- **Prueba nueva** (`tests/test_documentos_extraccion.py`): cada motivo tiene sus señales (por ejemplo, `llego_tarde`:
+  "tarde", "después de"; `ya_no_lo_quiere`: "arrepentí", "ya no lo necesit"). Cada frase debe tener una señal de su
+  motivo y ninguna de otro, y los detalles de `otro` ninguna. La frase vieja no la pasaría.
+- **Documentos regenerados:** cambiaron solo los textos de D-004, D-008, D-012, D-013, D-017 y D-025; ninguna
+  respuesta correcta. La prueba que los compara byte a byte lleva la nota de por qué.
+- **Línea base:** 3 corridas de la variante (b) (criterio de fechas + ejemplos) con los documentos nuevos.
+
+**Qué se rompió (y se arregló antes de seguir):** con la frase que sugería el usuario, "llegó 10 días después de la
+fecha prometida", cambiaron **28 archivos**, no 6. Las devoluciones D-018 a D-025 y las facturas F-021 a F-025 salieron
+con otros clientes, otros productos y otras fechas, entre ellas F-024 y D-018, que la #63 venía siguiendo.
+- **Por qué:** todos los documentos comparten un mismo generador de números aleatorios, y `ruido_ocr` saca un número
+  por cada palabra de 4 letras o más. La frase vieja tenía 4 palabras así ("llegó", "tarde", "necesitaba", "tiempo"); la
+  sugerida tenía 5. En D-017, que es `ocr`, ese número de más corrió la secuencia, y todo lo que se generó después
+  cambió.
+- **Arreglo:** una frase con las mismas 4 ("llegó", "días", "después", "prometido"). Una nota en el generador lo
+  explica.
+- **Alternativa descartada por ahora:** un generador aleatorio por documento (por ejemplo, con la semilla y el id). Así
+  un cambio en un documento no tocaría los demás, pero cambiaría los 50 documentos una vez y se perdería la comparación
+  con la #62 y la #63. Si el generador vuelve a cambiar, conviene hacerlo.
+
+**Resultados** (3 corridas, variante (b), Haiku 5.5, 2.826 tokens de entrada por llamada, 0,0231 USD cada una):
+
+| Corrida | Precisión | Documentos perfectos | Errores |
+|---|---|---|---|
+| 1 | 99,7 % (703/705) | 48/50 | F-020, D-020 |
+| 2 | 99,7 % (703/705) | 48/50 | F-016, F-020 |
+| 3 | 99,6 % (702/705) | 47/50 | F-016, F-020, D-020 |
+
+- **Los 6 documentos de la frase nueva:** bien en las 3 corridas (18 de 18). Era la ambigüedad, no el modelo.
+- **Error real (falla en las 3):** **F-020**, el proveedor "Distribuidora Ficticia de Córnputo" (`rn` por `m`) se copia
+  como "Córnputo" o "Córputo". El ejemplo de la #63 enseña `e`→`c` ("Transportcs"), no `rn`→`m`: el modelo generalizó
+  a una confusión parecida (F-019) pero no a esta.
+- **Ruido (falla a veces):**
+  - **F-016** (2 de 3): "M0biliario". Falló en las 3 corridas de la #62 y la #63, y aquí acertó una vez: está en el
+    borde;
+  - **D-020** (2 de 3): la fecha "15/12/2026" sale como 2026-11-15. El orden día/mes está bien; se equivoca el mes. No
+    había aparecido antes.
+- **Casos difíciles:** 10 de 10 en las 3 corridas.
+
+**Línea base de la 4.7:** 99,6-99,7 %, con F-020 como error real y F-016 y D-020 como ruido. Una mejora de la 4.7 debe
+arreglar F-020 o el ruido de forma consistente, y se compara por documento contra estas 3 corridas
+(`registros/extraccion/20261222-132907`, `-132938` y `-133002`, fuera de git).
+
+**Qué se aprendió:**
+- **Una respuesta correcta discutible se ve como fallo intermitente.** Con la frase clara, el "error" desapareció en
+  18 de 18. Antes de culpar al modelo, revisar si el dato admite dos lecturas.
+- **En un generador determinista, todo está acoplado por la secuencia aleatoria.** Un cambio de una palabra puede
+  rehacer la mitad de los documentos. La prueba byte a byte lo deja ver en el diff, y por eso se revisó antes de
+  medir.
+- **Varias corridas separan lo real del azar.** Con una sola, F-016 parecía un error fijo y D-020 no existía. Con
+  tres, cada error tiene una frecuencia, y para la 4.7 importa: reintentar puede arreglar el ruido (D-020), pero no un
+  error que el modelo comete siempre (F-020) si no se le dice qué está mal.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

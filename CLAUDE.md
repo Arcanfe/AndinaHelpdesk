@@ -202,7 +202,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.6 terminadas (bitácora #54 a #63; la #60 cierra el hueco de la 4.3b). La 4.7 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.6 terminadas (bitácora #54 a #64; la #60 cierra el hueco de la 4.3b). La 4.7 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -453,6 +453,13 @@ de extracción) se detallan cuando el usuario inicie cada una.
   Cuestan unos 640 tokens de entrada por llamada (+29 %; +16 % en el costo de la corrida).
 - Extracción (4.6): la variante **por defecto es con ejemplos** (mejor resultado medido); `--sin-ejemplos` queda para
   medir. Con una corrida por variante, las diferencias de 1 o 2 documentos pueden ser azar.
+- Extracción (#64): cada frase de motivo del generador se lee como **un solo motivo** (lo revisa
+  `tests/test_documentos_extraccion.py` con señales por motivo). Una respuesta correcta discutible mide ruido, no
+  extracción. Al cambiar una frase, mantener cuántas palabras de 4 letras o más tiene: `ruido_ocr` saca un número
+  aleatorio por cada una, y cambiar la cuenta cambia todos los documentos que se generan después.
+- Extracción (#64): la **línea base de la 4.7** son 3 corridas de la variante con ejemplos sobre los documentos de la
+  #64: 99,7 %, 99,7 % y 99,6 %. Error real (falla en las 3): F-020 (proveedor con `rn` por `m`). Ruido (falla a veces):
+  F-016 (proveedor) y D-020 (fecha). Se compara por documento contra las 3 corridas, no contra una.
 
 ## Pendientes para fases futuras
 

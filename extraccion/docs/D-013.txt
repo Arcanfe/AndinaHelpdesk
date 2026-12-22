@@ -5,7 +5,7 @@ Fecha: 5 de diciembre de 2026
 
 Hola:
 
-Quiero devolver 1 Lámpara de escritorio del pedido PED-0006. El motivo: llegó tarde y ya no lo necesitaba a tiempo.
+Quiero devolver 1 Lámpara de escritorio del pedido PED-0006. El motivo: llegó 10 días después de lo prometido.
 Les pido el reembolso de $120.000.
 
 Quedo pendiente de su respuesta,
