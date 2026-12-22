@@ -54,6 +54,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 .claude/settings.json # Permisos (allow / ask / deny) y registro de hooks; compartido en git
 pedidos/
   modelos.py      # Cliente, Pedido, ItemPedido, EstadoPedido
+  intentos.py     # hash_email() (HMAC del email normalizado) + RepositorioIntentos (en memoria y SQL): fallos de verificación por email
   repositorio.py  # RepositorioPedidos (interfaz) + implementación en memoria con datos de ejemplo
   repositorio_sql.py # RepositorioPedidosSQL: misma interfaz, sobre SQLite
   reembolsos.py   # Reembolso + RepositorioReembolsos (interfaz, en memoria y SQL)
@@ -92,6 +93,7 @@ tests/
   test_nombres_herramientas.py # Nombres alineados: DEFINICIONES, _EJECUTORES, HERRAMIENTAS_EXPUESTAS, settings.json
   test_hook_andina.py      # Hook proteger_andina: deny / ask / pasa, con el JSON de Claude Code; deny y hook en settings
   test_identidad.py        # Verificación, mensajes sin pistas, bloqueo, las dos Ana Gómez, identidad_requerida
+  test_intentos_email.py   # Fallos por email entre sesiones: bloqueo a los 5 en 15 min, se vence, sin emails en texto, mensaje sin pistas
   test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
   test_agente_configuracion.py # Agente: exactamente 8 herramientas, sin configuraciones, modelo, prompt de una sola fuente
   test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan), resources solo de andina y auditoría
@@ -162,13 +164,16 @@ docs/
 ## Configuración y secretos
 
 - La llave de Claude va en `.env` como `ANTHROPIC_API_KEY` (plantilla en `.env.example`).
+- La llave del hash de emails (4.2) va en `.env` como `ANDINA_CLAVE_INTENTOS` (obligatoria para verificar identidades;
+  se genera con `python -c "import secrets; print(secrets.token_hex(32))"`). Se lee con `config.requerir_clave_intentos()`.
+  Las pruebas y las evaluaciones usan `CLAVE_INTENTOS_PRUEBAS` (`scripts/entorno_pruebas.py`), no la de `.env`.
 - `.env` está en `.gitignore`: **nunca** subirlo ni escribir la llave en código.
 - Se accede solo vía `config.py` (`config.requerir_api_key()`, `config.ANTHROPIC_MODEL`).
 
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 y 4.1 terminadas (bitácora #54 y #55). La 4.2 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.2 terminadas (bitácora #54 a #56). La 4.3 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -210,7 +215,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 |-------|---------|--------|
 | 4.0 | Fechas del seed relativas a hoy, con "hoy" inyectable para que las pruebas y la evaluación usen la fecha fija | ✅ Terminada |
 | 4.1 | El agente puede leer solo los resources de `andina` (`andina://politica-reembolsos` y `andina://faqs`) | ✅ Terminada |
-| 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ⏳ Pendiente |
+| 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ✅ Terminada |
 | 4.3 | Cancelaciones de pedidos y reembolso de pedidos cancelados ya pagados | ⏳ Pendiente |
 | 4.4 a 4.8 | Pipeline de extracción, según el plan original de la Fase 4 (se detalla al llegar) | ⏳ Pendiente |
 | 4.9 | Cierre de la fase | ⏳ Pendiente |
@@ -315,7 +320,17 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de
-  intentos vive en la sesión, así que `/nuevo` o reiniciar el servidor MCP lo reinicia. (La etapa 4.2 lo pasa a la base.)
+  intentos **de la sesión** (3) se reinicia con `/nuevo` o al reiniciar el servidor MCP. Desde la 4.2 lo complementa el
+  contador por email, en la base, que no se reinicia.
+- Identidad (4.2, bitácora #56): cada fallo de `verificar_identidad` se registra **por email intentado** (exista o no)
+  en la tabla `intentos_verificacion`, con el **HMAC-SHA256** del email normalizado (minúsculas, sin espacios) y la fecha
+  y hora; **nunca** el email en texto ni el número de pedido. Con **5 fallos en 15 minutos** (`MAX_FALLOS_POR_EMAIL`,
+  `VENTANA_FALLOS`), ese email se rechaza **antes de comparar** los datos, aunque sean correctos, con un mensaje genérico
+  (intentar más tarde o pedir una persona) que no dice si el email existe. Los rechazos por bloqueo cuentan en la sesión
+  pero **no** se registran en la tabla, así que el bloqueo vence 15 minutos después de los fallos que lo causaron. Un
+  éxito no borra los fallos del email. "Ahora" es `_ahora()`, inyectable en las pruebas.
+- Identidad (riesgo aceptado, 4.2): quien conozca el email de un cliente puede bloquearlo 15 minutos con 5 intentos. Por
+  eso existe la salida de `escalar_a_humano`, que no necesita verificación.
 - Seed (4.0, bitácora #54): las fechas se escriben una vez, para una **fecha de referencia**, y `sembrar()` las mueve
   **todas el mismo número de días** (un desplazamiento uniforme conserva retrasos y plazos). "Hoy" se **inyecta**: la app
   usa la fecha real y las pruebas la de referencia. `pedidos/repositorio.py` (la demo en memoria) sigue con fechas fijas.
@@ -330,11 +345,11 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 ## Pendientes para fases futuras
 
 El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están planeados en la Fase 4:
-intentos de verificación → 4.2, huecos de política → 4.3. El máximo de escalados y el control de un ticket por caso
-siguen siendo por sesión (no entran en la 4.2). Ya resueltos: "Datos de prueba que envejecen" (4.0, bitácora #54) y
-"El agente no lee los resources" (4.1, bitácora #55).
+huecos de política → 4.3. Ya resueltos: "Datos de prueba que envejecen" (4.0, bitácora #54), "El agente no lee los
+resources" (4.1, bitácora #55) y los intentos de verificación entre sesiones (4.2, bitácora #56).
 
 - **Huecos de política** (bitácora #51): ¿qué pasa con un pedido **cancelado y ya pagado**? ¿Se deben poder **cancelar**
   pedidos pendientes? Hoy no hay regla ni herramienta: los dos casos se escalan.
-- **Contadores por sesión:** los intentos de verificación, el máximo de escalados y el control de un ticket por caso se
-  reinician con una conversación nueva o al reanudar (bitácora #45, #49, #50 y #51).
+- **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso se reinician con una
+  conversación nueva o al reanudar (bitácora #49, #50 y #51). Los intentos de verificación ya tienen además el contador
+  por email en la base (4.2).

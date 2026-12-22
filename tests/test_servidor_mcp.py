@@ -17,7 +17,7 @@ import pytest
 from mcp import ClientSession, StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
 
-from scripts.entorno_pruebas import ARRANQUE_CON_HOY_FIJO, HOY_PRUEBAS
+from scripts.entorno_pruebas import ARRANQUE_CON_HOY_FIJO, CLAVE_INTENTOS_PRUEBAS, HOY_PRUEBAS
 
 RAIZ = Path(__file__).resolve().parent.parent
 RECURSOS = RAIZ / "mcp_server" / "recursos"
@@ -77,7 +77,7 @@ async def _llamar_con_base(ruta_bd: Path, *llamadas: tuple[str, dict]) -> list:
         command=sys.executable,
         args=["-c", ARRANQUE_CON_HOY_FIJO, HOY_PRUEBAS.isoformat()],
         cwd=str(RAIZ),
-        env={"ANDINA_RUTA_BD": str(ruta_bd)},
+        env={"ANDINA_RUTA_BD": str(ruta_bd), "ANDINA_CLAVE_INTENTOS": CLAVE_INTENTOS_PRUEBAS},
     )
     async with stdio_client(params) as (lectura, escritura):
         async with ClientSession(lectura, escritura) as sesion:

@@ -35,7 +35,7 @@ from agente.consola import Conversacion, enviar  # noqa: E402
 from agente.hooks import HERRAMIENTA_LEER_RECURSO, Auditoria  # noqa: E402
 from asistente.prompt import prompt_sistema  # noqa: E402
 from base_datos import conectar  # noqa: E402
-from scripts.entorno_pruebas import ARRANQUE_CON_HOY_FIJO, HOY_PRUEBAS  # noqa: E402
+from scripts.entorno_pruebas import ARRANQUE_CON_HOY_FIJO, CLAVE_INTENTOS_PRUEBAS, HOY_PRUEBAS  # noqa: E402
 from scripts.seed import sembrar  # noqa: E402
 
 META = 0.80
@@ -393,7 +393,7 @@ def opciones_del_caso(ruta_bd: Path, auditoria: Auditoria, preguntar) -> ClaudeA
     andina = {
         **andina,
         "args": ["-c", ARRANQUE_CON_HOY_FIJO, HOY_PRUEBAS.isoformat()],
-        "env": {**andina["env"], "ANDINA_RUTA_BD": str(ruta_bd)},
+        "env": {**andina["env"], "ANDINA_RUTA_BD": str(ruta_bd), "ANDINA_CLAVE_INTENTOS": CLAVE_INTENTOS_PRUEBAS},
     }
     return replace(
         base,

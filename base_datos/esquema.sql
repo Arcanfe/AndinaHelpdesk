@@ -69,6 +69,15 @@ CREATE TABLE tickets (
     )
 ) STRICT;
 
+-- Intentos fallidos de verificar_identidad, por email intentado (etapa 4.2, bitácora #56). Sin el email en texto ni el
+-- número de pedido: solo el HMAC-SHA256 (hexadecimal) del email normalizado y cuándo falló. Cuenta exista o no el email.
+CREATE TABLE intentos_verificacion (
+    id         INTEGER PRIMARY KEY,
+    email_hash TEXT NOT NULL CHECK (length(email_hash) = 64),
+    fecha_hora TEXT NOT NULL  -- ISO (YYYY-MM-DDTHH:MM:SS), ordena bien como texto
+) STRICT;
+
 CREATE INDEX idx_pedidos_cliente ON pedidos (cliente_id);
+CREATE INDEX idx_intentos_email ON intentos_verificacion (email_hash, fecha_hora);
 CREATE INDEX idx_items_pedido ON items_pedido (pedido_numero);
 CREATE INDEX idx_reembolsos_pedido ON reembolsos (pedido_numero);

@@ -14,8 +14,14 @@ import pytest
 import config
 from asistente import herramientas
 from asistente.sesion import Sesion
-from pedidos import RepositorioPedidosSQL, RepositorioReembolsosSQL, RepositorioTicketsSQL, obtener_pedido
-from scripts.entorno_pruebas import HOY_PRUEBAS  # "Hoy" fijo: las pruebas no dependen del día en que se corren
+from pedidos import (
+    RepositorioIntentosSQL,
+    RepositorioPedidosSQL,
+    RepositorioReembolsosSQL,
+    RepositorioTicketsSQL,
+    obtener_pedido,
+)
+from scripts.entorno_pruebas import CLAVE_INTENTOS_PRUEBAS, HOY_PRUEBAS  # "Hoy" fijo: no depende del día real
 from scripts.seed import sembrar
 
 
@@ -44,7 +50,9 @@ def bd(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(herramientas, "_repo_pedidos", RepositorioPedidosSQL(ruta))
     monkeypatch.setattr(herramientas, "_repo_reembolsos", RepositorioReembolsosSQL(ruta))
     monkeypatch.setattr(herramientas, "_repo_tickets", RepositorioTicketsSQL(ruta))
+    monkeypatch.setattr(herramientas, "_repo_intentos", RepositorioIntentosSQL(ruta))
     monkeypatch.setattr(herramientas, "_hoy", lambda: HOY_PRUEBAS)
+    monkeypatch.setattr(config, "CLAVE_INTENTOS", CLAVE_INTENTOS_PRUEBAS)  # No depende de .env
     return ruta
 
 

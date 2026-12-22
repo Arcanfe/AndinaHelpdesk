@@ -31,7 +31,8 @@ from pedidos import (  # noqa: E402
     RepositorioPedidosEnMemoria,
 )
 
-TABLAS = ("tickets", "reembolsos", "items_pedido", "pedidos", "productos", "clientes")  # De hijas a padres
+# De hijas a padres. intentos_verificacion (4.2) no tiene llaves foráneas y empieza vacía.
+TABLAS = ("intentos_verificacion", "tickets", "reembolsos", "items_pedido", "pedidos", "productos", "clientes")
 
 # "Hoy" para el que están escritas todas las fechas de este archivo y de pedidos/repositorio.py. Es la misma fecha de
 # las pruebas (HOY_PRUEBAS): sembrar con hoy=FECHA_REFERENCIA deja los datos exactamente como están escritos.

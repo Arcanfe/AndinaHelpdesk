@@ -10,7 +10,9 @@ no basta, porque puede haber otros clientes con el mismo nombre.
 
 Porque el email y el número de pedido no corresponden al mismo cliente. Revisa los dos datos. Por seguridad no se
 indica cuál de los dos no coincide, y después de varios intentos fallidos la verificación se bloquea en esa
-conversación.
+conversación. Además, si con un mismo email se acumulan varios intentos fallidos en poco tiempo, la verificación con
+ese email se pausa por unos minutos, aunque sea desde otra conversación. Puedes intentarlo más tarde o pedir que una
+persona del equipo revise tu caso.
 
 ## ¿Qué significa cada estado?
 

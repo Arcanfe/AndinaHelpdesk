@@ -19,6 +19,20 @@ RUTA_BD: Path = (
 )
 
 
+# Llave secreta para el hash (HMAC) de los emails en los intentos fallidos de verificación (etapa 4.2, bitácora #56).
+CLAVE_INTENTOS: str | None = os.getenv("ANDINA_CLAVE_INTENTOS") or None
+
+
+def requerir_clave_intentos() -> str:
+    """Devuelve la llave del hash de emails o falla con un mensaje claro si no está configurada."""
+    if not CLAVE_INTENTOS:
+        raise RuntimeError(
+            "Falta ANDINA_CLAVE_INTENTOS en .env (ver .env.example). Genérala con: "
+            'python -c "import secrets; print(secrets.token_hex(32))"'
+        )
+    return CLAVE_INTENTOS
+
+
 def requerir_api_key() -> str:
     """Devuelve la llave de Claude o falla con un mensaje claro si no está configurada."""
     if not ANTHROPIC_API_KEY:

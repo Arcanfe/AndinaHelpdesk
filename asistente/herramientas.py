@@ -21,6 +21,8 @@ from pedidos import (
     HandoffInvalido,
     Pedido,
     Reembolso,
+    RepositorioIntentos,
+    RepositorioIntentosSQL,
     RepositorioPedidos,
     RepositorioPedidosSQL,
     RepositorioReembolsos,
@@ -28,6 +30,7 @@ from pedidos import (
     RepositorioTickets,
     RepositorioTicketsSQL,
     consultar_pedidos,
+    hash_email,
     numero_ticket,
     obtener_pedido,
 )
@@ -37,6 +40,12 @@ from .sesion import MAX_ESCALADOS_POR_SESION, MAX_INTENTOS_VERIFICACION, Sesion
 LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
 PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todavía se permite
 
+# Intentos fallidos por email, en la base y entre sesiones (etapa 4.2, bitácora #56). Con MAX_FALLOS_POR_EMAIL fallos
+# dentro de VENTANA_FALLOS, la verificación con ese email se rechaza sin comparar los datos. El contador por sesión
+# (MAX_INTENTOS_VERIFICACION, #45) se mantiene aparte.
+MAX_FALLOS_POR_EMAIL = 5
+VENTANA_FALLOS = timedelta(minutes=15)
+
 # Registro de errores internos. Va a stderr: en el MCP, stdout es el canal del protocolo.
 log = logging.getLogger("asistente.herramientas")
 
@@ -44,9 +53,12 @@ log = logging.getLogger("asistente.herramientas")
 _repo_pedidos: RepositorioPedidos = RepositorioPedidosSQL(config.RUTA_BD)
 _repo_reembolsos: RepositorioReembolsos = RepositorioReembolsosSQL(config.RUTA_BD)
 _repo_tickets: RepositorioTickets = RepositorioTicketsSQL(config.RUTA_BD)
+_repo_intentos: RepositorioIntentos = RepositorioIntentosSQL(config.RUTA_BD)
 
 # Qué día es hoy para las reglas de plazo. Las pruebas la reemplazan por una fecha fija (tests/conftest.py).
 _hoy: Callable[[], date] = date.today
+# Fecha y hora actuales para la ventana de intentos fallidos. Las pruebas la reemplazan para simular el paso del tiempo.
+_ahora: Callable[[], datetime] = datetime.now
 
 DEFINICIONES: list[dict[str, Any]] = [
     {
@@ -56,7 +68,8 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Si coinciden, la conversación queda asociada a ese cliente y devuelve su nombre; si no, devuelve un "
             "error 'Los datos no coinciden' sin decir cuál dato falló. Úsala antes de cualquier otra herramienta, "
             "en cuanto el cliente dé los dos datos; si falta alguno, pídeselo primero. Nunca identifiques al "
-            "cliente solo por su nombre. Tras varios intentos fallidos, la verificación se bloquea en la conversación."
+            "cliente solo por su nombre. Tras varios intentos fallidos, la verificación se bloquea en la conversación, "
+            "y un email con demasiados intentos fallidos se bloquea por un tiempo."
         ),
         "input_schema": {
             "type": "object",
@@ -261,6 +274,11 @@ MENSAJE_VERIFICACION_BLOQUEADA = (
     "La verificación de identidad quedó bloqueada en esta conversación por demasiados intentos fallidos. "
     "No se pueden consultar ni modificar pedidos en esta conversación."
 )
+# Genérico a propósito: igual exista o no el email, y sin repetirlo (4.2, bitácora #56).
+MENSAJE_EMAIL_BLOQUEADO = (
+    "No se puede verificar la identidad con ese email por ahora, por demasiados intentos fallidos. Pide al cliente "
+    "que lo intente más tarde, u ofrécele pasar su caso a una persona del equipo."
+)
 MENSAJE_DATOS_NO_COINCIDEN = (
     "Los datos no coinciden. Pide al cliente que revise su email y el número de pedido. Intentos restantes: {restantes}."
 )
@@ -362,15 +380,24 @@ def _es_del_tipo(valor: Any, tipo: str) -> bool:
 def _verificar_identidad(sesion: Sesion, email: str, numero_pedido: str) -> dict:
     if sesion.bloqueada:
         raise VerificacionFallida(MENSAJE_VERIFICACION_BLOQUEADA)
+    # Email bloqueado (4.2): se rechaza ANTES de comparar los datos, aunque sean correctos. Cuenta para la sesión,
+    # pero no se registra en la tabla: si se registrara, reintentar mantendría bloqueado al cliente para siempre.
+    ahora = _ahora().replace(microsecond=0)
+    email_hash = hash_email(email, config.requerir_clave_intentos())
+    if _repo_intentos.contar_posteriores(email_hash, ahora - VENTANA_FALLOS) >= MAX_FALLOS_POR_EMAIL:
+        sesion.intentos_fallidos += 1
+        raise VerificacionFallida(MENSAJE_EMAIL_BLOQUEADO)
     pedido = obtener_pedido(numero_pedido, repositorio=_repo_pedidos)
     if pedido is None or pedido.cliente.email.strip().lower() != email.strip().lower():
         # Mismo mensaje si el pedido no existe, si es de otro cliente o si el email no es: no da pistas.
         # Un fallo no borra una identidad ya verificada.
+        _repo_intentos.registrar(email_hash, ahora)  # Exista o no el email: solo su hash y cuándo (4.2)
         sesion.intentos_fallidos += 1
         if sesion.bloqueada:
             raise VerificacionFallida(f"Los datos no coinciden. {MENSAJE_VERIFICACION_BLOQUEADA}")
         restantes = MAX_INTENTOS_VERIFICACION - sesion.intentos_fallidos
         raise VerificacionFallida(MENSAJE_DATOS_NO_COINCIDEN.format(restantes=restantes))
+    # Un éxito tampoco borra los fallos del email en la base (4.2): se vencen solos con la ventana.
     # Un éxito NO reinicia intentos_fallidos: los fallos cuentan para toda la sesión. Si se reiniciaran, verificarse
     # con datos propios entre intento e intento permitiría probar datos ajenos sin fin (bitácora #45).
     sesion.cliente_id = pedido.cliente.id

@@ -65,6 +65,13 @@ paths:
   `_pedido_del_cliente`, nunca con `consultar_pedidos` / `obtener_pedido` directo en un ejecutor.
 - Los fallos de verificación cuentan para **toda la sesión**: una verificación correcta **no** reinicia
   `intentos_fallidos` (si lo hiciera, intercalar verificaciones propias permitiría fuerza bruta).
+- Además, los fallos se cuentan **por email intentado, en la base** (tabla `intentos_verificacion`, etapa 4.2): exista
+  o no el email. Con `MAX_FALLOS_POR_EMAIL` fallos en `VENTANA_FALLOS`, `verificar_identidad` rechaza ese email
+  **antes de comparar** los datos, con `MENSAJE_EMAIL_BLOQUEADO` (genérico: no dice si el email existe). Los rechazos
+  por bloqueo cuentan en la sesión, pero **no** se registran en la tabla.
+- En esa tabla **nunca** va el email en texto ni el número de pedido: solo `hash_email()` (`pedidos/intentos.py`,
+  HMAC-SHA256 del email normalizado con la llave `config.requerir_clave_intentos()`) y la fecha y hora. "Ahora" se
+  obtiene con `_ahora()`, nunca con `datetime.now()` directo: las pruebas lo reemplazan.
 - En el agente, una conversación reanudada o bifurcada empieza **sin verificar**, y `crear_hook_reverificacion`
   (`agente/hooks.py`) exige que el cliente escriba de nuevo su email y su pedido. No quitar el hook confiando en el
   prompt: el historial trae los datos viejos (bitácora #50).

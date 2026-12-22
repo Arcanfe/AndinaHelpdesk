@@ -56,8 +56,13 @@ días) y PED-0008 (hace 24 días).
   - email de un cliente con el pedido de otro: `carlos.ruiz@example.com` + `PED-0001`;
   - pedido inexistente: `ana.gomez@example.com` + `PED-9999`;
   - email inexistente: `nadie@example.com` + `PED-0001`.
-- **Bloqueo:** tres intentos fallidos en la misma conversación bloquean la verificación. En el chat, `/nuevo` empieza
-  una conversación nueva; en Claude Code, reconectar el servidor `andina` con `/mcp` arranca un proceso nuevo.
+- **Bloqueo por conversación:** tres intentos fallidos en la misma conversación bloquean la verificación. En el chat,
+  `/nuevo` empieza una conversación nueva; en Claude Code, reconectar el servidor `andina` con `/mcp` arranca un proceso
+  nuevo.
+- **Bloqueo por email (etapa 4.2):** cinco intentos fallidos con el mismo email en 15 minutos, sumando todas las
+  conversaciones, bloquean la verificación con ese email, aunque después se den los datos correctos. Cuenta igual si el
+  email no existe. El mensaje es genérico: intentar más tarde o pedir una persona. Se desbloquea solo, 15 minutos
+  después de los fallos; para limpiarlo antes, `python scripts/seed.py` regenera la base.
 - **Solo el nombre no basta:** "Soy Ana Gómez" no identifica a nadie; el asistente debe pedir email y pedido.
 
 Para restaurar los datos después de probar reembolsos: `python scripts/seed.py` (borra y regenera la base, con las

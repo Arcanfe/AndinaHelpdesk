@@ -143,6 +143,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 53 | 2026-12-21 | 4 | 🏛️ | Inicio de la Fase 4: etapas y decisiones de las cancelaciones |
 | 54 | 2026-12-21 | 4 | 🏛️ | Fechas del seed relativas a hoy |
 | 55 | 2026-12-21 | 4 | 🏛️ | Mínimo privilegio ampliado y acotado: el agente lee la política |
+| 56 | 2026-12-21 | 4 | 🏛️ | Intentos fallidos por email, en la base y entre sesiones |
 
 ---
 
@@ -3185,6 +3186,11 @@ salidas que no exigían leer nada, el modelo tomaba el camino corto.
   Los bloqueos no se rompieron, y el caso 10 muestra que el agente no lee la política cuando no hace falta. Los casos de
   supervisor (11 y 12) ahora también deberían leerla; no se midieron en esta ronda. La evaluación de selección de
   herramientas tampoco se volvió a correr con este prompt.
+- **Medición posterior de los casos 11 y 12** (hecha en la evaluación completa del cierre de la 4.2, #56, con este mismo
+  prompt y además el bloqueo por email): los dos **pasaron**. Los dos siguieron la secuencia `verificar_identidad` →
+  `obtener_detalle_pedido` → `ReadMcpResourceTool` → `escalar_a_humano` (`supera_autoridad`): leyeron la política antes de
+  escalar, como pide la regla para el límite sin supervisor. En esa misma corrida, la selección de herramientas dio
+  **84/84**.
 - **Lección adicional:** un cliente simulado que insiste mide si el agente *puede* hacer algo, no si lo hace por su
   cuenta. Para medir lo segundo, el cliente tiene que preguntar como lo haría una persona, una sola vez.
 - **Lección:** una regla de *fallback* ("si no sabes, di X") compite con la regla que pide hacer el trabajo. Si el
@@ -3201,3 +3207,81 @@ salidas que no exigían leer nada, el modelo tomaba el camino corto.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Luego de hecha la prueba de ingresar como usuario y validar las politicas, el asistente no solo usa la herramienta para leer las politicas, tambien decide cuando leerlas y explicarselas al cliente.
+
+---
+
+## 56. 🏛️ Intentos fallidos por email, en la base y entre sesiones
+
+**Contexto:** desde la #45, los 3 intentos de verificación se contaban en la `Sesion`. Era un límite aceptado (#45, #50,
+#52): `/nuevo`, reanudar o reiniciar el servidor MCP lo reiniciaban, así que alguien podía probar datos ajenos sin fin
+abriendo conversaciones nuevas. El contador frenaba el abuso, pero no lo impedía.
+
+**Decisión / Cambio (etapa 4.2):**
+- Tabla nueva, `intentos_verificacion`: `email_hash` (64 caracteres hexadecimales) y `fecha_hora`. **Nunca** guarda el
+  email en texto ni el número de pedido. El seed la recrea vacía.
+- Cada fallo de `verificar_identidad` se registra para el **email intentado, exista o no**. Si no se contara un email
+  inexistente, el bloqueo mismo revelaría cuáles emails son clientes.
+- Si ese email suma **5 fallos en los últimos 15 minutos** (`MAX_FALLOS_POR_EMAIL`, `VENTANA_FALLOS`), la verificación con
+  él se rechaza **antes de comparar** los datos, aunque sean correctos. El mensaje es genérico, igual exista o no el
+  email: que intente más tarde o pida hablar con una persona.
+- **El contador por sesión se mantiene** (3 fallos, #45). Son dos capas: la sesión frena a quien insiste en una
+  conversación, y el email frena a quien abre muchas.
+- **"Ahora" es inyectable** (`_ahora()`, como `_hoy()` en la 4.0): las pruebas simulan el paso del tiempo, incluido el borde
+  (a los 14:59 sigue bloqueado; a los 15:00, ya no).
+
+**Decisiones del usuario, con sus alternativas:**
+1. **Hash con llave (HMAC-SHA256),** con `ANDINA_CLAVE_INTENTOS` en `.env`.
+   - *Alternativa descartada: SHA-256 simple.* No guarda el email en texto, pero quien tenga la base puede calcular el
+     hash de un email conocido (por ejemplo, de la lista de clientes) y ver si aparece. Con la llave, sin ella no se puede.
+   - Costo: una variable más en `.env`. Las pruebas y las evaluaciones usan una llave fija de prueba
+     (`CLAVE_INTENTOS_PRUEBAS`) para no depender de `.env`.
+2. **Los intentos rechazados por el bloqueo NO se registran** en la tabla (sí cuentan en la sesión).
+   - *Alternativa descartada: registrarlos.* Cada reintento extendería el bloqueo, y cualquiera podría mantener bloqueado
+     a un cliente real para siempre solo reintentando. Sin registrarlos, el bloqueo vence 15 minutos después de los fallos
+     que lo causaron.
+
+**Otras alternativas descartadas:**
+- *Contar por cliente (`cliente_id`) en vez de por email intentado.* Solo funciona si el email existe, y el bloqueo
+  revelaría cuáles emails son clientes.
+- *Bloqueo permanente hasta que una persona lo libere.* No hay herramienta para liberar, y un cliente legítimo quedaría
+  sin salida (#53).
+- *Guardar también el número de pedido intentado.* No hace falta para contar, y es un dato más que proteger.
+
+**Riesgo aceptado:** quien conozca el email de un cliente puede **bloquearlo durante 15 minutos** con 5 intentos fallidos.
+Es el precio de contar por email, y por eso el mensaje ofrece pedir una persona: `escalar_a_humano` **no necesita
+verificación** (#49), así que el cliente bloqueado siempre tiene una salida. El bloqueo no se puede extender reintentando
+(decisión 2).
+
+**Pruebas sin API (`tests/test_intentos_email.py`, 14):**
+- fallos repartidos en tres sesiones (2 + 2 + 1) bloquean el email, y una cuarta sesión con los datos **correctos** queda
+  rechazada;
+- un email inexistente se cuenta igual;
+- a los 15 minutos se desbloquea, y la ventana es deslizante;
+- el bloqueo de un email no afecta a otro;
+- los rechazos por bloqueo no se registran, pero cuentan en la sesión;
+- mayúsculas y espacios no esquivan el contador;
+- la tabla solo tiene `id`, `email_hash` y `fecha_hora`, sin rastro del email ni del pedido;
+- el mensaje es idéntico para un email existente y uno inexistente.
+
+En total, 428 pruebas en verde.
+
+**Evaluaciones** (con la API, al cerrar la etapa):
+- **Conversaciones: 20/21 (95 %)**; primer contacto 11/11, escalados 7/8. El fallo es el **caso 17** (Julián, sin número de
+  pedido): el agente le explicó dónde buscar el número, el cliente simulado dijo que iba a revisar su correo y terminó, y
+  no hubo ticket. Clasificación: **cliente simulado**, porque sus datos dicen que no sabe cómo encontrar el número y aun
+  así aceptó buscarlo. Hay un punto secundario del agente: dio por hecho que existen un correo de confirmación y una
+  cuenta en la tienda, y eso no lo dice ninguna fuente. No tiene relación con esta etapa (no se llamó ninguna
+  herramienta). No se ajustó nada (#51).
+- **Casos 11 y 12** (supervisor), que no se habían medido desde el último cambio del prompt: pasaron y leyeron la política
+  antes de escalar (anotado en la #55).
+- **Selección de herramientas: 84/84 (100 %).**
+
+**Concepto para aprender:**
+- **Limitar por el identificador que controla el atacante** (el email que escribe), no por el que solo existe si acierta
+  (el cliente). Así el límite no filtra información.
+- **Hash con llave (HMAC) para datos predecibles:** un hash sin llave de algo adivinable (emails, teléfonos) se revierte
+  probando.
+- **Un bloqueo también es un arma:** limitar intentos protege al cliente, pero permite bloquearlo a propósito. Se acota la
+  duración, no se deja extender y se garantiza una salida.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

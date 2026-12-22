@@ -1,3 +1,10 @@
+from .intentos import (
+    RepositorioIntentos,
+    RepositorioIntentosEnMemoria,
+    RepositorioIntentosSQL,
+    hash_email,
+    normalizar_email,
+)
 from .modelos import Cliente, EstadoPedido, ItemPedido, Pedido
 from .reembolsos import (
     Reembolso,
@@ -19,6 +26,11 @@ from .tickets import (
 )
 
 __all__ = [
+    "RepositorioIntentos",
+    "RepositorioIntentosEnMemoria",
+    "RepositorioIntentosSQL",
+    "hash_email",
+    "normalizar_email",
     "CATEGORIAS_ESCALADO",
     "Handoff",
     "HandoffInvalido",
