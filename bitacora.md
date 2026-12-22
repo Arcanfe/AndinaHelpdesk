@@ -3285,3 +3285,9 @@ En total, 428 pruebas en verde.
   duración, no se deja extender y se garantiza una salida.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+- He probado de la siguiente manera:
+  - Verificar el ingreso como Marta con datos incorrectos (marta.salazar@example.com y PED-0001). 
+  - Repetir usando /nuevo entre intentos, hasta 5 fallos.
+  - En una conversación nueva, verificar esta vez con los datos correctos (marta.salazar@example.com y PED-0008).
+- En este caso, sigue estando bloqueado el usuario. Indicando que la sesion ya no depende del ingreso a la sesion.
+  - Verificar como otro cliente. En este caso lo permite, indicando que no bloquea todos los ingresos, sino solo el usuario con problemas.
