@@ -54,9 +54,17 @@ def servidor(tmp_path_factory) -> dict:
     return asyncio.run(_consultar_servidor(ruta))
 
 
-def test_lista_las_6_herramientas(servidor):
+def test_lista_las_7_herramientas(servidor):
     nombres = {h.name for h in servidor["herramientas"]}
-    assert nombres == {"verificar_identidad", "buscar_pedidos", "obtener_detalle_pedido", "contar_pedidos_por_estado", "procesar_reembolso", "escalar_a_humano"}
+    assert nombres == {
+        "verificar_identidad",
+        "buscar_pedidos",
+        "obtener_detalle_pedido",
+        "contar_pedidos_por_estado",
+        "procesar_reembolso",
+        "cancelar_pedido",
+        "escalar_a_humano",
+    }
 
 
 def test_lista_los_2_resources(servidor):

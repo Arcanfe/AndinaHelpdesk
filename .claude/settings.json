@@ -8,7 +8,8 @@
       "mcp__andina__escalar_a_humano"
     ],
     "ask": [
-      "mcp__andina__procesar_reembolso"
+      "mcp__andina__procesar_reembolso",
+      "mcp__andina__cancelar_pedido"
     ],
     "deny": [
       "Bash(sqlite3)",

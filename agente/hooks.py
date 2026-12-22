@@ -1,7 +1,11 @@
 """Hooks del agente (etapas 3.4b y 3.6, bitácora #48 y #50). Son callbacks de Python que el SDK llama en este proceso.
 
-- Confirmación (PreToolUse sobre procesar_reembolso): el programa le pregunta al cliente en la consola, sin pasar por
-  el modelo. Solo "s" deja seguir; cualquier otra respuesta bloquea. Es la garantía en código; el prompt solo pide.
+- Confirmación (PreToolUse sobre procesar_reembolso y, desde la 4.3a, cancelar_pedido): el programa le pregunta al
+  cliente en la consola, sin pasar por el modelo. Solo "s" deja seguir; cualquier otra respuesta bloquea. Es la
+  garantía en código; el prompt solo pide. Para la cancelación muestra estado y monto solo si el pedido es del email
+  que se verificó en esta conversación (bitácora #58): si no, pregunta sin datos.
+- Identidad (PostToolUse sobre verificar_identidad, 4.3a): guarda el email de la última verificación sin error. Solo
+  lo usa la confirmación de la cancelación, para no mostrar datos de un pedido ajeno.
 - Reverificación (PreToolUse sobre verificar_identidad, solo al reanudar o bifurcar): el email y el pedido tienen que
   venir de lo que el cliente escribió después de reanudar, no del historial.
 - Resources (PreToolUse sobre ListMcpResourcesTool y ReadMcpResourceTool, etapa 4.1, bitácora #55): solo el
@@ -15,13 +19,27 @@ No llama a la API: lo prueban `tests/test_agente_hooks.py` y `tests/test_agente_
 import asyncio
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from asistente.herramientas import monto_reembolso_cancelacion
+from pedidos import (
+    EstadoPedido,
+    Pedido,
+    RepositorioPedidosSQL,
+    RepositorioReembolsosSQL,
+    normalizar_email,
+    obtener_pedido,
+)
+
 PREFIJO = "mcp__andina__"
 HERRAMIENTA_REEMBOLSO = f"{PREFIJO}procesar_reembolso"
+HERRAMIENTA_CANCELAR = f"{PREFIJO}cancelar_pedido"
+# Las que piden confirmación en la consola: mueven dinero o cambian un pedido.
+HERRAMIENTAS_CONFIRMADAS: tuple[str, ...] = (HERRAMIENTA_REEMBOLSO, HERRAMIENTA_CANCELAR)
 HERRAMIENTA_VERIFICAR = f"{PREFIJO}verificar_identidad"
 
 # Herramientas integradas del Agent SDK para resources MCP. `server` es opcional al listar (sin él lista los de todos
@@ -33,12 +51,18 @@ HERRAMIENTAS_RECURSOS: tuple[str, ...] = (HERRAMIENTA_LISTAR_RECURSOS, HERRAMIEN
 RUTA_AUDITORIA = Path(__file__).resolve().parent.parent / "registros" / "agente_auditoria.log"
 
 PREGUNTA = "¿Confirmas reembolsar {monto} COP del {pedido} por '{motivo}'? (s/n) "
+PREGUNTA_CANCELAR = "¿Confirmas cancelar el {pedido}{estado} por '{motivo}'?{reembolso} (s/n) "
 
 # Lo que recibe Claude si el cliente no confirma. No incluye la respuesta del cliente: el modelo solo sabe que no
 # confirmó.
 MENSAJE_NO_CONFIRMADO = (
     "El cliente no confirmó el reembolso en la consola: no se registró nada. Dile que el reembolso no se hizo y no "
     "vuelvas a usar procesar_reembolso salvo que el cliente lo pida de nuevo."
+)
+
+MENSAJE_CANCELACION_NO_CONFIRMADA = (
+    "El cliente no confirmó la cancelación en la consola: no se canceló el pedido ni se registró ningún reembolso. "
+    "Dile que la cancelación no se hizo y no vuelvas a usar cancelar_pedido salvo que el cliente lo pida de nuevo."
 )
 
 # Lo que recibe Claude si intenta verificar con datos del historial en una conversación reanudada o bifurcada.
@@ -61,6 +85,7 @@ CAMPOS_AUDITADOS: dict[str, tuple[str, ...]] = {
     "contar_pedidos_por_estado": ("desde", "hasta"),
     "obtener_detalle_pedido": ("numero",),
     "procesar_reembolso": ("numero", "monto", "motivo"),
+    "cancelar_pedido": ("numero", "motivo"),
     # Ni resumen, ni intentado, ni sugerencia (texto libre) ni contacto (dato personal): basta con el ticket.
     "escalar_a_humano": ("categoria", "numero"),
     HERRAMIENTA_LISTAR_RECURSOS: ("server",),
@@ -196,6 +221,67 @@ def texto_confirmacion(entrada: dict[str, Any]) -> str:
     )
 
 
+@dataclass
+class IdentidadAgente:
+    """Email de la última verificación sin error en esta conversación del agente. La identidad de verdad vive en la
+    Sesion del proceso MCP; esta copia solo decide si la confirmación puede mostrar datos de un pedido (#58).
+    Una conversación reanudada o bifurcada crea opciones nuevas, y con ellas una IdentidadAgente vacía (#50)."""
+
+    email: str | None = None
+
+
+def crear_hook_identidad(identidad: IdentidadAgente):
+    """Callback PostToolUse sobre verificar_identidad: guarda el email solo si la herramienta no devolvió error.
+
+    Un fallo posterior no lo borra, igual que en la Sesion (un fallo no quita una identidad ya verificada).
+    """
+
+    async def hook_identidad(datos: dict[str, Any], tool_use_id: str | None, contexto: Any) -> dict:
+        if datos.get("tool_name") != HERRAMIENTA_VERIFICAR:
+            return {}
+        email = (datos.get("tool_input") or {}).get("email")
+        if isinstance(email, str) and email.strip() and tipo_de_error(datos.get("tool_response")) is None:
+            identidad.email = email
+        return {}
+
+    return hook_identidad
+
+
+def datos_de_cancelacion(numero: Any, email_verificado: str | None, ruta_bd: Path) -> tuple[Pedido, Decimal] | None:
+    """(pedido, monto que se reembolsaría) si el pedido es del email verificado; si no, None.
+
+    Solo lee la base. Sin verificación, con un pedido ajeno o inexistente, o si la lectura falla, devuelve None y la
+    confirmación pregunta sin datos: así nunca muestra el estado ni el total de un pedido de otra persona.
+    """
+    if not email_verificado or not isinstance(numero, str):
+        return None
+    try:
+        pedido = obtener_pedido(numero, repositorio=RepositorioPedidosSQL(ruta_bd))
+        if pedido is None or normalizar_email(pedido.cliente.email) != normalizar_email(email_verificado):
+            return None
+        reembolsos = RepositorioReembolsosSQL(ruta_bd).obtener_por_pedido(pedido.numero)
+    except Exception:  # Base no disponible, etc.: se pregunta sin datos (la herramienta decidirá)
+        return None
+    ya_reembolsado = sum((r.monto for r in reembolsos), Decimal("0"))
+    return pedido, monto_reembolso_cancelacion(pedido, ya_reembolsado)
+
+
+def texto_confirmacion_cancelacion(entrada: dict[str, Any], datos: tuple[Pedido, Decimal] | None) -> str:
+    estado = reembolso = ""
+    if datos is not None:
+        pedido, monto = datos
+        if pedido.estado == EstadoPedido.PAGADO:
+            estado = f" (pagado, total {formatear_monto(pedido.total)} COP)"
+            reembolso = f" Se reembolsarán {formatear_monto(monto)} COP."
+        else:
+            estado = f" ({pedido.estado.value})"
+            if pedido.estado == EstadoPedido.PENDIENTE:
+                reembolso = " No hay pago que reembolsar."
+    return PREGUNTA_CANCELAR.format(
+        pedido=entrada.get("numero", "?"), estado=estado, motivo=entrada.get("motivo", ""), reembolso=reembolso
+    )
+
+
 def _bloquear(motivo: str) -> dict:
     return {
         "hookSpecificOutput": {
@@ -206,20 +292,36 @@ def _bloquear(motivo: str) -> dict:
     }
 
 
-def crear_hook_confirmacion(preguntar: Preguntar = preguntar_en_consola, auditoria: Auditoria | None = None):
-    """Callback PreToolUse: antes de procesar_reembolso, el cliente confirma en la consola. Solo "s" deja seguir.
+def crear_hook_confirmacion(
+    preguntar: Preguntar = preguntar_en_consola,
+    auditoria: Auditoria | None = None,
+    identidad: IdentidadAgente | None = None,
+    ruta_bd: Path | None = None,
+):
+    """Callback PreToolUse: antes de procesar_reembolso o cancelar_pedido, el cliente confirma en la consola. Solo "s"
+    deja seguir.
 
     Con "s" devuelve {} (sin opinión): la llamada sigue el flujo normal de permisos, sin saltarse ninguna regla.
     Cualquier otra respuesta, o un error al preguntar, la bloquea (deny).
+    Para cancelar, `identidad` y `ruta_bd` permiten mostrar estado y monto de un pedido propio; sin ellos, pregunta
+    sin datos.
     """
 
     async def hook_confirmacion(datos: dict[str, Any], tool_use_id: str | None, contexto: Any) -> dict:
         herramienta = datos.get("tool_name", "")
-        if herramienta != HERRAMIENTA_REEMBOLSO:
+        if herramienta not in HERRAMIENTAS_CONFIRMADAS:
             return {}  # Segunda capa: el matcher ya filtra, pero ninguna otra herramienta debe preguntar.
         entrada = datos.get("tool_input") or {}
+        if herramienta == HERRAMIENTA_CANCELAR:
+            email = identidad.email if identidad is not None else None
+            cancelacion = datos_de_cancelacion(entrada.get("numero"), email, ruta_bd) if ruta_bd else None
+            texto = texto_confirmacion_cancelacion(entrada, cancelacion)
+            negado = MENSAJE_CANCELACION_NO_CONFIRMADA
+        else:
+            texto = texto_confirmacion(entrada)
+            negado = MENSAJE_NO_CONFIRMADO
         try:
-            respuesta = await preguntar(texto_confirmacion(entrada))
+            respuesta = await preguntar(texto)
         except (Exception, KeyboardInterrupt):  # stdin cerrado, Ctrl+C...: no hay confirmación
             respuesta = ""
         confirmado = str(respuesta).strip().lower() == "s"
@@ -231,7 +333,7 @@ def crear_hook_confirmacion(preguntar: Preguntar = preguntar_en_consola, auditor
                 "entrada": entrada_auditada(herramienta, entrada),
                 "confirmado": confirmado,
             })
-        return {} if confirmado else _bloquear(MENSAJE_NO_CONFIRMADO)
+        return {} if confirmado else _bloquear(negado)
 
     return hook_confirmacion
 

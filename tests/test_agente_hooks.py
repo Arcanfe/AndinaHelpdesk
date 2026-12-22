@@ -1,4 +1,5 @@
-"""Hooks del agente (etapas 3.4b y 4.1): confirmación del reembolso, resources solo de andina y auditoría.
+"""Hooks del agente (etapas 3.4b, 4.1 y 4.3a): confirmación del reembolso y de la cancelación, resources solo de andina
+y auditoría.
 Sin API ni CLI.
 
 Los hooks son funciones async que el SDK llamaría; aquí se llaman directamente con los mismos datos.
@@ -6,19 +7,25 @@ Los hooks son funciones async que el SDK llamaría; aquí se llaman directamente
 
 import asyncio
 import json
+import sqlite3
 
 import pytest
 
-from agente.configuracion import HERRAMIENTAS_AGENTE, TIEMPO_CONFIRMACION_S, crear_opciones
+from agente.configuracion import HERRAMIENTAS_AGENTE, MATCHER_CONFIRMACION, TIEMPO_CONFIRMACION_S, crear_opciones
 from agente.hooks import (
+    HERRAMIENTA_CANCELAR,
     HERRAMIENTA_LEER_RECURSO,
     HERRAMIENTA_LISTAR_RECURSOS,
     HERRAMIENTA_REEMBOLSO,
+    HERRAMIENTAS_CONFIRMADAS,
+    MENSAJE_CANCELACION_NO_CONFIRMADA,
     MENSAJE_NO_CONFIRMADO,
     MENSAJE_RECURSO_BLOQUEADO,
     Auditoria,
+    IdentidadAgente,
     crear_hook_auditoria,
     crear_hook_confirmacion,
+    crear_hook_identidad,
     crear_hook_recursos,
 )
 
@@ -102,7 +109,7 @@ def test_la_respuesta_del_cliente_no_llega_al_modelo():
     assert resultado["hookSpecificOutput"]["permissionDecisionReason"] == MENSAJE_NO_CONFIRMADO
 
 
-@pytest.mark.parametrize("herramienta", [h for h in HERRAMIENTAS_AGENTE if h != HERRAMIENTA_REEMBOLSO])
+@pytest.mark.parametrize("herramienta", [h for h in HERRAMIENTAS_AGENTE if h not in HERRAMIENTAS_CONFIRMADAS])
 def test_las_demas_herramientas_no_preguntan(herramienta):
     resultado, pregunta = confirmar("n", herramienta=herramienta, entrada={"numero": "PED-0008"})
     assert resultado == {}
@@ -129,20 +136,22 @@ def test_el_agente_tiene_los_hooks(tmp_path):
     assert set(hooks) == {"PreToolUse", "PostToolUse", "PostToolUseFailure"}
 
 
-def test_la_confirmacion_solo_aplica_al_reembolso_y_falla_cerrada(tmp_path):
+def test_la_confirmacion_solo_aplica_al_reembolso_y_a_cancelar_y_falla_cerrada(tmp_path):
     pre = opciones_de_prueba(tmp_path).hooks["PreToolUse"]
-    assert [m.matcher for m in pre] == [HERRAMIENTA_REEMBOLSO, "ListMcpResourcesTool|ReadMcpResourceTool"]
+    assert [m.matcher for m in pre] == [MATCHER_CONFIRMACION, "ListMcpResourcesTool|ReadMcpResourceTool"]
     matcher = pre[0]
-    assert matcher.matcher == HERRAMIENTA_REEMBOLSO  # Nombre exacto: ninguna otra herramienta pregunta
+    # Nombres exactos: ninguna otra herramienta pregunta
+    assert matcher.matcher == "mcp__andina__procesar_reembolso|mcp__andina__cancelar_pedido"
     assert matcher.on_failure == "block"
     assert matcher.timeout == TIEMPO_CONFIRMACION_S
 
 
 def test_la_auditoria_aplica_a_todas_las_herramientas(tmp_path):
     hooks = opciones_de_prueba(tmp_path).hooks
-    for evento in ("PostToolUse", "PostToolUseFailure"):
-        (matcher,) = hooks[evento]
-        assert matcher.matcher is None
+    (fallo,) = hooks["PostToolUseFailure"]
+    assert fallo.matcher is None
+    # PostToolUse: la auditoría (todas) y, desde la 4.3a, la identidad para la confirmación de la cancelación
+    assert [m.matcher for m in hooks["PostToolUse"]] == [None, "mcp__andina__verificar_identidad"]
 
 
 def test_los_hooks_no_cambian_el_minimo_privilegio(tmp_path):
@@ -341,3 +350,109 @@ def test_la_auditoria_guarda_que_resource_se_leyo(tmp_path):
     assert evento["herramienta"] == HERRAMIENTA_LEER_RECURSO
     assert evento["entrada"] == {"server": "andina", "uri": "andina://politica-reembolsos"}
     assert evento["error"] is False
+
+
+# --- Confirmación de la cancelación (4.3a, bitácora #58) ---
+
+SOFIA = "sofia.rincon@example.com"
+ANA = "ana.gomez@example.com"
+
+
+def identidad_verificada(email: str | None) -> IdentidadAgente:
+    """La identidad como la deja el hook PostToolUse tras una verificación sin error."""
+    identidad = IdentidadAgente()
+    if email is not None:
+        respuesta = [{"type": "text", "text": json.dumps({"verificado": True, "nombre": "x"})}]
+        datos = post_tool_use("verificar_identidad", {"email": email, "numero_pedido": "PED-0011"}, respuesta)
+        asyncio.run(crear_hook_identidad(identidad)(datos, "toolu_1", {"signal": None}))
+    return identidad
+
+
+def confirmar_cancelacion(respuesta, numero, bd, email=SOFIA, motivo="Me arrepentí"):
+    pregunta = PreguntaFalsa(respuesta)
+    hook = crear_hook_confirmacion(pregunta, None, identidad_verificada(email), bd)
+    entrada = {"numero": numero, "motivo": motivo}
+    resultado = asyncio.run(hook(pre_tool_use(HERRAMIENTA_CANCELAR, entrada), "toolu_1", {"signal": None}))
+    return resultado, pregunta.preguntas
+
+
+def estado_y_reembolsos(bd, numero) -> tuple[str, int]:
+    with sqlite3.connect(bd) as con:
+        (estado,) = con.execute("SELECT estado FROM pedidos WHERE numero = ?", (numero,)).fetchone()
+        (n,) = con.execute("SELECT COUNT(*) FROM reembolsos WHERE pedido_numero = ?", (numero,)).fetchone()
+    return estado, n
+
+
+def test_cancelar_pagado_propio_muestra_estado_y_monto(bd):
+    resultado, preguntas = confirmar_cancelacion("s", "PED-0011", bd)
+    assert resultado == {}
+    assert preguntas == [
+        "¿Confirmas cancelar el PED-0011 (pagado, total 450.000 COP) por 'Me arrepentí'? "
+        "Se reembolsarán 450.000 COP. (s/n) "
+    ]
+
+
+def test_cancelar_pendiente_propio_dice_que_no_hay_pago(bd):
+    _, preguntas = confirmar_cancelacion("s", "PED-0003", bd, email=ANA)
+    assert preguntas == [
+        "¿Confirmas cancelar el PED-0003 (pendiente) por 'Me arrepentí'? No hay pago que reembolsar. (s/n) "
+    ]
+
+
+SIN_DATOS = "¿Confirmas cancelar el {numero} por 'Me arrepentí'? (s/n) "
+
+
+@pytest.mark.parametrize(
+    ("numero", "email"),
+    [
+        ("PED-0011", ANA),  # Pedido de otro cliente: no se muestra ni su estado ni su total
+        ("PED-0011", None),  # Sin verificación en esta conversación
+        ("PED-9999", SOFIA),  # Inexistente
+        ("PED-0011", "Sofia.Rincon@Example.com"),  # Mayúsculas: sí es suyo (email normalizado)
+    ],
+    ids=["ajeno", "sin_verificar", "inexistente", "email_con_mayusculas"],
+)
+def test_sin_datos_si_el_pedido_no_es_del_verificado(bd, numero, email):
+    _, (pregunta,) = confirmar_cancelacion("n", numero, bd, email=email)
+    if email == "Sofia.Rincon@Example.com":
+        assert "450.000" in pregunta
+    else:
+        assert pregunta == SIN_DATOS.format(numero=numero)
+        assert "COP" not in pregunta and "pagado" not in pregunta
+
+
+def test_sin_base_pregunta_sin_datos(tmp_path):
+    _, (pregunta,) = confirmar_cancelacion("n", "PED-0011", tmp_path / "no-existe.db")
+    assert pregunta == SIN_DATOS.format(numero="PED-0011")
+
+
+@pytest.mark.parametrize("respuesta", ["n", "", "si", EOFError()])
+def test_cancelar_sin_s_bloquea_y_no_cambia_nada(bd, respuesta):
+    antes = estado_y_reembolsos(bd, "PED-0011")
+    resultado, _ = confirmar_cancelacion(respuesta, "PED-0011", bd)
+    assert es_bloqueo(resultado)
+    assert resultado["hookSpecificOutput"]["permissionDecisionReason"] == MENSAJE_CANCELACION_NO_CONFIRMADA
+    assert estado_y_reembolsos(bd, "PED-0011") == antes == ("pagado", 0)
+
+
+def test_la_identidad_solo_se_guarda_tras_una_verificacion_sin_error():
+    identidad = IdentidadAgente()
+    hook = crear_hook_identidad(identidad)
+    error = [{"type": "text", "text": json.dumps({"error": {"tipo": "verificacion_fallida", "mensaje": "x"}})}]
+    ok = [{"type": "text", "text": json.dumps({"verificado": True})}]
+
+    asyncio.run(hook(post_tool_use("verificar_identidad", {"email": ANA}, error), "t", {}))
+    assert identidad.email is None
+    asyncio.run(hook(post_tool_use("verificar_identidad", {"email": SOFIA}, ok), "t", {}))
+    assert identidad.email == SOFIA
+    asyncio.run(hook(post_tool_use("verificar_identidad", {"email": ANA}, error), "t", {}))
+    assert identidad.email == SOFIA  # Un fallo posterior no borra la identidad, como en la Sesion
+    asyncio.run(hook(post_tool_use("buscar_pedidos", {"email": ANA}, ok), "t", {}))
+    assert identidad.email == SOFIA  # Solo verificar_identidad
+
+
+def test_cada_conversacion_empieza_sin_identidad(tmp_path):
+    # La identidad es nueva en cada crear_opciones(): reanudar o bifurcar no hereda a quién se verificó (#50).
+    hooks_a = opciones_de_prueba(tmp_path).hooks["PostToolUse"][1].hooks[0]
+    hooks_b = opciones_de_prueba(tmp_path).hooks["PostToolUse"][1].hooks[0]
+    assert hooks_a is not hooks_b

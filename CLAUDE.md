@@ -15,9 +15,9 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/sesiones`, `/reanudar <nombre>`,
   `/bifurcar <nombre>`, `/salir`). Usa la API (cuesta). Los nombres de las conversaciones quedan en `registros/sesiones.json`.
   Al arrancar (igual que el servidor MCP) se detiene si la base tiene el esquema viejo o falta `ANDINA_CLAVE_INTENTOS`
-  (bitácora #57). Después comprueba, sin costo, que ve exactamente sus 8 herramientas (las 6 de `andina` y las 2 integradas
+  (bitácora #57). Después comprueba, sin costo, que ve exactamente sus 9 herramientas (las 7 de `andina` y las 2 integradas
   para listar y leer resources) (~15 s); si sobra o falta una, no arranca.
-  Antes de cada reembolso pregunta en la consola "¿Confirmas…? (s/n)": solo `s` lo deja seguir. La auditoría de
+  Antes de cada reembolso y de cada cancelación pregunta en la consola "¿Confirmas…? (s/n)": solo `s` lo deja seguir. La auditoría de
   herramientas queda en `registros/agente_auditoria.log` (JSON por línea; no va a git).
 - Demo sin IA: `python main.py` (usa los datos en memoria, no la base)
 - Pruebas automáticas: `python -m pytest` (no llaman a la API ni tocan `andina.db`: cada prueba usa una base temporal
@@ -28,7 +28,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   No corre con `pytest`. Meta: 90 % de aciertos. Correrla después de cambiar el prompt (`SISTEMA` en `asistente/prompt.py`) o las descripciones
   de las herramientas.
 - Evaluación de conversaciones completas del agente: `python evals/conversaciones.py [--casos 5,12] [--paralelo N]`.
-  ⚠️ **Llama a la API y cuesta** (unos 0,05 USD los 21 casos): muestra el costo estimado y pide confirmación (`s`). Usa bases
+  ⚠️ **Llama a la API y cuesta** (unos 0,06 USD los 23 casos): muestra el costo estimado y pide confirmación (`s`). Usa bases
   temporales y "hoy" fijo. Meta: 80 % del total. Los fallos quedan en `registros/conversaciones/<fecha-hora>/` (fuera de git).
   Correrla después de cambiar el prompt, las descripciones de las herramientas o el agente.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
@@ -60,6 +60,7 @@ pedidos/
   repositorio_sql.py # RepositorioPedidosSQL: misma interfaz, sobre SQLite
   reembolsos.py   # Reembolso + RepositorioReembolsos (interfaz, en memoria y SQL)
   tickets.py      # Handoff (validado al crearlo) + RepositorioTickets (en memoria y SQL): tickets escalados
+  cancelaciones.py # RepositorioCancelaciones (en memoria y SQL): estado cancelado + reembolso en UNA transacción
   servicio.py     # obtener_pedido(numero), consultar_pedidos(texto, estado, desde, hasta)
 base_datos/
   esquema.sql     # Tablas de andina.db
@@ -97,7 +98,8 @@ tests/
   test_identidad.py        # Verificación, mensajes sin pistas, bloqueo, las dos Ana Gómez, identidad_requerida
   test_intentos_email.py   # Fallos por email entre sesiones: bloqueo a los 5 en 15 min, se vence, sin emails en texto, mensaje sin pistas
   test_datos_de_prueba.py  # docs/datos-de-prueba.md coincide con el seed
-  test_agente_configuracion.py # Agente: exactamente 8 herramientas, sin configuraciones, modelo, prompt de una sola fuente
+  test_cancelaciones.py    # cancelar_pedido: pendiente, pagado (reembolso del total), estados, dos veces, ajeno, límite, atomicidad
+  test_agente_configuracion.py # Agente: exactamente 9 herramientas, sin configuraciones, modelo, prompt de una sola fuente
   test_agente_hooks.py     # Confirmación (s ejecuta; n, vacío u otra bloquean; las demás no preguntan), resources solo de andina y auditoría
   test_agente_sesiones.py  # Reanudar y bifurcar: opciones, registro de nombres, reverificación y consola
   test_eval_conversaciones.py # Calificación de evals/conversaciones.py: qué acepta y qué rechaza (sin API)
@@ -176,7 +178,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.2 terminadas (bitácora #54 a #56). La 4.3 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.2 y 4.3a terminadas (bitácora #54 a #56 y #58). La 4.3b empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -219,7 +221,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 | 4.0 | Fechas del seed relativas a hoy, con "hoy" inyectable para que las pruebas y la evaluación usen la fecha fija | ✅ Terminada |
 | 4.1 | El agente puede leer solo los resources de `andina` (`andina://politica-reembolsos` y `andina://faqs`) | ✅ Terminada |
 | 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ✅ Terminada |
-| 4.3 | Cancelaciones de pedidos y reembolso de pedidos cancelados ya pagados | ⏳ Pendiente |
+| 4.3a | Cancelar pedidos: `cancelar_pedido` (solo `pendiente` o `pagado`, con reembolso del total si estaba pagado, en una sola transacción) y confirmación en la consola | ✅ Terminada |
+| 4.3b | Reembolso de pedidos que ya estaban cancelados y pagados | ⏳ Pendiente |
 | 4.4 a 4.8 | Pipeline de extracción, según el plan original de la Fase 4 (se detalla al llegar) | ⏳ Pendiente |
 | 4.9 | Cierre de la fase | ⏳ Pendiente |
 
@@ -252,8 +255,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   `chat.py` (y `asistente/chat.py`) se **conserva como referencia**: no se borra ni se reemplaza.
 - Reembolsos: Claude **debe confirmar con el cliente** antes de procesar un reembolso: resume pedido, monto y motivo
   y espera una confirmación explícita. En el **agente, la garantía la da el código** (3.4b, bitácora #48): un hook
-  `PreToolUse` sobre `procesar_reembolso` le pregunta al cliente en la consola; solo `s` deja seguir, y la respuesta
-  no pasa por el modelo. La instrucción del prompt se mantiene como capa de texto. `chat.py` (referencia) sigue solo
+  `PreToolUse` sobre `procesar_reembolso` (y, desde la 4.3a, `cancelar_pedido`) le pregunta al cliente en la consola;
+  solo `s` deja seguir, y la respuesta no pasa por el modelo. La instrucción del prompt se mantiene como capa de texto. `chat.py` (referencia) sigue solo
   con el prompt.
 - Agente (3.4b): la confirmación usa un **hook `PreToolUse`**, no el callback de permisos (`can_use_tool`): el hook
   corre antes que las reglas de permisos y su `deny` gana siempre; el callback no se llama para herramientas de
@@ -270,12 +273,12 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Agente (3.4a): **mínimo privilegio**. Solo el servidor MCP `andina` (`strict_mcp_config`) y sus 6 herramientas
   (`tools=[]`, ninguna integrada); sin configuraciones de archivos (`setting_sources=[]`, sin skills, subagentes ni
   memoria automática); trabaja en una carpeta temporal fuera del proyecto; modelo desde `config`. Si al arrancar ve
-  otras herramientas, no atiende (`ConfiguracionInsegura`). (La 4.1 agregó 2 integradas de resources: ver abajo.)
+  otras herramientas, no atiende (`ConfiguracionInsegura`). (La 4.1 agregó 2 integradas de resources: ver abajo; la 4.3a, `cancelar_pedido`: 7 de `andina`.)
 - Agente (4.1, bitácora #55): el mínimo privilegio se **amplió y se acotó**. Puede **leer la política y las FAQs** con
   las dos herramientas integradas `ListMcpResourcesTool` y `ReadMcpResourceTool` (nunca `ReadMcpResourceDirTool`), en
   `tools` y en `allowed_tools`. Tres capas: solo esas 2 integradas; un hook `PreToolUse` que bloquea cualquier `server`
   distinto de `andina` (también un listado sin `server`); y la comprobación del arranque, que exige **exactamente 8**
-  herramientas. La política (`politica_reembolsos.md`) explica el **porqué** de cada regla, para el cliente. El prompt
+  herramientas (9 desde la 4.3a). La política (`politica_reembolsos.md`) explica el **porqué** de cada regla, para el cliente. El prompt
   pide leerla cuando el plazo, los no retornables o el límite sin supervisor bloquean lo que pide el cliente (o si pide
   detalles de la política), no en cada conversación.
 - Prompt: **una sola fuente**, `asistente/prompt.py`, para el chat y el agente.
@@ -315,7 +318,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Categorías de escalado (bitácora #51): se registra la **causa de fondo**. Si existe una regla que lo permite con
   aprobación, es `supera_autoridad`; si no existe regla, es `fuera_de_politica`. `solicitud_cliente` solo si no aplica
   ninguna otra. Las definiciones están en la descripción de `categoria` (`asistente/herramientas.py`): que no se solapen.
-- Pedido cancelado y pagado, o cancelar un pedido: se **escala** con `fuera_de_politica` (no hay regla ni herramienta).
+- Pedido cancelado y pagado: se **escala** con `fuera_de_politica` (no hay regla ni herramienta hasta la 4.3b).
+  Cancelar un pedido ya no se escala desde la 4.3a: se hace con `cancelar_pedido` (bitácora #58).
 - Explicar una regla no es motivo para escalar: el agente la explica. Si lo que pide el cliente lo bloquea el **plazo**,
   los **no retornables** o el **límite sin supervisor**, **antes de responder** lee `andina://politica-reembolsos` y dice
   en la misma respuesta cuál regla aplica y **por qué existe**, aunque el cliente no pregunte por qué (no depende de cómo
@@ -345,13 +349,27 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Seed (4.0, bitácora #54): las fechas se escriben una vez, para una **fecha de referencia**, y `sembrar()` las mueve
   **todas el mismo número de días** (un desplazamiento uniforme conserva retrasos y plazos). "Hoy" se **inyecta**: la app
   usa la fecha real y las pruebas la de referencia. `pedidos/repositorio.py` (la demo en memoria) sigue con fechas fijas.
-- Cancelaciones (4.3, bitácora #53; aún sin implementar): el agente puede cancelar **solo** pedidos en estado `pendiente`
-  o `pagado`, con **confirmación en la consola** (como el reembolso: la garantía la da el código, no el prompt).
+- Cancelaciones (4.3, bitácora #53; hecho en la 4.3a, #58): el agente puede cancelar **solo** pedidos en estado
+  `pendiente` o `pagado`, con **confirmación en la consola** (como el reembolso: la garantía la da el código, no el prompt).
 - Cancelaciones (4.3): si el pedido estaba `pagado`, la cancelación **registra un reembolso del total**. A ese reembolso
   **no** se le aplican el plazo de 30 días ni la regla de productos retornables, pero **sí** el límite sin supervisor
   (800.000 COP acumulados por pedido).
 - Cancelaciones (4.3): los pedidos **ya cancelados y pagados sin reembolso** se reembolsan con la misma regla (total, sin
-  plazo ni retornables, con el límite sin supervisor). Deja de escalarse con `fuera_de_politica` cuando la 4.3 esté hecha.
+  plazo ni retornables, con el límite sin supervisor). Deja de escalarse con `fuera_de_politica` cuando la 4.3b esté hecha.
+- Cancelaciones (4.3a, bitácora #58): `cancelar_pedido(numero, motivo)`. Ya cancelado, o en otro estado que no sea
+  `pendiente` / `pagado`: `regla_negocio` (cancelar dos veces no duplica nada). Si el reembolso supera el límite sin
+  supervisor, **no cambia nada** y el mensaje pide escalar con `supera_autoridad`.
+- Cancelaciones (4.3a): el cambio de estado y el reembolso van en **una sola transacción**
+  (`pedidos/cancelaciones.py`), con `UPDATE ... WHERE estado = ?`: o se hacen los dos, o ninguno; si el estado cambió
+  entre la validación y la escritura, no se registra nada.
+- Cancelaciones (4.3a, decisión del usuario): la confirmación en la consola muestra el estado y el monto que se
+  reembolsará **solo si el pedido es del email verificado en esa conversación** (lo guarda un hook `PostToolUse` sobre
+  `verificar_identidad`, solo si no hubo error). Si no, o si la lectura falla, pregunta sin datos: nunca muestra el
+  total de un pedido ajeno. El hook solo **lee** la base (`ruta_bd` en `crear_opciones()`; la evaluación pasa la
+  temporal).
+- Seed (4.3a, decisión del usuario): la clienta **Sofía Rincón** (cliente 8) con PED-0011 (pagado, 450.000, con un
+  producto no retornable) y PED-0012 (pagado, 950.000, supera el límite). Ningún cliente existente cambia.
+- Permisos (4.3a): `mcp__andina__cancelar_pedido` va en `ask` en `.claude/settings.json`, como `procesar_reembolso`.
 
 ## Pendientes para fases futuras
 
@@ -359,8 +377,8 @@ El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitáco
 huecos de política → 4.3. Ya resueltos: "Datos de prueba que envejecen" (4.0, bitácora #54), "El agente no lee los
 resources" (4.1, bitácora #55) y los intentos de verificación entre sesiones (4.2, bitácora #56).
 
-- **Huecos de política** (bitácora #51): ¿qué pasa con un pedido **cancelado y ya pagado**? ¿Se deben poder **cancelar**
-  pedidos pendientes? Hoy no hay regla ni herramienta: los dos casos se escalan.
+- **Huecos de política** (bitácora #51): ¿qué pasa con un pedido **cancelado y ya pagado**? Hoy no hay herramienta: se
+  escala (lo resuelve la 4.3b). Cancelar pedidos ya está resuelto (4.3a, bitácora #58).
 - **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso se reinician con una
   conversación nueva o al reanudar (bitácora #49, #50 y #51). Los intentos de verificación ya tienen además el contador
   por email en la base (4.2).

@@ -33,6 +33,7 @@ HERRAMIENTAS_EXPUESTAS: tuple[str, ...] = (
     "obtener_detalle_pedido",
     "contar_pedidos_por_estado",
     "procesar_reembolso",
+    "cancelar_pedido",
     "escalar_a_humano",
 )
 

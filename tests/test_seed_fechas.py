@@ -19,7 +19,8 @@ from conftest import ejecutar_ok, sesion_de
 from scripts.entorno_pruebas import HOY_PRUEBAS
 from scripts.seed import FECHA_REFERENCIA, TABLAS, sembrar
 
-# Las 29 fechas tal como estaban escritas antes de la etapa 4.0 (fechas fijas, "hoy" = 2026-12-16).
+# Las fechas tal como están escritas para "hoy" = 2026-12-16: las 29 de antes de la etapa 4.0 y las 4 de los pedidos
+# de Sofía (4.3a, bitácora #58).
 PEDIDOS_ANTES = {
     # numero: (fecha, fecha_entrega_estimada, fecha_entrega)
     "PED-0001": ("2026-11-28", "2026-12-02", "2026-12-01"),
@@ -32,10 +33,12 @@ PEDIDOS_ANTES = {
     "PED-0008": ("2026-11-15", "2026-11-20", "2026-11-19"),
     "PED-0009": ("2026-12-05", "2026-12-09", "2026-12-09"),
     "PED-0010": ("2026-10-24", "2026-10-29", "2026-10-30"),
+    "PED-0011": ("2026-12-14", "2026-12-19", None),
+    "PED-0012": ("2026-12-15", "2026-12-20", None),
 }
 REEMBOLSOS_ANTES = [("PED-0008", "2026-11-22T10:30:00")]
 TICKETS_ANTES = [("PED-0002", "2026-12-08"), ("PED-0005", "2026-12-02"), ("PED-0008", "2026-11-22")]
-TOTAL_FECHAS = 29
+TOTAL_FECHAS = 33
 
 
 def _sembrar(ruta, hoy):

@@ -37,15 +37,15 @@ def opciones():
 RECURSOS = ("ListMcpResourcesTool", "ReadMcpResourceTool")
 
 
-def test_las_herramientas_de_andina_son_las_6_del_servidor():
+def test_las_herramientas_de_andina_son_las_7_del_servidor():
     assert HERRAMIENTAS_ANDINA == tuple(f"mcp__andina__{n}" for n in HERRAMIENTAS_EXPUESTAS)
-    assert len(HERRAMIENTAS_ANDINA) == 6
+    assert len(HERRAMIENTAS_ANDINA) == 7  # cancelar_pedido desde la 4.3a
 
 
-def test_el_agente_tiene_exactamente_8_herramientas():
-    # Las 6 de andina y las 2 integradas de resources (4.1); nunca ReadMcpResourceDirTool.
+def test_el_agente_tiene_exactamente_9_herramientas():
+    # Las 7 de andina y las 2 integradas de resources (4.1); nunca ReadMcpResourceDirTool.
     assert set(HERRAMIENTAS_AGENTE) == {*HERRAMIENTAS_ANDINA, *RECURSOS}
-    assert len(HERRAMIENTAS_AGENTE) == 8
+    assert len(HERRAMIENTAS_AGENTE) == 9
 
 
 def test_solo_las_integradas_de_resources(opciones):

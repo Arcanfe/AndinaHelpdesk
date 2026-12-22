@@ -23,13 +23,15 @@ from asistente.prompt import prompt_sistema
 from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
 
 from .hooks import (
-    HERRAMIENTA_REEMBOLSO,
     HERRAMIENTA_VERIFICAR,
+    HERRAMIENTAS_CONFIRMADAS,
     HERRAMIENTAS_RECURSOS,
     Auditoria,
+    IdentidadAgente,
     Preguntar,
     crear_hook_auditoria,
     crear_hook_confirmacion,
+    crear_hook_identidad,
     crear_hook_recursos,
     crear_hook_reverificacion,
     preguntar_en_consola,
@@ -42,8 +44,8 @@ SERVIDOR = "andina"
 # Una sola fuente: la lista blanca del servidor MCP. Nombres como los ve el agente: mcp__<servidor>__<herramienta>.
 HERRAMIENTAS_ANDINA: tuple[str, ...] = tuple(f"mcp__{SERVIDOR}__{n}" for n in HERRAMIENTAS_EXPUESTAS)
 
-# Todo lo que el agente puede usar: las 6 de andina y las 2 integradas de resources (listar y leer; nunca
-# ReadMcpResourceDirTool). comprobar_herramientas() exige exactamente estas 8 al arrancar.
+# Todo lo que el agente puede usar: las 7 de andina y las 2 integradas de resources (listar y leer; nunca
+# ReadMcpResourceDirTool). comprobar_herramientas() exige exactamente estas 9 al arrancar.
 HERRAMIENTAS_AGENTE: tuple[str, ...] = HERRAMIENTAS_ANDINA + HERRAMIENTAS_RECURSOS
 
 # Carpeta de trabajo del agente: vacía y FUERA del proyecto, para que no encuentre CLAUDE.md, .claude/ ni docs/.
@@ -86,10 +88,15 @@ def servidor_andina() -> dict[str, Any]:
     }
 
 
+# Matcher del hook de confirmación: el reembolso y, desde la 4.3a, la cancelación (bitácora #58).
+MATCHER_CONFIRMACION = "|".join(HERRAMIENTAS_CONFIRMADAS)
+
+
 def crear_hooks(
     preguntar: Preguntar = preguntar_en_consola,
     auditoria: Auditoria | None = None,
     mensajes_reanudada: list[str] | None = None,
+    ruta_bd: Path | None = None,
 ) -> dict:
     """Hooks del agente (3.4b, bitácora #48): confirmación del reembolso en código y auditoría de herramientas.
 
@@ -97,14 +104,17 @@ def crear_hooks(
     permisos, y can_use_tool nunca se llamaría para una herramienta de allowed_tools.
 
     Con `mensajes_reanudada` (conversación reanudada o bifurcada) agrega la reverificación de identidad (#50).
+    `ruta_bd`: la base que lee la confirmación de la cancelación (por defecto, config.RUTA_BD; la evaluación pasa la
+    temporal del caso). La IdentidadAgente es nueva en cada llamada: una conversación reanudada empieza sin ella.
     """
     auditoria = auditoria or Auditoria()
     hook_auditoria = crear_hook_auditoria(auditoria)
+    identidad = IdentidadAgente()
     hooks = {
         "PreToolUse": [
             HookMatcher(
-                matcher=HERRAMIENTA_REEMBOLSO,
-                hooks=[crear_hook_confirmacion(preguntar, auditoria)],
+                matcher=MATCHER_CONFIRMACION,
+                hooks=[crear_hook_confirmacion(preguntar, auditoria, identidad, ruta_bd or config.RUTA_BD)],
                 timeout=TIEMPO_CONFIRMACION_S,
                 on_failure="block",  # Si el hook falla, la llamada se bloquea: falla cerrado
             ),
@@ -115,7 +125,11 @@ def crear_hooks(
                 on_failure="block",
             ),
         ],
-        "PostToolUse": [HookMatcher(hooks=[hook_auditoria])],
+        "PostToolUse": [
+            HookMatcher(hooks=[hook_auditoria]),
+            # Para la confirmación de la cancelación: a quién se verificó en esta conversación (4.3a).
+            HookMatcher(matcher=HERRAMIENTA_VERIFICAR, hooks=[crear_hook_identidad(identidad)]),
+        ],
         "PostToolUseFailure": [HookMatcher(hooks=[hook_auditoria])],
     }
     if mensajes_reanudada is not None:
@@ -136,6 +150,7 @@ def crear_opciones(
     reanudar: str | None = None,
     bifurcar: bool = False,
     mensajes: list[str] | None = None,
+    ruta_bd: Path | None = None,
 ) -> ClaudeAgentOptions:
     """Opciones del agente. Cada una quita algo que el SDK trae por defecto; los hooks agregan controles.
 
@@ -149,7 +164,7 @@ def crear_opciones(
     CARPETA_TRABAJO.mkdir(exist_ok=True)
     return ClaudeAgentOptions(
         # Callbacks de Python en este proceso: no son configuraciones de archivo (setting_sources sigue vacío).
-        hooks=crear_hooks(preguntar, auditoria, mensajes_reanudada),
+        hooks=crear_hooks(preguntar, auditoria, mensajes_reanudada, ruta_bd),
         resume=reanudar,
         fork_session=bifurcar,
         # Prompt propio (una sola fuente con el chat); nada del prompt de Claude Code.
@@ -165,7 +180,7 @@ def crear_opciones(
         # Solo dos integradas: listar y leer resources MCP (4.1). Sin Bash, Read, Write, Edit, WebFetch, Agent, Skill,
         # ni ReadMcpResourceDirTool.
         tools=list(HERRAMIENTAS_RECURSOS),
-        # Las 8 se aprueban solas: en el agente no hay nadie de la tienda aprobando cada llamada.
+        # Las 9 se aprueban solas: en el agente no hay nadie de la tienda aprobando cada llamada.
         # allowed_tools NO restringe (solo auto-aprueba): la restricción la ponen tools y strict_mcp_config.
         allowed_tools=list(HERRAMIENTAS_AGENTE),
         permission_mode="default",  # Nunca bypassPermissions: aprobaría cualquier herramienta
@@ -182,7 +197,7 @@ def crear_opciones(
 
 
 def comprobar_herramientas(herramientas: list[str], servidores: list[dict[str, Any]]) -> None:
-    """Lanza ConfiguracionInsegura si el agente no ve EXACTAMENTE sus 8 herramientas, con andina conectado."""
+    """Lanza ConfiguracionInsegura si el agente no ve EXACTAMENTE sus 9 herramientas, con andina conectado."""
     vistas, esperadas = set(herramientas), set(HERRAMIENTAS_AGENTE)
     problemas = []
     if sobran := sorted(vistas - esperadas):

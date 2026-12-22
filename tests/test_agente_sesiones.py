@@ -13,8 +13,8 @@ from claude_agent_sdk import ResultMessage
 
 import config
 from agente import consola
-from agente.configuracion import HERRAMIENTAS_AGENTE, crear_opciones
-from agente.hooks import HERRAMIENTA_REEMBOLSO, HERRAMIENTA_VERIFICAR, Auditoria, crear_hook_reverificacion
+from agente.configuracion import HERRAMIENTAS_AGENTE, MATCHER_CONFIRMACION, crear_opciones
+from agente.hooks import HERRAMIENTA_VERIFICAR, Auditoria, crear_hook_reverificacion
 from agente.sesiones import MAX_NOMBRE, RUTA_SESIONES, ErrorSesiones, NombreInvalido, RegistroSesiones
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -47,7 +47,7 @@ def test_conversacion_normal_no_reanuda_ni_bifurca():
     opciones = crear_opciones(api_key="sk-falsa")
     assert opciones.resume is None
     assert opciones.fork_session is False
-    assert matchers(opciones) == [HERRAMIENTA_REEMBOLSO, RECURSOS]
+    assert matchers(opciones) == [MATCHER_CONFIRMACION, RECURSOS]
 
 
 @pytest.mark.parametrize("bifurcar", [False, True])
@@ -56,8 +56,8 @@ def test_opciones_al_reanudar_y_al_bifurcar(bifurcar):
     assert opciones.resume == ID_A
     assert opciones.fork_session is bifurcar
     assert opciones.continue_conversation is False
-    # La confirmación del reembolso sigue, y se suma la reverificación, que también falla cerrado
-    assert matchers(opciones) == [HERRAMIENTA_REEMBOLSO, RECURSOS, HERRAMIENTA_VERIFICAR]
+    # La confirmación (reembolso y cancelación) sigue, y se suma la reverificación, que también falla cerrado
+    assert matchers(opciones) == [MATCHER_CONFIRMACION, RECURSOS, HERRAMIENTA_VERIFICAR]
     assert all(m.on_failure == "block" for m in opciones.hooks["PreToolUse"])
 
 

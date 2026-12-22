@@ -72,3 +72,16 @@ def test_ejecutor_sin_definicion_responde_error_claro(monkeypatch):
         "reintentable": False,
         "mensaje": "La herramienta 'solo_ejecutor' no existe.",
     }
+
+
+@pytest.mark.parametrize("nombre", ["procesar_reembolso", "cancelar_pedido"])
+def test_las_que_mueven_dinero_o_cambian_un_pedido_piden_permiso(nombre):
+    # En Claude Code, cada llamada se aprueba a mano (ask), nunca sola (allow). cancelar_pedido desde la 4.3a (#58).
+    reglas = _herramientas_con_permiso()
+    assert ("ask", nombre) in reglas
+    assert ("allow", nombre) not in reglas
+
+
+def test_cada_herramienta_tiene_una_regla_en_settings():
+    # Una herramienta nueva sin regla pediría permiso con el mensaje por defecto: mejor decidirlo a propósito.
+    assert {nombre for _, nombre in _herramientas_con_permiso()} == NOMBRES_DEFINICIONES

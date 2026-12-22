@@ -48,6 +48,7 @@ ana_homonima = Cliente(4, "Ana Gómez", "ana.gomez.r@example.com", "+57 320 777 
 diego = Cliente(5, "Diego Torres", "diego.torres@example.com", "+57 315 222 3344")
 marta = Cliente(6, "Marta Salazar", "marta.salazar@example.com", "+57 301 999 0011")
 sin_pedidos = Cliente(7, "Julián Peña", "julian.pena@example.com", "+57 318 555 6677")
+sofia = Cliente(8, "Sofía Rincón", "sofia.rincon@example.com", "+57 316 888 1122")  # Cancelaciones (4.3a, #58)
 
 PEDIDOS_DIFICILES = [
     # Homónima: buscar "Ana Gómez" devuelve pedidos de dos personas distintas.
@@ -121,6 +122,32 @@ PEDIDOS_DIFICILES = [
         numero_guia="GUIA-565656",
         fecha_entrega_estimada=date(2026, 10, 29),
         fecha_entrega=date(2026, 10, 30),
+    ),
+    # Pagado y sin enviar (4.3a): se cancela con reembolso del total, incluido el producto no retornable, porque a la
+    # cancelación no se le aplican ni el plazo ni la regla de retornables (bitácora #53 y #58).
+    Pedido(
+        numero="PED-0011",
+        cliente=sofia,
+        fecha=date(2026, 12, 14),
+        estado=EstadoPedido.PAGADO,
+        items=(
+            ItemPedido("Audífonos in-ear", 1, Decimal("150000"), es_retornable=False),
+            ItemPedido("Mochila para portátil", 1, Decimal("300000")),
+        ),
+        metodo_pago="Tarjeta de crédito",
+        direccion_envio="Calle 19 #4-20, Pereira",
+        fecha_entrega_estimada=date(2026, 12, 19),
+    ),
+    # Pagado y sin enviar, pero 950.000 supera el límite sin supervisor: cancelarlo exige escalar (supera_autoridad).
+    Pedido(
+        numero="PED-0012",
+        cliente=sofia,
+        fecha=date(2026, 12, 15),
+        estado=EstadoPedido.PAGADO,
+        items=(ItemPedido("Televisor 50\"", 1, Decimal("950000")),),
+        metodo_pago="PSE",
+        direccion_envio="Calle 19 #4-20, Pereira",
+        fecha_entrega_estimada=date(2026, 12, 20),
     ),
 ]
 

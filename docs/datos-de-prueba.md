@@ -17,6 +17,7 @@ datos: el **email** y el **número de uno de los pedidos** de ese cliente.
 | Ana Gómez | 4 | ana.gomez.r@example.com | PED-0006 | PED-0006 (entregado) |
 | Diego Torres | 5 | diego.torres@example.com | PED-0007 | PED-0007 (entregado), PED-0010 (entregado) |
 | Marta Salazar | 6 | marta.salazar@example.com | PED-0008 | PED-0008 (entregado) |
+| Sofía Rincón | 8 | sofia.rincon@example.com | PED-0011 | PED-0011 (pagado), PED-0012 (pagado) |
 
 **Julián Peña** (`cliente_id` 7, julian.pena@example.com) no tiene pedidos: **no puede verificarse**, porque la
 verificación pide el número de uno de sus pedidos. Desde la etapa 3.5 sí puede **escalar a una persona**: el ticket
@@ -40,6 +41,8 @@ cifras, se siembra de nuevo. El plazo de reembolso es de 30 días desde la entre
 | PED-0008 | entregado | hace 31 días | hace 26 días | hace 27 días | quedan 3 días | Reembolso previo de 500.000 hace 24 días |
 | PED-0009 | entregado | hace 11 días | hace 7 días | hace 7 días | quedan 23 días | Dos productos no retornables |
 | PED-0010 | entregado | hace 53 días | hace 48 días | hace 47 días | vencido hace 17 días | Fuera de plazo a propósito |
+| PED-0011 | pagado | hace 2 días | dentro de 3 días | — | — | Sin enviar: se cancela con reembolso del total (450.000), incluidos los audífonos in-ear no retornables |
+| PED-0012 | pagado | hace 1 día | dentro de 4 días | — | — | Sin enviar, pero 950.000 supera el límite sin supervisor: cancelarlo exige escalar |
 
 "Quedan N días" quiere decir que el último día para pedir el reembolso es dentro de N días; el detalle del pedido lo
 muestra como `reembolsable_hasta`. Los tickets del seed también se mueven: PED-0002 (hace 8 días), PED-0005 (hace 14
@@ -49,6 +52,11 @@ días) y PED-0008 (hace 24 días).
 
 ## Casos para probar
 
+- **Cancelar (4.3a):** verificada como Sofía (`sofia.rincon@example.com` + `PED-0011`):
+  - al cancelar PED-0011, la consola del agente muestra el monto (450.000 COP); con `s` queda cancelado y con un reembolso
+    del total, incluidos los audífonos in-ear no retornables;
+  - cancelar PED-0012 (950.000) no cambia nada: supera el límite sin supervisor y se escala;
+  - como Ana 1, PED-0003 (pendiente, contraentrega) se cancela sin reembolso. PED-0002 (enviado) no se puede cancelar.
 - **Las dos Ana Gómez:** mismo nombre, distinta persona. Verificada como la Ana 1, `buscar_pedidos` devuelve solo
   PED-0001 y PED-0003; pedir el detalle de PED-0006 responde "No existe un pedido con número 'PED-0006'.", igual que
   un pedido inexistente. Al revés con la Ana 4.

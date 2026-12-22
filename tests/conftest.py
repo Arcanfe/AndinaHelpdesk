@@ -15,6 +15,7 @@ import config
 from asistente import herramientas
 from asistente.sesion import Sesion
 from pedidos import (
+    RepositorioCancelacionesSQL,
     RepositorioIntentosSQL,
     RepositorioPedidosSQL,
     RepositorioReembolsosSQL,
@@ -51,6 +52,7 @@ def bd(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(herramientas, "_repo_reembolsos", RepositorioReembolsosSQL(ruta))
     monkeypatch.setattr(herramientas, "_repo_tickets", RepositorioTicketsSQL(ruta))
     monkeypatch.setattr(herramientas, "_repo_intentos", RepositorioIntentosSQL(ruta))
+    monkeypatch.setattr(herramientas, "_repo_cancelaciones", RepositorioCancelacionesSQL(ruta))
     monkeypatch.setattr(herramientas, "_hoy", lambda: HOY_PRUEBAS)
     monkeypatch.setattr(config, "CLAVE_INTENTOS", CLAVE_INTENTOS_PRUEBAS)  # No depende de .env
     return ruta

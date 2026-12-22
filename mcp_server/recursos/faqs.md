@@ -57,6 +57,15 @@ por este canal no se pueden procesar. Lo que sí puedes hacer aquí es pedir un 
 se te indica cuánto queda disponible sin supervisor. Si necesitas el monto completo, el caso se puede escalar a una
 persona del equipo, que lo revisará.
 
+## ¿Puedo cancelar mi pedido?
+
+Sí, mientras no se haya enviado: se pueden cancelar los pedidos **pendientes** o **pagados**. Si ya lo pagaste, al
+cancelarlo se te reembolsa el total del pedido, incluidos los productos que no serían retornables, porque nunca te
+llegaron. Antes de cancelar se te muestra el pedido y lo que se te reembolsará, y solo se cancela si lo confirmas. Si
+el reembolso es grande y requiere aprobación de un supervisor, la cancelación no se hace por este canal: el caso pasa
+a una persona del equipo. Un pedido que ya va en camino o que ya llegó no se puede cancelar; si ya llegó, puedes pedir
+un reembolso según la política.
+
 ## ¿Puedo hablar con una persona?
 
 Sí. Pide que tu caso se escale a una persona: se registra un ticket con lo que pediste y lo que ya se hizo, y se te

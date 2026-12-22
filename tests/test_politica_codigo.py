@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from asistente.herramientas import LIMITE_REEMBOLSO_SIN_SUPERVISOR, PLAZO_REEMBOLSO_DIAS
+from asistente.herramientas import ESTADOS_CANCELABLES, LIMITE_REEMBOLSO_SIN_SUPERVISOR, PLAZO_REEMBOLSO_DIAS
+from pedidos import EstadoPedido
 from mcp_server.servidor import CARPETA_RECURSOS, RECURSOS
 
 POLITICA = Path(CARPETA_RECURSOS) / "politica_reembolsos.md"
@@ -75,6 +76,9 @@ def _seccion_porque() -> str:
         ("no retornables: uso personal o higiene", ("uso personal", "higiene")),
         ("no retornables: personalizados", ("personalizados",)),
         ("límite con supervisor", ("supervisor",)),
+        ("cancelaciones: solo antes del envío", ("cancelaciones", "envío")),
+        ("cancelaciones: reembolso del total sin plazo ni retornables", ("total", "nunca llegó")),
+        ("cancelaciones: el límite también aplica", ("al cancelar", "supervisor")),
     ],
     ids=lambda v: v if isinstance(v, str) else None,
 )
@@ -82,3 +86,33 @@ def test_la_politica_explica_el_porque_de_cada_regla(regla, palabras):
     # Lo lee el agente cuando el cliente pregunta por qué (4.1): sin cifras nuevas, que las pruebas de arriba vigilan.
     seccion = _seccion_porque()
     assert all(p in seccion for p in palabras), f"La sección del porqué no explica: {regla}."
+
+
+# --- Cancelaciones (4.3a, bitácora #58) ---
+
+
+def _seccion_cancelaciones() -> str:
+    texto = POLITICA.read_text(encoding="utf-8")
+    coincidencia = re.search(r"^## Cancelaciones\n(.*?)(?=^## |\Z)", texto, re.MULTILINE | re.DOTALL)
+    assert coincidencia, "politica_reembolsos.md no tiene la sección '## Cancelaciones'."
+    return coincidencia.group(1)
+
+
+def test_la_politica_nombra_exactamente_los_estados_cancelables():
+    seccion = _seccion_cancelaciones()
+    nombrados = {e for e in EstadoPedido if f"`{e.value}`" in seccion}
+    # Los cancelables aparecen en la regla 1 con su nombre en código; los demás estados, sin comillas invertidas.
+    assert nombrados == set(ESTADOS_CANCELABLES)
+
+
+def test_la_politica_dice_que_el_limite_aplica_a_las_cancelaciones():
+    seccion = _seccion_cancelaciones()
+    assert LIMITE_REEMBOLSO_SIN_SUPERVISOR in montos_en_texto(seccion)
+    assert "supervisor" in seccion
+
+
+def test_la_politica_dice_que_al_cancelar_no_aplican_plazo_ni_retornables():
+    seccion = _seccion_cancelaciones().lower()
+    assert f"{PLAZO_REEMBOLSO_DIAS} días" in seccion
+    assert "no retornables" in seccion
+    assert "total" in seccion

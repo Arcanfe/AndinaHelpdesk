@@ -28,7 +28,7 @@ def filas() -> list[tuple[str, int, str, str, set[str]]]:
 
 def test_el_documento_tiene_las_filas_de_clientes():
     # Si el formato de la tabla cambia, la prueba siguiente no revisaría nada.
-    assert len(filas()) == 6
+    assert len(filas()) == 7  # Sofía (cliente 8) desde la 4.3a
 
 
 @pytest.mark.parametrize(("nombre", "cliente_id", "email", "pedido", "todos"), filas(), ids=lambda v: str(v))
@@ -45,11 +45,11 @@ def test_cada_fila_verifica_y_lista_sus_pedidos(nombre, cliente_id, email, pedid
 FILA_FECHAS = re.compile(
     r"^\| (PED-\d{4}) \| (\w+) \| ([^|]+?) \| ([^|]+?) \| ([^|]+?) \| ([^|]+?) \|[^|\n]*\|$", re.MULTILINE
 )
-DIAS = re.compile(r"^(?:(?P<pasado>(?:vencido )?hace)|(?P<futuro>quedan)) (?P<n>\d+) días?$")
+DIAS = re.compile(r"^(?:(?P<pasado>(?:vencido )?hace)|(?P<futuro>quedan|dentro de)) (?P<n>\d+) días?$")
 
 
 def _dias_relativos(celda: str) -> int | None:
-    """'hace 7 días' → -7; 'quedan 3 días' → 3; 'vencido hace 17 días' → -17; '—' → None."""
+    """'hace 7 días' → -7; 'quedan 3 días' o 'dentro de 3 días' → 3; 'vencido hace 17 días' → -17; '—' → None."""
     if celda == "—":
         return None
     coincidencia = DIAS.match(celda)

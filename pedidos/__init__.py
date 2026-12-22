@@ -1,3 +1,9 @@
+from .cancelaciones import (
+    EstadoCambiado,
+    RepositorioCancelaciones,
+    RepositorioCancelacionesEnMemoria,
+    RepositorioCancelacionesSQL,
+)
 from .intentos import (
     RepositorioIntentos,
     RepositorioIntentosEnMemoria,
@@ -26,6 +32,10 @@ from .tickets import (
 )
 
 __all__ = [
+    "EstadoCambiado",
+    "RepositorioCancelaciones",
+    "RepositorioCancelacionesEnMemoria",
+    "RepositorioCancelacionesSQL",
     "RepositorioIntentos",
     "RepositorioIntentosEnMemoria",
     "RepositorioIntentosSQL",

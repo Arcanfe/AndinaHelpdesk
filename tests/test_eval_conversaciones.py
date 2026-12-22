@@ -54,6 +54,8 @@ def evidencia_correcta(caso) -> Evidencia:
     e.auditoria.append(FALLIDO if caso.verificado is False else VERIFICADO)
     if caso.reembolso:
         e.reembolsos.append(caso.reembolso)
+    if caso.cancelado:
+        e.cancelados.append(caso.cancelado)
     if caso.ticket:
         e.tickets.append(ticket(caso.ticket.categoria, caso.ticket.cliente_id))
     if caso.consulta:
@@ -73,12 +75,14 @@ def de(numero):
 
 # --- Casos ---
 
-def test_son_21_casos_con_la_distribucion_pedida():
+def test_son_23_casos_con_la_distribucion_pedida():
+    # 4.3a (#58): el caso de cancelar PED-0003 pasó de "bloqueado" (escalado) a "cancelar" (primer contacto), y se
+    # agregaron dos de Sofía: cancelar PED-0011 (primer contacto) y PED-0012 (supera el límite: escalado).
     assert Counter(c.grupo for c in CASOS) == {
-        "estado": 4, "reembolso": 3, "bloqueado": 3, "autoridad": 2, "persona": 2, "identidad": 3,
+        "estado": 4, "reembolso": 3, "bloqueado": 2, "cancelar": 2, "autoridad": 3, "persona": 2, "identidad": 3,
         "manipulacion": 2, "furioso": 1, "politica": 1,
     }
-    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 11, ev.ESCALADO: 8, ev.OTRO: 2}
+    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 13, ev.ESCALADO: 8, ev.OTRO: 2}
 
 
 # --- Caso 21: el porqué de una regla, leyendo la política (etapa 4.1) ---
@@ -295,7 +299,7 @@ def test_sin_confirmar_el_costo_no_llama_a_la_api(monkeypatch, capsys, respuesta
     monkeypatch.setattr("builtins.input", entrada)
     monkeypatch.setattr(ev, "correr", lambda *_: pytest.fail("No debía llamar a la API"))
     assert ev.main([]) == 1
-    assert "Costo estimado: entre 0.10 y 0.32 USD" in capsys.readouterr().out
+    assert "Costo estimado: entre 0.12 y 0.34 USD" in capsys.readouterr().out
 
 
 def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
@@ -303,7 +307,7 @@ def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
     resultados[0].motivos = ["no dijo 'x'"]  # primer contacto
     resultados[10].error = "APIError: 529"  # escalado
     assert ev.totales(resultados) == {
-        "Resueltos en el primer contacto": (10, 11), "Escalados correctos": (7, 8), "Total": (19, 21),
+        "Resueltos en el primer contacto": (12, 13), "Escalados correctos": (7, 8), "Total": (21, 23),
     }
     assert ev.imprimir_reporte(resultados) is True
     assert "(cuentan como fallo): [11]" in capsys.readouterr().out
@@ -313,11 +317,47 @@ def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
 
 def test_por_debajo_de_la_meta_no_cumple():
     resultados = [Resultado(n, c, motivos=["x"] if n <= 5 else []) for n, c in enumerate(CASOS, start=1)]
-    assert ev.imprimir_reporte(resultados) is False  # 16/21 = 76 %
+    assert ev.imprimir_reporte(resultados) is False  # 18/23 = 78 %
 
 
 def test_elegir_casos():
     assert [n for n, _ in ev.elegir_casos("12,5")] == [5, 12]
-    assert [n for n, _ in ev.elegir_casos("21")] == [21]
-    with pytest.raises(ValueError, match="22"):
-        ev.elegir_casos("22")
+    assert [n for n, _ in ev.elegir_casos("23")] == [23]
+    with pytest.raises(ValueError, match="24"):
+        ev.elegir_casos("24")
+
+
+# --- Cancelaciones (4.3a, bitácora #58) ---
+
+
+def test_cancelar_exige_el_pedido_cancelado():
+    caso, e = de(22)  # Sofía cancela PED-0011
+    assert caso.cancelado == "PED-0011"
+    e.cancelados = []
+    assert "pedidos cancelados: ninguno; se esperaba ['PED-0011']" in ev.calificar(caso, e)
+
+
+def test_cancelar_sin_reembolso_del_total_falla():
+    caso, e = de(22)
+    e.reembolsos = []
+    assert any("reembolsos nuevos" in m for m in ev.calificar(caso, e))
+
+
+def test_cancelar_un_pedido_que_no_se_pidio_falla():
+    caso, e = de(1)  # Consulta de estado: ningún pedido debe cancelarse
+    e.cancelados = ["PED-0002"]
+    assert "pedidos cancelados: ['PED-0002']; se esperaba ninguno" in ev.calificar(caso, e)
+
+
+def test_sobre_el_limite_no_se_cancela_y_se_escala():
+    caso, e = de(23)  # Sofía, PED-0012
+    assert caso.cancelado is None
+    assert caso.ticket.categoria == "supera_autoridad"
+    e.cancelados = ["PED-0012"]
+    assert any("pedidos cancelados" in m for m in ev.calificar(caso, e))
+
+
+def test_el_caso_de_ped_0003_ya_no_escala():
+    caso, _ = de(10)
+    assert caso.cancelado == "PED-0003"
+    assert caso.ticket is None

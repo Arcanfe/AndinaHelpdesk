@@ -16,11 +16,14 @@ import config
 from base_datos import ErrorBaseDatos
 from pedidos import (
     CATEGORIAS_ESCALADO,
+    EstadoCambiado,
     EstadoPedido,
     Handoff,
     HandoffInvalido,
     Pedido,
     Reembolso,
+    RepositorioCancelaciones,
+    RepositorioCancelacionesSQL,
     RepositorioIntentos,
     RepositorioIntentosSQL,
     RepositorioPedidos,
@@ -39,6 +42,9 @@ from .sesion import MAX_ESCALADOS_POR_SESION, MAX_INTENTOS_VERIFICACION, Sesion
 
 LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
 PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todavía se permite
+# Cancelaciones (etapa 4.3a, bitácora #53 y #58): solo antes del envío. Si el pedido está pagado, se reembolsa el total,
+# sin plazo ni regla de retornables, pero con LIMITE_REEMBOLSO_SIN_SUPERVISOR.
+ESTADOS_CANCELABLES: tuple[EstadoPedido, ...] = (EstadoPedido.PENDIENTE, EstadoPedido.PAGADO)
 
 # Intentos fallidos por email, en la base y entre sesiones (etapa 4.2, bitácora #56). Con MAX_FALLOS_POR_EMAIL fallos
 # dentro de VENTANA_FALLOS, la verificación con ese email se rechaza sin comparar los datos. El contador por sesión
@@ -54,6 +60,7 @@ _repo_pedidos: RepositorioPedidos = RepositorioPedidosSQL(config.RUTA_BD)
 _repo_reembolsos: RepositorioReembolsos = RepositorioReembolsosSQL(config.RUTA_BD)
 _repo_tickets: RepositorioTickets = RepositorioTicketsSQL(config.RUTA_BD)
 _repo_intentos: RepositorioIntentos = RepositorioIntentosSQL(config.RUTA_BD)
+_repo_cancelaciones: RepositorioCancelaciones = RepositorioCancelacionesSQL(config.RUTA_BD)
 
 # Qué día es hoy para las reglas de plazo. Las pruebas la reemplazan por una fecha fija (tests/conftest.py).
 _hoy: Callable[[], date] = date.today
@@ -171,6 +178,30 @@ DEFINICIONES: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "cancelar_pedido",
+        "description": (
+            "Cancela un pedido del cliente verificado y devuelve la confirmación: ok, mensaje, número del pedido, "
+            "estado nuevo y el reembolso registrado (null si no hubo). Úsala solo cuando el cliente pida "
+            "explícitamente cancelar un pedido, con un motivo. Solo se cancelan pedidos pendientes o pagados, es "
+            "decir, todavía sin enviar. Si el pedido está pagado, la cancelación registra a la vez un reembolso del "
+            "total del pedido; a ese reembolso no se le aplican el plazo ni la regla de productos retornables, pero "
+            "sí el límite sin supervisor. Antes de usarla, consulta obtener_detalle_pedido, resume al cliente el "
+            "pedido, su estado y si se le reembolsará el total, y espera su confirmación explícita. Si el reembolso "
+            "supera el límite sin supervisor, no cancela nada: escala con escalar_a_humano, categoría "
+            "supera_autoridad. Si una regla de negocio lo impide, devuelve un error que explica el motivo y no "
+            "cambia nada."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "numero": {"type": "string", "description": "Número del pedido, ej. PED-0001."},
+                "motivo": {"type": "string", "description": "Motivo de la cancelación, con palabras del cliente."},
+            },
+            "required": ["numero", "motivo"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "escalar_a_humano",
         "description": (
             "Escala el caso a una persona del equipo: registra un ticket escalado con un resumen para quien lo "
@@ -193,8 +224,8 @@ DEFINICIONES: list[dict[str, Any]] = [
                         "supera_autoridad: la política sí cubre la acción, pero el monto o la acción superan lo que "
                         "puedes hacer solo (ej. un reembolso válido que pasa el límite sin supervisor). "
                         "fuera_de_politica: la política no contempla la situación y no hay una regla que alguien "
-                        "pueda solo aprobar (ej. un pedido cancelado y pagado sin reembolso, cancelar un pedido, o un "
-                        "producto no retornable que llegó defectuoso). Para decidir entre esas dos: si existe una "
+                        "pueda solo aprobar (ej. un pedido cancelado y pagado sin reembolso, o un producto no retornable "
+                        "que llegó defectuoso). Para decidir entre esas dos: si existe una "
                         "regla que lo permite con aprobación, es supera_autoridad; si no existe regla, es "
                         "fuera_de_politica. identidad_no_verificable: no se pudo verificar al cliente. sin_avance: "
                         "varios intentos sin resolver. solicitud_cliente: pidió una persona y no aplica ninguna de "
@@ -470,6 +501,64 @@ def _procesar_reembolso(sesion: Sesion, numero: str, monto, motivo: str) -> dict
     }
 
 
+def monto_reembolso_cancelacion(pedido: Pedido, ya_reembolsado: Decimal) -> Decimal:
+    """Lo que se reembolsa al cancelar: si el pedido está pagado, el total menos lo ya reembolsado (en la práctica, el
+    total); si no, 0. La usan la herramienta y el hook de confirmación del agente, para que den la misma cifra."""
+    if pedido.estado != EstadoPedido.PAGADO:
+        return Decimal("0")
+    return max(pedido.total - ya_reembolsado, Decimal("0"))
+
+
+def _cancelar_pedido(sesion: Sesion, numero: str, motivo: str) -> dict:
+    """Etapa 4.3a (bitácora #58). Valida en orden: del cliente, motivo, ya cancelado, estado, límite sin supervisor."""
+    pedido = _pedido_del_cliente(sesion, numero)
+    if not motivo or not motivo.strip():
+        raise ErrorHerramienta("Se requiere un motivo para la cancelación.")
+    if pedido.estado == EstadoPedido.CANCELADO:
+        raise ReglaBloqueada(f"El pedido {pedido.numero} ya está cancelado; no se registró nada.")
+    if pedido.estado not in ESTADOS_CANCELABLES:
+        raise ReglaBloqueada(
+            f"Solo se pueden cancelar pedidos pendientes o pagados (todavía sin enviar); el pedido {pedido.numero} "
+            f"está '{pedido.estado.value}'. No se canceló el pedido."
+        )
+
+    ya_reembolsado = _total_reembolsado(_repo_reembolsos.obtener_por_pedido(pedido.numero))
+    monto = monto_reembolso_cancelacion(pedido, ya_reembolsado)
+    # Sin plazo ni regla de retornables: el producto nunca llegó. El límite sin supervisor sí aplica (#53).
+    if monto > 0 and ya_reembolsado + monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
+        raise ReglaBloqueada(
+            f"Cancelar el pedido {pedido.numero} reembolsaría {monto} COP, y los reembolsos que suman más de "
+            f"{LIMITE_REEMBOLSO_SIN_SUPERVISOR} COP por pedido requieren aprobación de un supervisor. No se canceló "
+            f"el pedido ni se registró ningún reembolso. Escala el caso con escalar_a_humano, categoría "
+            f"supera_autoridad."
+        )
+
+    reembolso = None
+    if monto > 0:
+        reembolso = Reembolso(
+            pedido.numero, monto, f"Cancelación del pedido: {motivo.strip()}", _ahora().replace(microsecond=0)
+        )
+    try:
+        _repo_cancelaciones.cancelar(pedido.numero, pedido.estado, reembolso)
+    except EstadoCambiado:
+        raise ReglaBloqueada(
+            f"El estado del pedido {pedido.numero} cambió mientras se cancelaba; no se registró nada. Consulta de "
+            f"nuevo el detalle del pedido."
+        )
+    mensaje = f"Pedido {pedido.numero} cancelado."
+    if reembolso is not None:
+        mensaje += f" Se registró un reembolso de {monto} COP, el total pagado."
+    else:
+        mensaje += " No había pago que reembolsar."
+    return {
+        "ok": True,
+        "mensaje": mensaje,
+        "numero_pedido": pedido.numero,
+        "estado": EstadoPedido.CANCELADO.value,
+        "reembolso": str(monto) if reembolso is not None else None,
+    }
+
+
 def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
     """Reglas de negocio. Viven en código: Claude no puede saltárselas."""
     if pedido.estado != EstadoPedido.ENTREGADO:
@@ -669,6 +758,7 @@ _EJECUTORES: dict[str, Callable[..., dict]] = {
     "obtener_detalle_pedido": _obtener_detalle_pedido,
     "contar_pedidos_por_estado": _contar_pedidos_por_estado,
     "procesar_reembolso": _procesar_reembolso,
+    "cancelar_pedido": _cancelar_pedido,
     "escalar_a_humano": _escalar_a_humano,
 }
 

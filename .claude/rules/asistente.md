@@ -13,8 +13,8 @@ paths:
 - El prompt de sistema está en `asistente/prompt.py` (`SISTEMA`, `prompt_sistema()`): una sola fuente para el chat y el
   agente (`agente/`). No copiarlo en otro archivo (lo revisa `tests/test_agente_configuracion.py`). Incluye: no inventar
   datos, responder en español, montos en COP, verificar identidad y confirmar el reembolso antes de procesarlo.
-  En el agente, la confirmación del reembolso la **garantiza el hook** `PreToolUse` de `agente/hooks.py`; el prompt
-  es solo la capa de texto. No quitar el hook confiando en el prompt.
+  En el agente, la confirmación del reembolso y de la cancelación (4.3a) la **garantiza el hook** `PreToolUse` de
+  `agente/hooks.py`; el prompt es solo la capa de texto. No quitar el hook confiando en el prompt.
 - **Herramientas:** cada una tiene su definición en `DEFINICIONES` (nombre, descripción, `input_schema`)
   y su ejecutor en `_EJECUTORES`, ambos en `asistente/herramientas.py`.
 - **Nombres de herramientas:** solo letras (sin tildes ni ñ), números, guion (`-`) y guion bajo (`_`).
@@ -94,3 +94,18 @@ paths:
 - Además se valida: pedido existente, monto > 0 y motivo no vacío. El monto va en pesos enteros, sin centavos.
 - Los reembolsos se guardan en la tabla `reembolsos` mediante `RepositorioReembolsos`.
 - Registrar un reembolso **no** cambia el estado del pedido.
+
+## Cancelaciones: `cancelar_pedido(numero, motivo)` (etapa 4.3a, bitácora #58)
+
+- Valida en este orden: pedido del cliente (`_pedido_del_cliente`), motivo no vacío, ya cancelado (`regla_negocio`,
+  "ya está cancelado": cancelar dos veces no duplica nada), estado en `ESTADOS_CANCELABLES` (`pendiente`, `pagado`) y,
+  si está pagado, `LIMITE_REEMBOLSO_SIN_SUPERVISOR` (si lo supera, no cambia nada y el mensaje pide escalar con
+  `supera_autoridad`). **No** pasa por `_validar_reglas_reembolso`: a una cancelación no se le aplican el plazo ni los
+  retornables.
+- El monto lo calcula `monto_reembolso_cancelacion()`, que también usa el hook de confirmación del agente: una sola
+  fuente para la cifra.
+- El cambio de estado y el reembolso van en **una sola transacción** (`RepositorioCancelacionesSQL.cancelar`, con
+  `UPDATE ... WHERE estado = ?`): o los dos, o ninguno. Nunca registrar el reembolso con `_repo_reembolsos` por
+  separado.
+- Si cambia una regla de cancelación, se actualiza la sección "Cancelaciones" de `politica_reembolsos.md` (lo revisa
+  `tests/test_politica_codigo.py`).

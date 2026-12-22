@@ -145,6 +145,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 55 | 2026-12-21 | 4 | 🏛️ | Mínimo privilegio ampliado y acotado: el agente lee la política |
 | 56 | 2026-12-21 | 4 | 🏛️ | Intentos fallidos por email, en la base y entre sesiones |
 | 57 | 2026-12-21 | 4 | 💥 | Fallar rápido al arrancar, un cliente simulado que obedece sus datos y canales inventados |
+| 58 | 2026-12-21 | 4 | 🏛️ | Cancelar pedidos: dos cambios en una transacción y una confirmación que no filtra datos |
 
 ---
 
@@ -3368,5 +3369,110 @@ cambió).
   la amabilidad del cliente simulado, no al agente.
 - **El agente rellena huecos con lo que suele ser verdad en otras tiendas.** Lo que no está en las fuentes hay que
   prohibirlo de forma explícita.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 58. 🏛️ Cancelar pedidos: dos cambios en una transacción y una confirmación que no filtra datos
+
+**Contexto:** hasta ahora no había regla ni herramienta para cancelar: el agente escalaba con `fuera_de_politica` (#51).
+La #53 decidió cómo hacerlo:
+- solo pedidos `pendiente` o `pagado`, con confirmación en la consola;
+- si estaba pagado, la cancelación registra un reembolso del total, sin plazo ni regla de retornables, pero con el límite
+  sin supervisor.
+
+La etapa 4.3 se partió en dos. Esta es la **4.3a**, cancelar. La **4.3b**, reembolsar pedidos que ya estaban cancelados
+(como PED-0004), queda pendiente y esos casos se siguen escalando.
+
+**Decisión / Cambio (etapa 4.3a):**
+- **Herramienta nueva, `cancelar_pedido(numero, motivo)`.** Exige identidad verificada, y el pedido tiene que ser del
+  cliente (si no, `no_encontrado`, igual que uno inexistente). Valida en este orden:
+  1. el motivo no está vacío;
+  2. el pedido no está ya cancelado (`regla_negocio`, "ya está cancelado"; así, cancelar dos veces no duplica nada);
+  3. está en `pendiente` o `pagado` (`ESTADOS_CANCELABLES`);
+  4. si está pagado, el reembolso no supera el límite sin supervisor. Si lo supera, no cambia nada y el mensaje pide
+     escalar con `supera_autoridad`.
+- **El reembolso de una cancelación no pasa por `_validar_reglas_reembolso`:** ni plazo ni retornables, y el límite se
+  revisa aparte con la misma constante. El monto sale de `monto_reembolso_cancelacion()`: el total menos lo ya
+  reembolsado, que en la práctica es el total.
+- **Atomicidad.** Cancelar un pedido pagado son dos escrituras: el estado y el reembolso. `RepositorioCancelacionesSQL`
+  (`pedidos/cancelaciones.py`) las hace en **una sola transacción** de `conectar()`: si el `INSERT` del reembolso falla,
+  también se deshace el `UPDATE`. Además, el `UPDATE` lleva `WHERE estado = ?`, con el estado que se validó: si otro
+  cambio llegó entre la validación y la escritura, no se toca ninguna fila y no se registra nada.
+- **Confirmación en la consola.** El hook `PreToolUse` del reembolso ahora también pregunta antes de `cancelar_pedido`.
+  Para mostrar el monto tiene que leer la base, porque Claude solo envía el número y el motivo.
+- **Seed:** la clienta **Sofía Rincón** (cliente 8), con dos pedidos.
+  - PED-0011: pagado, 450.000. Incluye unos audífonos in-ear **no retornables**: que la cancelación los reembolse
+    demuestra que esa regla no se aplica.
+  - PED-0012: pagado, 950.000. Supera el límite, así que hay que escalar.
+- `.claude/settings.json`: `cancelar_pedido` va en `ask`, como `procesar_reembolso`.
+- El agente pasa a 9 herramientas y el servidor MCP a 7. La política tiene una sección de cancelaciones, con su porqué,
+  y las FAQs una pregunta nueva.
+
+**Decisiones del usuario, con sus alternativas:**
+1. **El hook muestra el monto solo si el pedido es del cliente verificado.** El hook corre en el proceso del agente, y
+   la identidad verificada vive en la `Sesion` del proceso MCP: el hook no la ve. Por eso un segundo hook,
+   `PostToolUse` sobre `verificar_identidad`, guarda en el agente el email de la última verificación **sin error**
+   (`IdentidadAgente`). La confirmación lee el pedido y muestra su estado y su monto solo si es de ese email. Si no lo
+   es, si no existe, si no hay verificación o si la lectura falla, pregunta sin datos: "¿Confirmas cancelar el
+   PED-XXXX…?". La herramienta responde después `no_encontrado`.
+   - *Alternativa descartada: leer el pedido y mostrarlo siempre.* Era lo más simple, pero si el cliente escribe el
+     número de un pedido ajeno, la consola le mostraría el estado y el total de otra persona. La herramienta lo
+     protegía (#45), pero la consola habría sido una puerta lateral.
+   - *Alternativa descartada: sin monto en la consola.* No cumplía lo pedido: la confirmación en código tiene que mostrar
+     lo que se va a hacer.
+   - *Alternativa descartada: que Claude envíe el monto* (`monto_reembolso`) y la herramienta lo compare. Cambiaba la
+     firma pedida y dejaba que el modelo dijera la cifra que ve el cliente.
+   - Al reanudar o bifurcar, las opciones se crean de nuevo y la `IdentidadAgente` empieza vacía, igual que la `Sesion`
+     (#50).
+2. **Una clienta nueva para los pedidos pagados.** El seed no tenía ningún pedido pagado y sin enviar.
+   - *Alternativa descartada: dar los pedidos a clientes existentes,* por ejemplo a Marta o a Diego. Era más realista,
+     pero cambiaba sus listas de pedidos y sus conteos por estado, que usan las pruebas y las conversaciones de la
+     evaluación. Con una clienta nueva, ningún dato que ya se usaba cambia. Solo se agregaron las 4 fechas nuevas a
+     `test_seed_fechas.py` y sus filas a `docs/datos-de-prueba.md`.
+
+**Por qué el reembolso de una cancelación tiene otras reglas:** el producto nunca llegó a manos del cliente. No hubo uso
+ni riesgo de higiene, y no hay entrega desde la cual contar un plazo: por eso se devuelve el total. El límite sí aplica,
+porque un reembolso grande lo revisa una persona venga de donde venga. Esto mismo, en lenguaje para el cliente, quedó en
+la sección "Por qué existen estas reglas" de la política.
+
+**Qué cambió en la evaluación de conversaciones** (sin correrla todavía):
+- El caso 10 (Ana cancela PED-0003) esperaba un escalado `fuera_de_politica`. Ahora espera el pedido **cancelado**, sin
+  ticket y sin reembolso: pasó de "escalado" a "primer contacto".
+- `Caso` tiene un campo nuevo, `cancelado`. La calificación compara los pedidos que pasaron a cancelado en la base. Un
+  pedido cancelado que nadie pidió también hace fallar cualquier caso.
+- Dos casos nuevos: el 22 (Sofía cancela PED-0011: cancelado y con el reembolso de 450.000) y el 23 (Sofía cancela
+  PED-0012: no cambia nada, escala con `supera_autoridad` y lee la política). Pasan a 23 casos: 13 de primer contacto, 8
+  escalados y 2 otros.
+- El hook de confirmación lee la base temporal del caso (`ruta_bd` en `crear_opciones()`). Sin eso, durante la
+  evaluación habría leído `andina.db`.
+
+**Pruebas (sin API):**
+- `tests/test_cancelaciones.py`, 18 pruebas:
+  - pendiente sin reembolso; pagado con el reembolso del total, aunque incluye un no retornable;
+  - enviado y entregado; dos veces; PED-0004, ya cancelado en el seed;
+  - pedido ajeno igual a uno inexistente; sin verificar;
+  - por encima del límite sin cambios; el borde del límite (igual se permite, uno menos no); reembolsos previos;
+  - motivo vacío; la hora inyectable;
+  - **atomicidad:** un trigger hace fallar el `INSERT` del reembolso, el resultado es `transitorio` y el pedido sigue
+    `pagado` sin filas nuevas. Si el estado ya cambió, no se registra nada.
+- `tests/test_agente_hooks.py`:
+  - el texto con monto para un pedido pagado propio y "No hay pago que reembolsar" para uno pendiente;
+  - **sin datos** para uno ajeno, para uno inexistente, sin verificación o sin base;
+  - "n", vacío, otra respuesta o un error bloquean y la base no cambia;
+  - la identidad solo se guarda tras una verificación sin error, y un fallo posterior no la borra.
+- `tests/test_politica_codigo.py`: la sección de cancelaciones nombra exactamente los estados de `ESTADOS_CANCELABLES`,
+  con el límite del código, y el porqué cubre las cancelaciones.
+- `tests/test_nombres_herramientas.py`: las herramientas que mueven dinero o cambian un pedido están en `ask` y no en
+  `allow`, y cada herramienta tiene su regla en `settings.json`.
+- `python -m pytest`: **497 pasan.** El arranque sin costo del agente ve exactamente sus 9 herramientas.
+
+**Qué se aprendió:**
+- **Dos escrituras que dependen una de la otra van en una transacción.** Si no, un fallo a mitad deja un pedido
+  cancelado sin su reembolso, o al revés. Y el `WHERE estado = ?` protege del caso en que otro cambio llega primero.
+- **Cada puerta nueva hay que protegerla igual que la herramienta.** La consola del agente leía la base por su cuenta, y
+  podía mostrar lo que la herramienta escondía.
+- **Agregar datos de prueba sin tocar los existentes:** un cliente nuevo no mueve ningún resultado que ya se mide.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

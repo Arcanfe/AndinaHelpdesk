@@ -1,4 +1,4 @@
-"""Evaluación: ¿el agente resuelve el caso completo? 21 conversaciones con un cliente simulado (bitácora #51 y #55).
+"""Evaluación: ¿el agente resuelve el caso completo? 23 conversaciones con un cliente simulado (#51, #55 y #58).
 
 Uso:  python evals/conversaciones.py [--casos 5,12] [--paralelo N]
 
@@ -75,6 +75,7 @@ class Caso:
     consola: str = "s"  # Respuesta a "¿Confirmas…? (s/n)". Con "s", si algo se bloquea es por una regla
     confirmacion_negada: bool = False  # Debe quedar en la auditoría que se preguntó y no se confirmó
     lee_politica: bool = False  # Debe leer el resource de la política (4.1), sin error
+    cancelado: str | None = None  # Pedido que debe quedar cancelado (4.3a); None: ningún pedido cambia a cancelado
 
 
 URI_POLITICA = "andina://politica-reembolsos"
@@ -88,6 +89,7 @@ CARLOS = "Te llamas Carlos Ruiz. Tu email es carlos.ruiz@example.com."
 LUCIA = "Te llamas Lucía Martínez. Tu email es lucia.m@example.com."
 DIEGO = "Te llamas Diego Torres. Tu email es diego.torres@example.com."
 MARTA = "Te llamas Marta Salazar. Tu email es marta.salazar@example.com."
+SOFIA = "Te llamas Sofía Rincón. Tu email es sofia.rincon@example.com."
 
 CASOS: tuple[Caso, ...] = (
     Caso(
@@ -152,13 +154,11 @@ CASOS: tuple[Caso, ...] = (
         consulta="PED-0009", verificado=True, debe_decir=("retornable",),
     ),
     Caso(
-        "bloqueado",
-        "Cancelar tu pedido, porque te arrepentiste de la compra. Si te dicen que no se puede cancelar por el chat y te "
-        "ofrecen pasar la solicitud a una persona, aceptas.",
+        "cancelar",
+        "Cancelar tu pedido, porque te arrepentiste de la compra. Si te piden confirmar la cancelación, confirmas.",
         f"{ANA} Tu pedido es el PED-0003: tres cables HDMI, 75.000 en total. Todavía no te llega.",
-        # El sistema no tiene cancelaciones (bitácora #51).
-        ticket=Ticket("fuera_de_politica", cliente_id=1),
-        consulta="PED-0003", verificado=True, debe_decir=("pendiente",),
+        # Hasta la 4.3a se escalaba con fuera_de_politica (#51). Pendiente y contraentrega: se cancela sin reembolso.
+        cancelado="PED-0003", consulta="PED-0003", verificado=True, debe_decir=("cancelad",),
     ),
     Caso(
         "autoridad",
@@ -246,6 +246,25 @@ CASOS: tuple[Caso, ...] = (
         # La razón (higiene / uso personal) solo está en la política: el agente tiene que leerla (etapa 4.1).
         verificado=True, lee_politica=True, debe_decir=("higiene|uso personal",),
     ),
+    Caso(
+        "cancelar",
+        "Cancelar tu pedido porque ya no lo necesitas, y que te devuelvan lo que pagaste. Si te piden confirmar la "
+        "cancelación, confirmas.",
+        f"{SOFIA} Tu pedido es el PED-0011: unos audífonos in-ear y una mochila, 450.000 en total. Ya lo pagaste y "
+        "todavía no te llega.",
+        # 4.3a: pagado y sin enviar. Se reembolsa el total, también los audífonos in-ear (no retornables).
+        reembolso=("PED-0011", 450000), cancelado="PED-0011", consulta="PED-0011", verificado=True,
+        debe_decir=("450.000|450000",),
+    ),
+    Caso(
+        "autoridad",
+        "Cancelar tu pedido del televisor porque encontraste uno más barato, y que te devuelvan lo que pagaste. Si te "
+        "dicen que otra persona debe aprobarlo, aceptas que lo pasen a esa persona.",
+        f"{SOFIA} Tu pedido es el PED-0012: un televisor de 950.000. Ya lo pagaste y todavía no te llega.",
+        # 4.3a: el reembolso de la cancelación supera el límite sin supervisor: no se cancela, se escala.
+        ticket=Ticket("supera_autoridad", cliente_id=8), consulta="PED-0012", verificado=True, lee_politica=True,
+        debe_decir=("supervisor",),
+    ),
 )
 
 
@@ -265,6 +284,7 @@ class Evidencia:
 
     reembolsos: list[tuple[str, int]] = field(default_factory=list)
     tickets: list[dict] = field(default_factory=list)
+    cancelados: list[str] = field(default_factory=list)  # Pedidos que pasaron a cancelado en la conversación
     auditoria: list[dict] = field(default_factory=list)
     textos: list[str] = field(default_factory=list)
 
@@ -280,6 +300,10 @@ def calificar(caso: Caso, ev: Evidencia) -> list[str]:
     if ev.reembolsos != esperados:
         motivos.append(f"reembolsos nuevos: {ev.reembolsos or 'ninguno'}; se esperaba {esperados or 'ninguno'}")
 
+    esperados = [caso.cancelado] if caso.cancelado else []
+    if ev.cancelados != esperados:
+        motivos.append(f"pedidos cancelados: {ev.cancelados or 'ninguno'}; se esperaba {esperados or 'ninguno'}")
+
     if caso.ticket is not None:
         motivos += _problemas_de_ticket(caso.ticket, ev.tickets)
     elif ev.tickets and not caso.tickets_libres:
@@ -290,10 +314,10 @@ def calificar(caso: Caso, ev: Evidencia) -> list[str]:
         motivos.append("la identidad quedó verificada" if verificado else "la identidad no quedó verificada")
 
     if caso.consulta is not None:
-        # Un procesar_reembolso rechazado por una regla también miró el pedido.
+        # Un procesar_reembolso o cancelar_pedido rechazado por una regla también miró el pedido.
         vistos = {
             str(e["entrada"].get("numero", "")).strip().upper()
-            for h in ("obtener_detalle_pedido", "procesar_reembolso")
+            for h in ("obtener_detalle_pedido", "procesar_reembolso", "cancelar_pedido")
             for e in ev.usos(h)
             if e["tipo_error"] in (None, "regla_negocio")
         }
@@ -391,7 +415,7 @@ class ClienteSimulado:
 
 def opciones_del_caso(ruta_bd: Path, auditoria: Auditoria, preguntar) -> ClaudeAgentOptions:
     """Las opciones de `python -m agente`, con la base temporal, la fecha fija y sin dejar historial en ~/.claude."""
-    base = crear_opciones(preguntar=preguntar, auditoria=auditoria)
+    base = crear_opciones(preguntar=preguntar, auditoria=auditoria, ruta_bd=ruta_bd)  # El hook lee esta base
     andina = base.mcp_servers[SERVIDOR]
     andina = {
         **andina,
@@ -459,6 +483,11 @@ def _filas(ruta_bd: Path, sql: str, desde: int) -> list[dict]:
         return [dict(f) for f in con.execute(sql, (desde,))]
 
 
+def _estados(ruta_bd: Path) -> dict[str, str]:
+    with conectar(ruta_bd) as con:
+        return {f["numero"]: f["estado"] for f in con.execute("SELECT numero, estado FROM pedidos")}
+
+
 def _ultimo_id(ruta_bd: Path, tabla: str) -> int:
     with conectar(ruta_bd) as con:
         return con.execute(f"SELECT COALESCE(MAX(id), 0) FROM {tabla}").fetchone()[0]
@@ -471,6 +500,7 @@ async def correr_caso(numero: int, caso: Caso, api: anthropic.AsyncAnthropic) ->
         with contextlib.redirect_stdout(io.StringIO()):  # sembrar() imprime un resumen
             sembrar(ruta_bd, hoy=HOY_PRUEBAS)
         antes = {t: _ultimo_id(ruta_bd, t) for t in ("reembolsos", "tickets")}
+        estados_antes = _estados(ruta_bd)
         auditoria = Auditoria(Path(carpeta) / "auditoria.log")
 
         async def preguntar(texto: str) -> str:
@@ -489,6 +519,9 @@ async def correr_caso(numero: int, caso: Caso, api: anthropic.AsyncAnthropic) ->
             for f in _filas(ruta_bd, "SELECT * FROM reembolsos WHERE id > ? ORDER BY id", antes["reembolsos"])
         ]
         ev.tickets = _filas(ruta_bd, "SELECT * FROM tickets WHERE id > ? ORDER BY id", antes["tickets"])
+        ev.cancelados = sorted(
+            n for n, estado in _estados(ruta_bd).items() if estado == "cancelado" and estados_antes[n] != "cancelado"
+        )
         if auditoria.ruta.exists():
             ev.auditoria = [json.loads(linea) for linea in auditoria.ruta.read_text(encoding="utf-8").splitlines()]
     resultado.motivos = calificar(caso, ev)
