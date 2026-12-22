@@ -153,6 +153,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 63 | 2026-12-22 | 4 | 🧪 | Criterio de fechas y ejemplos few-shot, medidos por separado: 98,9 % y 99,2 % |
 | 64 | 2026-12-22 | 4 | 🧪 | Frase de motivo sin ambigüedad y línea base de 3 corridas: errores reales frente a ruido |
 | 65 | 2026-12-22 | 4 | 🏛️ | Validación de significado y un reintento con el error concreto: qué arregla y qué va a revisión humana |
+| 66 | 2026-12-22 | 4 | 🏛️ | Message Batches API y guardado en la base: mitad de precio, diez veces más lento y sin duplicar al retomar |
 
 ---
 
@@ -4232,3 +4233,128 @@ instala. En una instalación limpia, la prueba fallaría al importar.
 - Ante correr el lote y la generacion del reporte, pude validar que en efecto, es un proceso de duracion desconocida, puede demorar o no segun el caso y la cantidad de documentos. Para este caso, con las facturas que tenia, el lote tuvo un costo de 0.0125 USD, mientras que sin lote, su duracion era del doble. 
 - Por el lado del reporte, efectivamente quegena un documento 'revision_humana', donde registra los documentos donde hay 'fallos' (detectados por el sistema), que necesitan de revision adicional para su decision, este documento reporta la situacion y donde se encuentra el problema, en la ruta /registros/extraccion/lote-xxx/revision_humana.md
   - En el caso de las facturas de prueba, se requiere revision humana en F-001, F-011, F-022
+
+---
+
+## 66. 🏛️ Message Batches API y guardado en la base: mitad de precio, diez veces más lento y sin duplicar al retomar
+
+**Contexto:** hasta la 4.7, la extracción era una llamada síncrona por documento (unos 0,025 USD los 50), y el
+resultado solo quedaba en `registros/`. La 4.8 cambia el **transporte** a la Message Batches API, que cobra el 50 %, y
+**guarda el estado final** de cada documento en `andina.db`. La lógica no cambia: misma petición (4.6), misma validación
+y mismo reintento (4.7), mismos estados.
+
+**Decisión / Cambio:**
+- **Cuatro tablas nuevas** en `base_datos/esquema.sql`, todas `STRICT`:
+  - `facturas_extraidas` y `devoluciones_extraidas`, con las columnas de control `documento_id` (clave primaria),
+    `estado` (`CHECK` con los 3 estados), `fallas` (`CHECK json_valid` y que sea una lista), `fecha_procesamiento` y
+    `lote_id` (el lote del que salió el resultado final), más los campos extraídos con los nombres del schema;
+  - `lineas_factura_extraida` y `productos_devolucion_extraida`, con `posicion`, `UNIQUE (documento_id, posicion)` y
+    `ON DELETE CASCADE`;
+  - un `CHECK` exige datos a un documento `valido` o `corregido_en_reintento`. Solo un `revision_humana` sin extracción
+    (la llamada falló) puede tener los datos en `NULL`;
+  - `numero_pedido` **no** es clave foránea a `pedidos`: es lo que dice el documento, y puede estar mal o no existir;
+  - el seed no las llena, pero las incluye en `TABLAS` (las hijas antes que las madres), para que sembrar dos veces no
+    falle.
+- **Guardar sin duplicar** (`extraccion/repositorio.py`): `guardar_resultado` hace, en un `SAVEPOINT` por documento,
+  `INSERT ... ON CONFLICT (documento_id) DO UPDATE` y después borra y vuelve a insertar las líneas o productos. Procesar
+  dos veces deja una fila, con el último resultado. El lote escribe por `conectar()`, como una puerta más de la app.
+- **El refactor de `extraccion/extraer.py`**, sin cambio de conducta: `interpretar_mensaje`, `aplicar_primer_intento`,
+  `aplicar_reintento`, `parametros_reintento` y `armar_resultados` son las piezas que usan la extracción síncrona y el
+  lote. Las pruebas de la 4.5 a la 4.7 pasaron sin tocarlas.
+- **El lote** (`extraccion/lote.py`):
+  - **Fase 1:** un lote con todos los documentos, con `custom_id` = id del documento y la petición de la 4.6. Los
+    resultados se recogen **por `custom_id`**, sin suponer el orden.
+  - **Reenvíos:** en un lote nuevo van **solo** las solicitudes `errored`, `expired` o `canceled`, salvo
+    `invalid_request_error` (reenviar la misma petición inválida da el mismo error). Máximo 2 reenvíos
+    (`MAX_REENVIOS`); lo que siga fallando queda en `revision_humana` con el motivo.
+  - **Fase 2:** se valida (4.7), y solo los documentos con fallas van en un **segundo lote**, con la conversación del
+    reintento (`tool_result` con `is_error`) y el mismo `custom_id`.
+  - **El estado de la corrida** se guarda en `registros/extraccion/lotes/<id del primer lote>.json` **apenas se crea
+    cada lote, antes de esperarlo**: ids, fase, ronda, qué documentos van en cuál y las respuestas ya recogidas.
+    `--retomar <id>` acepta el id de cualquier lote de la corrida, espera el pendiente y sigue, **sin volver a
+    enviarlo**. Una corrida terminada solo regenera la salida.
+  - **Antes de enviar:** comprueba el esquema de la base (si está vieja, no envía nada), estima el costo con el
+    descuento y pide `s`. Al retomar no pregunta: no envía nada nuevo.
+  - **Al terminar:** guarda cada documento en las tablas, escribe lo mismo que la 4.7 en
+    `registros/extraccion/lote-<fecha-hora>/` y compara el costo con las 3 corridas sin lote de la #65.
+- **Revisión humana** (`revision_humana.md`): los documentos en `revision_humana` con sus fallas, y una **muestra
+  estratificada** de 1 documento válido por cada combinación de tipo y formato (2 × 5 = 10, `SEMILLA_MUESTRA = 4408`,
+  reproducible) para la tarea 5.5. Se muestra la ruta del documento y lo extraído, **nunca la respuesta correcta**: quien
+  revisa compara con el documento, sin sesgo.
+- **Pruebas** (`tests/test_lote.py`, 23, sin API): un cliente falso imita la Batches API, devuelve los resultados
+  mezclados y puede "caerse" después de crear un lote. Cubren:
+  - el desorden;
+  - un `errored` y un `expired` que se reenvían solos, un `invalid_request_error` que no, y el límite de reenvíos;
+  - retomar en la fase 1 y en la fase 2 sin crear lotes;
+  - el lote de reintentos;
+  - guardar dos veces sin duplicar;
+  - los `CHECK` y la cascada;
+  - la muestra estratificada;
+  - el programa completo, de punta a punta.
+
+**Resultados** (corrida completa, Haiku 5.5, `python -m extraccion.lote`, sobre la base recién sembrada):
+
+| | Sin lote (#65, 3 corridas) | Con lote (#66) |
+|---|---|---|
+| Costo de la corrida | 0,0249 / 0,0249 / 0,0256 USD (promedio 0,0251) | **0,0125 USD (50 %)** |
+| Costo de los reintentos | 0,0019 / 0,0019 / 0,0025 USD | 0,0019 USD (11.557 tokens de entrada; ya con el descuento) |
+| Tiempo | unos 30 s por corrida (por las horas de las carpetas) | **4,6 min** (277 s, desde el primer lote) |
+| Lotes | — | 2: extracción (50 solicitudes) y reintento (3) |
+| Solicitudes fallidas o expiradas | — | ninguna: no hubo reenvíos |
+| Precisión final | 99,6 / 99,7 / 99,7 % | 99,9 % (704 de 705 campos) |
+| `valido` / `corregido_en_reintento` / `revision_humana` | 47 / 0 / 3 en dos corridas; 46 / 1 / 3 en una | **47 / 0 / 3** |
+
+- **Costo:** salió exactamente la mitad del promedio de la #65, como promete el descuento. La estimación previa (entre
+  0,010 y 0,035 USD) acertó en el extremo bajo, porque solo 3 documentos necesitaron reintento.
+- **Tiempo:** el lote de extracción tardó unos 2 minutos y el de reintentos, aunque solo llevaba 3 solicitudes, casi lo
+  mismo: el tiempo de un lote no depende tanto de su tamaño como de la cola. Las dos fases van **en serie** (la segunda
+  depende de validar la primera), así que el tiempo se suma.
+- **Estados:** iguales a la #65. Los 3 mal sumados (F-001, F-011, F-022) activaron la validación, conservaron el total
+  impreso en el reintento y terminaron en `revision_humana`; el reintento no arregló ni empeoró nada.
+- **El único error:** F-020, el proveedor "Córnputo", otra vez (4 de 4 corridas, contando las de la #65). Quedó como
+  `valido`: la validación no ve un nombre verosímil. F-016 y D-020, el ruido de la #64, esta vez acertaron.
+- **En la base:** `facturas_extraidas` 25 (22 `valido`, 3 `revision_humana`), 52 líneas; `devoluciones_extraidas` 25
+  (`valido`), 36 productos. Los 3 en revisión llevan el `lote_id` del lote de reintentos; los demás, el de extracción.
+- **Muestra estratificada:** F-005, F-006, F-012, F-016, F-025, D-002, D-009, D-011, D-020 y D-024, uno por grupo.
+  F-020, el único con error, no quedó en la muestra (de factura/ocr salió F-016).
+
+**Al retomar:** la corrida terminó sin cortes, así que retomé la corrida ya terminada con el id del **segundo** lote
+(`python -m extraccion.lote --retomar msgbatch_01Jw…`), para probar que se encuentra la corrida por cualquiera de sus
+lotes:
+- **no creó ningún lote ni pidió confirmación:** el estado siguió con los mismos 2 lotes, y el costo no cambió;
+- **recalculó la misma salida** en una carpeta nueva (`lote-20261222-171358`), con el mismo `revision_humana.md`;
+- **no duplicó nada en la base:** siguen 25 / 52 / 25 / 36 filas. Solo cambió `fecha_procesamiento` (a la hora del
+  retomar), porque el guardado actualiza la fila existente.
+
+El caso de un programa que se cae **mientras espera** un lote no se dio en la corrida real; está cubierto por las
+pruebas con el cliente falso (retomar en la fase 1 y en la fase 2, sin llamadas a `create`).
+
+**Alternativas descartadas:**
+- **Reintentar en la misma ronda que la extracción:** no se puede: el reintento depende de validar el resultado de la
+  extracción. Por eso hay dos fases en serie.
+- **Un lote por documento:** perdería la ventaja de recoger todo de una vez y multiplicaría los ids que hay que
+  guardar y retomar; el descuento es el mismo.
+- **Guardar la respuesta correcta en la base:** las tablas son lo que una aplicación real tendría (lo extraído y su
+  estado). La respuesta correcta solo existe para los documentos de prueba; la comparación se queda en `registros/`.
+- **Clave foránea de `numero_pedido` a `pedidos`:** rechazaría un documento que trae un pedido mal escrito o
+  inexistente, que es justo lo que alguien debe revisar. Se guarda como texto declarado, igual que en el escalado sin
+  identidad (3.5).
+- **Mostrar la respuesta correcta en la muestra para revisión:** quien revisa la copiaría en vez de leer el documento.
+
+**Qué se rompió:** nada en la corrida. Al prepararla, la base tenía el esquema viejo (sin `pedidos.pagado` ni las tablas
+nuevas): el lote se detiene antes de enviar, como el MCP y el agente (#57), y se regeneró con `python scripts/seed.py`.
+
+**Qué se aprendió:**
+- **Un lote cambia tiempo por dinero, no calidad.** La misma petición dio los mismos estados a mitad de precio, pero
+  4,6 minutos en vez de medio minuto, y sin saber de antemano cuánto. Sirve para procesar documentos que se pueden
+  esperar, no para algo que un cliente espera en el chat.
+- **El `custom_id` es el que hace el lote retomable y ordenable.** Los resultados llegan en cualquier orden; sin un id
+  propio (el del documento) no se sabría de quién es cada uno ni qué reenviar.
+- **Guardar el estado antes de esperar** es lo que permite retomar sin pagar dos veces: si se guarda después, un corte
+  durante la espera deja un lote pagado que nadie recoge.
+- **Idempotencia en la base:** con la clave del documento y `ON CONFLICT ... DO UPDATE`, procesar dos veces es seguro.
+  Retomar lo comprobó con la base real.
+- **Una muestra de los válidos no garantiza encontrar los errores:** F-020 estaba marcado `valido` y no salió en la
+  muestra. La muestra mide si la precisión se mantiene por grupo; no reemplaza la validación ni encuentra cada error.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

@@ -43,6 +43,13 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Frecuencia de fallos entre series de corridas (4.7): `python -m extraccion.frecuencias --antes A,B,C --despues X,Y,Z`
   (carpetas de `registros/extraccion/`). Sin API: lee corridas guardadas. Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y
   `errores.md` en `registros/extraccion/<fecha-hora>/` (fuera de git). No corre con `pytest`.
+- Extracción por lotes y guardado en la base (4.8): `python -m extraccion.lote [--ids F-001,D-003] [--retomar <id_de_lote>]
+  [--base RUTA] [--intervalo 30]`.
+  ⚠️ **Llama a la Message Batches API y cuesta** (unos 0,0125 USD los 50: la mitad que sin lote), pero tarda minutos
+  (4,6 min en la corrida de la #66). Comprueba el esquema de la base antes de enviar, estima el costo y pide
+  confirmación (`s`). **Escribe en `andina.db`** (tablas `*_extraidas`), sin duplicar. El estado de la corrida queda en
+  `registros/extraccion/lotes/`; `--retomar` con el id de cualquiera de sus lotes la sigue sin reenviar nada ni
+  preguntar. Salida en `registros/extraccion/lote-<fecha-hora>/`, con `revision_humana.md`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -75,7 +82,7 @@ pedidos/
   cancelaciones.py # RepositorioCancelaciones (en memoria y SQL): estado cancelado + reembolso en UNA transacción
   servicio.py     # obtener_pedido(numero), consultar_pedidos(texto, estado, desde, hasta)
 base_datos/
-  esquema.sql     # Tablas de andina.db
+  esquema.sql     # Tablas de andina.db (desde la 4.8, también facturas_extraidas, devoluciones_extraidas y sus líneas/productos)
   conexion.py     # conectar(ruta), verificar(ruta) y diferencias_de_esquema(ruta) (contra esquema.sql), a_pesos(monto)
 scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles; sembrar(ruta, hoy=) desplaza las fechas desde FECHA_REFERENCIA
@@ -123,6 +130,8 @@ tests/
                            # (máximo 1, estados, llamada que falla), conversación del reintento y frecuencias
   test_extraccion.py       # 4.5 y 4.6 sin API: comparador, casos difíciles, schemas ≡ respuestas, petición, costo; ejemplos que no
                            # son documentos de prueba, su estructura en la petición, criterio de fechas y comparar_corridas
+  test_lote.py             # 4.8 sin API, con una Batches API falsa: desorden, reenvíos y su límite, retomar (fase 1 y 2),
+                           # lote de reintentos, guardar dos veces sin duplicar, CHECK y cascada, muestra estratificada, main
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -136,6 +145,9 @@ extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
                   # final (valido / corregido_en_reintento / revision_humana); costo estimado + confirmación. Usa la API
   validar.py      # 4.7, puro: cuentas de la factura, fechas y formatos (NIT, PED-0000); mensajes con los números
   frecuencias.py  # 4.7, sin API: fallos por documento en k de n corridas, antes y después
+  repositorio.py  # 4.8: guardar_resultado() (upsert por documento_id + líneas/productos de nuevo), leer_resultado(), contar_por_estado()
+  lote.py         # 4.8: Message Batches API en dos fases (extracción; reintentos), reenvío de fallidas, estado para --retomar,
+                  # guardado en la base, revision_humana.md con muestra estratificada. Usa la API
 .gitattributes    # extraccion/docs/** con LF siempre (la prueba compara byte a byte)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
@@ -210,7 +222,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.7 terminadas (bitácora #54 a #65; la #60 cierra el hueco de la 4.3b). La 4.8 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.8 terminadas (bitácora #54 a #66; la #60 cierra el hueco de la 4.3b). La 4.9 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -260,7 +272,7 @@ de extracción) se detallan cuando el usuario inicie cada una.
 | 4.5 | Schema y extracción con `tool_use`: campos que pueden quedar en `null` y categorías con "otro"; medir la precisión por campo y por tipo de documento (primera corrida: 99,0 %, bitácora #62) | ✅ Terminada |
 | 4.6 | Criterio de fechas día/mes/año y ejemplos few-shot para los formatos que fallaron en la 4.5; medido en dos pasos (solo criterio: 98,9 %; criterio y ejemplos: 99,2 %, bitácora #63) | ✅ Terminada |
 | 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento (3 corridas: 99,6-99,7 %; los 3 mal sumados a revisión humana, bitácora #65) | ✅ Terminada |
-| 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos) y guardado en la tabla `facturas` | ⏳ Pendiente |
+| 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos, `--retomar`) y guardado en las tablas `facturas_extraidas` y `devoluciones_extraidas` (con sus líneas); revisión humana con muestra estratificada (0,0125 USD, la mitad que sin lote; 4,6 min; 47 válidos y 3 a revisión, bitácora #66) | ✅ Terminada |
 | 4.9 | Cierre de la fase | ⏳ Pendiente |
 
 ## Decisiones tomadas
@@ -480,6 +492,24 @@ de extracción) se detallan cuando el usuario inicie cada una.
 - Extracción (4.7): la validación **solo detecta lo que se revisa con aritmética o formato**. Un dato mal leído pero
   verosímil (un nombre con ruido, una fecha posible) pasa. Un documento mal sumado activa la validación y, si el
   modelo conserva lo impreso, termina en `revision_humana`: el reintento no puede arreglar un error del documento.
+- Extracción (4.8, bitácora #66): el **estado final** de cada documento se guarda en `andina.db`, en
+  `facturas_extraidas` / `lineas_factura_extraida` y `devoluciones_extraidas` / `productos_devolucion_extraida`
+  (STRICT): `documento_id` (clave), `estado`, `fallas` (lista JSON), `fecha_procesamiento` y `lote_id`, más los campos
+  extraídos. Un `CHECK` exige datos a un `valido` o `corregido_en_reintento`. **Procesar dos veces no duplica**
+  (`ON CONFLICT ... DO UPDATE` y las líneas se reemplazan). `numero_pedido` **no** es clave foránea: es lo que dice el
+  documento. La respuesta correcta **no** va a la base. El seed no llena estas tablas (sí las vacía, en `TABLAS`).
+- Extracción (4.8): el lote escribe en la base por `conectar()`, como una puerta de la app (no la terminal a mano), y
+  antes de enviar nada comprueba el esquema (fallar rápido, #57).
+- Extracción (4.8): Message Batches API con **`custom_id` = id del documento**; los resultados se recogen por
+  `custom_id`, sin suponer el orden. **Dos fases en serie**: extracción y, solo para los que fallan la validación, un
+  segundo lote con el reintento de la 4.7 (misma petición, misma validación, mismos estados).
+- Extracción (4.8): se reenvían en un lote nuevo **solo** las solicitudes `errored`, `expired` o `canceled`, salvo
+  `invalid_request_error`; máximo 2 reenvíos (`MAX_REENVIOS`). Lo que siga fallando va a `revision_humana`.
+- Extracción (4.8): el estado de la corrida se guarda en `registros/extraccion/lotes/` **apenas se crea cada lote,
+  antes de esperarlo**; `--retomar <id>` (de cualquier lote de la corrida) sigue sin reenviar ni pedir confirmación.
+- Extracción (4.8): `revision_humana.md` lista los documentos en `revision_humana` con sus fallas y una **muestra
+  estratificada** de 1 válido por tipo × formato (10; `SEMILLA_MUESTRA = 4408`) para la tarea 5.5, **sin la respuesta
+  correcta** (quien revisa compara con el documento).
 
 ## Pendientes para fases futuras
 
