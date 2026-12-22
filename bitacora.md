@@ -4229,3 +4229,6 @@ instala. En una instalación limpia, la prueba fallaría al importar.
   sumados, el modelo conservó el valor impreso.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+- Ante correr el lote y la generacion del reporte, pude validar que en efecto, es un proceso de duracion desconocida, puede demorar o no segun el caso y la cantidad de documentos. Para este caso, con las facturas que tenia, el lote tuvo un costo de 0.0125 USD, mientras que sin lote, su duracion era del doble. 
+- Por el lado del reporte, efectivamente quegena un documento 'revision_humana', donde registra los documentos donde hay 'fallos' (detectados por el sistema), que necesitan de revision adicional para su decision, este documento reporta la situacion y donde se encuentra el problema, en la ruta /registros/extraccion/lote-xxx/revision_humana.md
+  - En el caso de las facturas de prueba, se requiere revision humana en F-001, F-011, F-022
