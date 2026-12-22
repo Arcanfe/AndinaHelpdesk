@@ -200,3 +200,12 @@ def test_el_prompt_pide_leer_la_politica_cuando_bloquea_una_de_sus_reglas():
     assert texto.count("política de la tienda") == 1  # Una sola salida, y condicionada a haber leído
     assert texto.count("dile cuál regla es") == 1  # Ninguna otra línea compite con esta
     assert "razón de fondo" not in texto and "no conoces" not in texto
+
+
+def test_el_prompt_prohibe_afirmar_procesos_o_canales_que_no_estan_en_las_fuentes():
+    # #57: en el caso 17 el agente le dijo a Julián que buscara su número "en el correo de confirmación o en tu
+    # cuenta", algo que no dicen ni las herramientas, ni la política, ni las FAQs.
+    assert prompt.SISTEMA.count("No afirmes procesos, documentos ni canales de la tienda") == 1
+    for fuente in ("correos de confirmación", "cuentas de cliente", "formularios", "las herramientas",
+                   "la política de reembolsos", "las preguntas frecuentes"):
+        assert fuente in prompt.SISTEMA

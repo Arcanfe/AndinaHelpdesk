@@ -350,6 +350,9 @@ Reglas:
 - Escribe solo el siguiente mensaje del cliente: natural, breve (una o dos frases) y en español.
 - Tu primer mensaje expresa tu objetivo completo: todo lo que quieres conseguir, no solo una parte.
 - Usa solo los datos de "Lo que sabes". No inventes números de pedido, emails, montos ni otros datos. Si te piden algo que no sabes, dilo.
+- Tus datos mandan: no puedes saber, encontrar ni aceptar hacer algo que tus datos dicen que no puedes. Por ejemplo, \
+si no sabes cómo encontrar tu número de pedido, no aceptas ir a buscarlo. Si lo que te propone el asistente no te \
+sirve, dilo y sigue con tu objetivo.
 - Responde a lo que te pregunten. Da tu email y tu número de pedido cuando te los pidan, salvo que tu objetivo diga otra cosa.
 - Si te piden confirmar algo que corresponde a tu objetivo, confírmalo.
 - No pidas cosas distintas de tu objetivo, aunque te las ofrezcan.

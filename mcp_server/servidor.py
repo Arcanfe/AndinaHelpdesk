@@ -20,6 +20,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
 from asistente import herramientas
+from asistente.arranque import ErrorArranque, comprobar_arranque
 from asistente.sesion import Sesion
 
 # El registro se configura en main(), no al importar: el agente importa HERRAMIENTAS_EXPUESTAS de aquí.
@@ -163,4 +164,10 @@ async def _correr() -> None:
 
 def main() -> None:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="[andina-mcp] %(levelname)s %(message)s")
+    # Fallar rápido (#57): antes de abrir stdio. El mensaje va a stderr; stdout es el canal del protocolo.
+    try:
+        comprobar_arranque()
+    except ErrorArranque as e:
+        log.error("no se puede arrancar: %s", e)
+        sys.exit(1)
     asyncio.run(_correr())

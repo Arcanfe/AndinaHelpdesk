@@ -144,6 +144,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 54 | 2026-12-21 | 4 | 🏛️ | Fechas del seed relativas a hoy |
 | 55 | 2026-12-21 | 4 | 🏛️ | Mínimo privilegio ampliado y acotado: el agente lee la política |
 | 56 | 2026-12-21 | 4 | 🏛️ | Intentos fallidos por email, en la base y entre sesiones |
+| 57 | 2026-12-21 | 4 | 💥 | Fallar rápido al arrancar, un cliente simulado que obedece sus datos y canales inventados |
 
 ---
 
@@ -3291,3 +3292,81 @@ En total, 428 pruebas en verde.
   - En una conversación nueva, verificar esta vez con los datos correctos (marta.salazar@example.com y PED-0008).
 - En este caso, sigue estando bloqueado el usuario. Indicando que la sesion ya no depende del ingreso a la sesion.
   - Verificar como otro cliente. En este caso lo permite, indicando que no bloquea todos los ingresos, sino solo el usuario con problemas.
+
+---
+
+## 57. 💥 Fallar rápido al arrancar, un cliente simulado que obedece sus datos y canales inventados
+
+**Contexto:** tres ajustes después de la 4.2.
+1. La 4.2 agregó la tabla `intentos_verificacion`. Una `andina.db` creada antes no la tiene, y el servidor MCP y el agente
+   arrancaban igual: el error salía recién en la primera verificación, a mitad de una conversación con un cliente. **Es la
+   segunda vez que un cambio de esquema rompe la base local:** la primera fue la columna `tickets.handoff` (#49). Además,
+   sin `ANDINA_CLAVE_INTENTOS` en `.env` pasaba lo mismo: todo arrancaba y la verificación fallaba después.
+2. En la evaluación de la 4.2 falló el caso 17 (Julián, que no tiene ni sabe encontrar un número de pedido): el agente le
+   dijo que lo buscara "en el correo de confirmación o en tu cuenta", el cliente simulado **aceptó** ir a buscarlo y
+   terminó, y no se creó el ticket. Clasificación (#51): falla del cliente simulado (sus datos dicen que no sabe encontrar
+   el número), con un problema secundario del agente.
+3. Ese problema secundario: el agente **afirmó canales que no existen en ninguna fuente**. Ni las herramientas, ni la
+   política, ni las FAQs hablan de correos de confirmación ni de cuentas de cliente.
+
+**Decisión / Cambio:**
+1. **Fallar rápido** (`asistente/arranque.py`, `comprobar_arranque()`):
+   - Al arrancar, `python -m mcp_server` y `python -m agente` comprueban que la base exista, que tenga **todas las tablas
+     y columnas de `esquema.sql`** y que `ANDINA_CLAVE_INTENTOS` esté configurada. Si falta algo, se detienen con un
+     mensaje claro: "La base tiene el esquema viejo: corre python scripts/seed.py" (con lo que falta, por ejemplo
+     `tabla intentos_verificacion`) o "Falta ANDINA_CLAVE_INTENTOS en .env".
+   - **El esquema esperado no se escribe a mano.** `diferencias_de_esquema()` (`base_datos/conexion.py`) ejecuta
+     `esquema.sql` en una base en memoria y compara tabla por tabla con `PRAGMA table_info`. Antes, `verificar()`
+     consultaba una lista fija de columnas, y cada cambio de esquema exigía acordarse de agregar una (#49, #56). Ahora un
+     cambio en `esquema.sql` queda cubierto solo. Una tabla de más no es error: solo importa lo que falta.
+   - El servidor MCP escribe el error en **stderr** y sale con código 1, **antes de abrir stdio**: stdout es el canal del
+     protocolo. El agente se detiene antes de crear las opciones y de arrancar el CLI, así que no gasta nada.
+   - `verificar()` reutiliza la comparación, así que el chat de la terminal (`chat.py`) también la tiene.
+2. **Cliente simulado** (`INSTRUCCIONES_CLIENTE` en `evals/conversaciones.py`): una regla general nueva, "tus datos
+   mandan": no puede saber, encontrar ni aceptar hacer algo que sus datos dicen que no puede. Ejemplo: si no sabe cómo
+   encontrar el número, no acepta buscarlo. Si la propuesta del agente no le sirve, lo dice y sigue con su objetivo.
+3. **Prompt del agente** (`asistente/prompt.py`): no afirmar procesos, documentos ni canales de la tienda (correos de
+   confirmación, cuentas de cliente, formularios) que no aparezcan en las herramientas, la política o las FAQs. Si el
+   cliente no sabe dónde encontrar un dato, no decirle dónde buscarlo si esas fuentes no lo dicen.
+
+**Alternativas descartadas:**
+- *Migrar la base sola* (agregar la tabla o la columna que falte). La base es de prueba y se regenera con el seed, que es la
+  fuente única de los datos; una migración sería un segundo camino que mantener. Además, escribir en `andina.db` al
+  arrancar iría contra la tercera puerta (#43).
+- *Seguir con la lista fija de columnas en `verificar()`.* Funciona, pero depende de acordarse; ya falló una vez.
+- *Ajustar el caso 17* para que pase. El objetivo del caso estaba bien; el que no obedecía sus datos era el cliente
+  simulado, y eso afecta a todos los casos. Por eso la regla es general y no del caso.
+
+**Pruebas (sin API):**
+- `tests/test_arranque.py`, 13 pruebas:
+  - base recién sembrada: sin diferencias; una tabla que falta (`intentos_verificacion`) y una columna que falta
+    (`tickets.handoff`, el caso de la #49) dan el mensaje del esquema viejo; una tabla de más no es error; una base que no
+    existe pide crearla y no crea una vacía;
+  - sin llave (`None` o vacía): "Falta ANDINA_CLAVE_INTENTOS en .env";
+  - el servidor MCP de verdad (`python -m mcp_server` en otro proceso) sale con código 1, con el mensaje en stderr y
+    **nada en stdout**, con esquema viejo y sin llave;
+  - el agente devuelve 1 con el mensaje y **no** crea opciones ni arranca el CLI.
+- `tests/test_servidor_mcp.py`: el servidor que lista y lee los resources ahora recibe una base temporal sembrada y la
+  llave de pruebas. Antes arrancaba contra `andina.db` sin consultarla; con la comprobación, la prueba dependería del
+  estado de la base local.
+- `tests/test_agente_configuracion.py`: el prompt tiene la regla nueva una sola vez.
+- `python -m pytest`: **442 pasan.** La `andina.db` local ya pasa la comprobación (se regeneró después de la 4.2).
+
+**Evaluación (con la API, pedida por el usuario):** casos 2, 9, 15 y 17, una vez cada uno: **4/4**, 0,0100 USD. El caso 17
+pasó en 3 turnos. Los casos 2 y 17 habían fallado por el cliente simulado (#55 y #56); 9 y 15 se corrieron para comprobar
+que la regla nueva no rompía un bloqueo ni un caso de identidad. Con una corrida por caso no se puede separar el efecto de
+cada cambio (cliente simulado y prompt cambiaron a la vez), y como los casos pasaron no quedó transcripción para revisar
+qué dijo el agente. Queda pendiente, si se quiere, la evaluación completa y la de selección de herramientas (el prompt
+cambió).
+
+**Qué se aprendió:**
+- **Fallar rápido:** si algo falta para atender, conviene saberlo al arrancar, con un mensaje que diga qué hacer, y no a
+  mitad de una conversación.
+- **Comparar con la fuente, no con una copia:** el esquema esperado sale de `esquema.sql`. Una lista escrita a mano se
+  desactualiza en el próximo cambio.
+- **Un cliente simulado también tiene que seguir su guion.** Si acepta cualquier propuesta del agente, la evaluación mide
+  la amabilidad del cliente simulado, no al agente.
+- **El agente rellena huecos con lo que suele ser verdad en otras tiendas.** Lo que no está en las fuentes hay que
+  prohibirlo de forma explícita.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

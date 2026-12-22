@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -27,18 +27,49 @@ def conectar(ruta: Path) -> Iterator[sqlite3.Connection]:
         conexion.close()
 
 
+ESQUEMA = Path(__file__).resolve().parent / "esquema.sql"
+
+MENSAJE_ESQUEMA_VIEJO = "La base tiene el esquema viejo: corre python scripts/seed.py"
+
+
+def _columnas(con: sqlite3.Connection) -> dict[str, set[str]]:
+    """Tabla → nombres de sus columnas (sin las tablas internas de SQLite)."""
+    tablas = [
+        fila[0]
+        for fila in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    ]
+    # El nombre de la tabla sale de sqlite_master, no de quien llama: no hay riesgo de inyección en el PRAGMA.
+    return {t: {c[1] for c in con.execute(f"PRAGMA table_info({t})")} for t in tablas}
+
+
+def diferencias_de_esquema(ruta: Path) -> list[str]:
+    """Lo que le falta a la base para coincidir con esquema.sql: tablas y columnas. Vacía si está al día.
+
+    El esquema esperado no se escribe a mano: se ejecuta esquema.sql en una base en memoria y se compara. Así un
+    cambio de esquema queda cubierto sin tocar esta función (bitácora #49 y #57).
+    """
+    with closing(sqlite3.connect(":memory:")) as memoria:
+        memoria.executescript(ESQUEMA.read_text(encoding="utf-8"))
+        esperado = _columnas(memoria)
+    with conectar(ruta) as con:
+        actual = _columnas(con)
+    faltan = []
+    for tabla, columnas in esperado.items():
+        if tabla not in actual:
+            faltan.append(f"tabla {tabla}")
+        else:
+            faltan += [f"columna {tabla}.{c}" for c in sorted(columnas - actual[tabla])]
+    return faltan
+
+
 def verificar(ruta: Path) -> None:
-    """Falla con un mensaje claro si la base de datos no se puede usar."""
+    """Falla con un mensaje claro si la base no existe o no tiene todas las tablas y columnas de esquema.sql."""
     try:
-        with conectar(ruta) as con:
-            con.execute("SELECT 1 FROM pedidos LIMIT 1")
-            con.execute("SELECT 1 FROM reembolsos LIMIT 1")
-            con.execute("SELECT handoff FROM tickets LIMIT 1")  # Esquema de la etapa 3.5 (bitácora #49)
-            con.execute("SELECT 1 FROM intentos_verificacion LIMIT 1")  # Esquema de la etapa 4.2 (bitácora #56)
+        faltan = diferencias_de_esquema(ruta)
     except sqlite3.Error as e:
-        raise ErrorBaseDatos(
-            f"La base de datos {ruta.name} no está lista ({e}). Recréala con: python scripts/seed.py"
-        ) from e
+        raise ErrorBaseDatos(f"{MENSAJE_ESQUEMA_VIEJO} (la base {ruta.name} no se pudo leer: {e}).") from e
+    if faltan:
+        raise ErrorBaseDatos(f"{MENSAJE_ESQUEMA_VIEJO} (a {ruta.name} le falta: {', '.join(faltan)}).")
 
 
 def a_pesos(monto: Decimal) -> int:

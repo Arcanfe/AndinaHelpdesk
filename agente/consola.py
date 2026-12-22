@@ -25,6 +25,8 @@ from claude_agent_sdk import (
     get_session_info,
 )
 
+from asistente.arranque import ErrorArranque, comprobar_arranque
+
 from .configuracion import (
     CARPETA_TRABAJO,
     ConfiguracionInsegura,
@@ -207,6 +209,12 @@ def anunciar(conversacion: Conversacion) -> None:
 
 async def conversar(registro: RegistroSesiones | None = None) -> int:
     registro = registro or RegistroSesiones()
+    # Fallar rápido (#57): sin base al día o sin la llave, el servidor MCP fallaría a mitad de la charla.
+    try:
+        comprobar_arranque()
+    except ErrorArranque as e:
+        print(f"Error: {e}")
+        return 1
     try:
         opciones = crear_opciones()
     except RuntimeError as e:  # Falta ANTHROPIC_API_KEY

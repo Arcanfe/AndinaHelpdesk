@@ -1,6 +1,7 @@
 """Servidor MCP por stdio: arranca `python -m mcp_server` como lo haría un cliente MCP real.
 
-- Las pruebas de listar y leer resources no abren ninguna base de datos. Comparten una sola sesión, para no
+- Las pruebas de listar y leer resources no consultan la base, pero el servidor la comprueba al arrancar (#57): les
+  damos una base temporal sembrada y la llave de pruebas, nunca andina.db. Comparten una sola sesión, para no
   arrancar el servidor en cada prueba.
 - La prueba de procesar_reembolso sí usa la base: arranca su propio servidor con ANDINA_RUTA_BD apuntando a la
   base temporal sembrada de la prueba (fixture `bd` de conftest.py), nunca a andina.db, y con "hoy" fijo en
@@ -18,14 +19,20 @@ from mcp import ClientSession, StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
 
 from scripts.entorno_pruebas import ARRANQUE_CON_HOY_FIJO, CLAVE_INTENTOS_PRUEBAS, HOY_PRUEBAS
+from scripts.seed import sembrar
 
 RAIZ = Path(__file__).resolve().parent.parent
 RECURSOS = RAIZ / "mcp_server" / "recursos"
 URI_DESCONOCIDA = "andina://no-existe"
 
 
-async def _consultar_servidor() -> dict:
-    params = StdioServerParameters(command=sys.executable, args=["-m", "mcp_server"], cwd=str(RAIZ))
+async def _consultar_servidor(ruta_bd: Path) -> dict:
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "mcp_server"],
+        cwd=str(RAIZ),
+        env={"ANDINA_RUTA_BD": str(ruta_bd), "ANDINA_CLAVE_INTENTOS": CLAVE_INTENTOS_PRUEBAS},
+    )
     async with stdio_client(params) as (lectura, escritura):
         async with ClientSession(lectura, escritura) as sesion:
             await sesion.initialize()
@@ -41,8 +48,10 @@ async def _consultar_servidor() -> dict:
 
 
 @pytest.fixture(scope="module")
-def servidor() -> dict:
-    return asyncio.run(_consultar_servidor())
+def servidor(tmp_path_factory) -> dict:
+    ruta = tmp_path_factory.mktemp("servidor") / "recursos.db"
+    sembrar(ruta, hoy=HOY_PRUEBAS)
+    return asyncio.run(_consultar_servidor(ruta))
 
 
 def test_lista_las_6_herramientas(servidor):

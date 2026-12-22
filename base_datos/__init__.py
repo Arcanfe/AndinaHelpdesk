@@ -1,3 +1,10 @@
-from .conexion import ErrorBaseDatos, a_pesos, conectar, verificar
+from .conexion import (
+    MENSAJE_ESQUEMA_VIEJO,
+    ErrorBaseDatos,
+    a_pesos,
+    conectar,
+    diferencias_de_esquema,
+    verificar,
+)
 
-__all__ = ["ErrorBaseDatos", "a_pesos", "conectar", "verificar"]
+__all__ = ["MENSAJE_ESQUEMA_VIEJO", "ErrorBaseDatos", "a_pesos", "conectar", "diferencias_de_esquema", "verificar"]

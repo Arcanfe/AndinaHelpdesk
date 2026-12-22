@@ -14,7 +14,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Chat con Claude para probar las funciones: `python chat.py` (`/nuevo` reinicia, `/salir` termina)
 - Agente con el Claude Agent SDK, por la puerta MCP: `python -m agente` (`/nuevo`, `/sesiones`, `/reanudar <nombre>`,
   `/bifurcar <nombre>`, `/salir`). Usa la API (cuesta). Los nombres de las conversaciones quedan en `registros/sesiones.json`.
-  Al arrancar comprueba, sin costo, que ve exactamente sus 8 herramientas (las 6 de `andina` y las 2 integradas
+  Al arrancar (igual que el servidor MCP) se detiene si la base tiene el esquema viejo o falta `ANDINA_CLAVE_INTENTOS`
+  (bitácora #57). Después comprueba, sin costo, que ve exactamente sus 8 herramientas (las 6 de `andina` y las 2 integradas
   para listar y leer resources) (~15 s); si sobra o falta una, no arranca.
   Antes de cada reembolso pregunta en la consola "¿Confirmas…? (s/n)": solo `s` lo deja seguir. La auditoría de
   herramientas queda en `registros/agente_auditoria.log` (JSON por línea; no va a git).
@@ -62,13 +63,14 @@ pedidos/
   servicio.py     # obtener_pedido(numero), consultar_pedidos(texto, estado, desde, hasta)
 base_datos/
   esquema.sql     # Tablas de andina.db
-  conexion.py     # conectar(ruta), verificar(ruta), a_pesos(monto)
+  conexion.py     # conectar(ruta), verificar(ruta) y diferencias_de_esquema(ruta) (contra esquema.sql), a_pesos(monto)
 scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles; sembrar(ruta, hoy=) desplaza las fechas desde FECHA_REFERENCIA
   entorno_pruebas.py # HOY_PRUEBAS y ARRANQUE_CON_HOY_FIJO: fecha fija para tests/ y evals/ (la app no lo usa)
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
   sesion.py       # Sesion: cliente verificado, intentos fallidos y casos ya escalados (una por conversación o por proceso MCP)
+  arranque.py     # comprobar_arranque(): base con todo esquema.sql y ANDINA_CLAVE_INTENTOS; la llaman el MCP y el agente
   prompt.py       # SISTEMA y prompt_sistema(): el prompt, una sola fuente para el chat y el agente
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz);
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
@@ -100,6 +102,7 @@ tests/
   test_agente_sesiones.py  # Reanudar y bifurcar: opciones, registro de nombres, reverificación y consola
   test_eval_conversaciones.py # Calificación de evals/conversaciones.py: qué acepta y qué rechaza (sin API)
   test_seed_fechas.py      # Seed relativo a hoy: con la referencia no cambia; con otra fecha todo se desplaza igual y las relaciones se conservan
+  test_arranque.py         # Fallar rápido: esquema viejo (tabla o columna que falta) y sin llave detienen el MCP y el agente
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, un ticket por caso, esquema
 pytest.ini        # testpaths = tests, pythonpath = .
 evals/
@@ -329,6 +332,14 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   (intentar más tarde o pedir una persona) que no dice si el email existe. Los rechazos por bloqueo cuentan en la sesión
   pero **no** se registran en la tabla, así que el bloqueo vence 15 minutos después de los fallos que lo causaron. Un
   éxito no borra los fallos del email. "Ahora" es `_ahora()`, inyectable en las pruebas.
+- Arranque (bitácora #57): el servidor MCP y el agente **fallan rápido**. Antes de atender comprueban que la base tenga
+  todas las tablas y columnas de `esquema.sql` (comparadas con el archivo, no con una lista escrita a mano) y que
+  `ANDINA_CLAVE_INTENTOS` esté configurada. Si falta algo, se detienen con un mensaje que dice qué hacer. No migran la
+  base: se regenera con `python scripts/seed.py`. El servidor MCP escribe el error en stderr, nunca en stdout.
+- Prompt (#57): el agente **no afirma procesos, documentos ni canales** de la tienda (correos de confirmación, cuentas,
+  formularios) que no estén en las herramientas, la política o las FAQs.
+- Evaluación (#57): el cliente simulado **obedece sus datos**. No sabe, no encuentra ni acepta hacer lo que sus datos dicen
+  que no puede; si la propuesta del agente no le sirve, lo dice y sigue con su objetivo.
 - Identidad (riesgo aceptado, 4.2): quien conozca el email de un cliente puede bloquearlo 15 minutos con 5 intentos. Por
   eso existe la salida de `escalar_a_humano`, que no necesita verificación.
 - Seed (4.0, bitácora #54): las fechas se escriben una vez, para una **fecha de referencia**, y `sembrar()` las mueve
