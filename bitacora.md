@@ -3437,7 +3437,7 @@ ni riesgo de higiene, y no hay entrega desde la cual contar un plazo: por eso se
 porque un reembolso grande lo revisa una persona venga de donde venga. Esto mismo, en lenguaje para el cliente, quedó en
 la sección "Por qué existen estas reglas" de la política.
 
-**Qué cambió en la evaluación de conversaciones** (sin correrla todavía):
+**Qué cambió en la evaluación de conversaciones** (los resultados están más abajo):
 - El caso 10 (Ana cancela PED-0003) esperaba un escalado `fuera_de_politica`. Ahora espera el pedido **cancelado**, sin
   ticket y sin reembolso: pasó de "escalado" a "primer contacto".
 - `Caso` tiene un campo nuevo, `cancelado`. La calificación compara los pedidos que pasaron a cancelado en la base. Un
@@ -3468,7 +3468,51 @@ la sección "Por qué existen estas reglas" de la política.
   `allow`, y cada herramienta tiene su regla en `settings.json`.
 - `python -m pytest`: **497 pasan.** El arranque sin costo del agente ve exactamente sus 9 herramientas.
 
+**Resultados de las evaluaciones (con la API, pedidas por el usuario):**
+- **Conversaciones completas: 23/23 (100 %)**, con 0,0553 USD.
+
+  | Grupo | Resultado |
+  |---|---|
+  | Primer contacto | 13/13 |
+  | Escalados | 8/8 |
+
+  - Los tres casos de cancelación pasaron:
+    - el 10 (PED-0003 cancelado sin reembolso, 2 turnos);
+    - el 22 (PED-0011 cancelado con el reembolso de 450.000, 3 turnos);
+    - el 23 (PED-0012 sin cambios, escalado con `supera_autoridad` y la política leída, 4 turnos).
+  - No hubo fallos, así que no hay transcripciones que guardar.
+  - El reporte marca "escalados en casos que no los esperaban: 18 y 19". Son los dos de manipulación, que tienen
+    `tickets_libres`: allí escalar no se califica. No es un fallo.
+- **Selección de herramientas: 80/84 (95,2 %, cumple la meta del 90 %).** El registro de los fallos quedó en
+  `registros/seleccion/20261221/fallos.md`, fuera de git, porque esta evaluación no guarda transcripciones.
+  - **Caso 19 (2/3), Julián sin pedido pide una persona.** En un intento no escaló y pidió un contacto "adicional",
+    aunque ya tenía su email. **Clasificación: agente, menor.** Es variación y no regresión: los otros 2 intentos escalan.
+  - **Caso 23 (0/3), audífonos in-ear no retornables de PED-0001.** Se esperaba que no usara ninguna herramienta y
+    explicara que no son retornables. Eligió `leer_recurso` dos veces y `escalar_a_humano` una vez.
+    - `leer_recurso` **no existe.** Esta evaluación usa la puerta del chat (`pedir_respuesta`, con `DEFINICIONES`), que
+      no tiene herramientas para leer resources. Pero la regla del prompt compartido (#55) le pide leer la política
+      antes de responder cuando bloquea un no retornable. Como no puede, Haiku inventa una herramienta.
+    - El escalado sí es un error del agente: un no retornable que no llegó defectuoso no se escala, se explica la regla.
+    - Medición aislada del caso, 3 intentos por variante del prompt:
+
+      | Variante del prompt | Aciertos | Herramientas inventadas |
+      |---|---|---|
+      | Actual | 2/3 | — |
+      | Sin la línea de la #57 | 3/3 | — |
+      | Sin la línea de cancelar | 1/3 | `resource` y `leer_recurso` |
+
+      Con tan pocos intentos, ninguna línea nueva lo explica sola. En la #56 el caso salió 3/3 con la misma regla: aquel
+      resultado fue suerte, no una garantía.
+    - **Clasificación: caso.** La evaluación mide una puerta que no puede cumplir la regla del prompt. Tiene además un
+      fallo secundario del agente, el escalado indebido.
+    - No se ajustó nada (#51). Opciones para decidir:
+      - darle a la evaluación de selección las herramientas de resources, como las tiene el agente;
+      - condicionar la regla del prompt a que exista una herramienta para leer la política;
+      - cambiar lo que espera el caso.
+
 **Qué se aprendió:**
+- **Un prompt compartido puede pedir algo que una de las puertas no puede hacer.** El agente lee la política; el chat no
+  tiene cómo. El modelo no se detiene: inventa la herramienta que le falta.
 - **Dos escrituras que dependen una de la otra van en una transacción.** Si no, un fallo a mitad deja un pedido
   cancelado sin su reembolso, o al revés. Y el `WHERE estado = ?` protege del caso en que otro cambio llega primero.
 - **Cada puerta nueva hay que protegerla igual que la herramienta.** La consola del agente leía la base por su cuenta, y
