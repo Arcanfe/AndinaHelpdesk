@@ -154,6 +154,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 64 | 2026-12-22 | 4 | 🧪 | Frase de motivo sin ambigüedad y línea base de 3 corridas: errores reales frente a ruido |
 | 65 | 2026-12-22 | 4 | 🏛️ | Validación de significado y un reintento con el error concreto: qué arregla y qué va a revisión humana |
 | 66 | 2026-12-22 | 4 | 🏛️ | Message Batches API y guardado en la base: mitad de precio, diez veces más lento y sin duplicar al retomar |
+| 67 | 2026-12-22 | 4 | 💡 | Cierre de la Fase 4 |
 
 ---
 
@@ -4356,5 +4357,145 @@ nuevas): el lote se detiene antes de enviar, como el MCP y el agente (#57), y se
   Retomar lo comprobó con la base real.
 - **Una muestra de los válidos no garantiza encontrar los errores:** F-020 estaba marcado `valido` y no salió en la
   muestra. La muestra mide si la precisión se mantiene por grupo; no reemplaza la validación ni encuentra cada error.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 67. 💡 Cierre de la Fase 4
+
+**Objetivo de la fase:** cerrar los pendientes que dejó la Fase 3 (#52) y construir un **pipeline de extracción** de
+documentos que se pueda medir: qué tan bien extrae, cuándo reintentar sirve, cuánto cuesta y qué tiene que mirar una
+persona.
+
+### Qué se construyó, etapa por etapa
+
+| Etapa | Qué quedó | Dónde | Entradas |
+|---|---|---|---|
+| 4.0 | Fechas del seed relativas a hoy, desplazadas todas el mismo número de días; "hoy" inyectable para pruebas y evaluaciones | `scripts/seed.py`, `scripts/entorno_pruebas.py` | #54 |
+| 4.1 | El agente lee solo la política y las FAQs de `andina`, con 2 herramientas integradas, un hook y la comprobación del arranque | `agente/configuracion.py`, `agente/hooks.py`, `asistente/prompt.py` | #55 |
+| 4.2 | Fallos de verificación por email en la base (HMAC, nunca el email): 5 en 15 minutos bloquean, y el bloqueo vence | `pedidos/intentos.py`, `base_datos/esquema.sql` | #56 |
+| — | El MCP y el agente fallan rápido si la base tiene el esquema viejo o falta la llave | `asistente/arranque.py` | #57 |
+| 4.3a | `cancelar_pedido`: cambio de estado y reembolso en una transacción, con confirmación en la consola | `pedidos/cancelaciones.py`, `agente/hooks.py` | #58 |
+| 4.3b | Reembolso de pedidos cancelados y pagados; la columna `pedidos.pagado` decide si hubo pago | `asistente/herramientas.py`, `base_datos/esquema.sql` | #59, #60 |
+| 4.4 | 50 documentos de prueba deterministas (25 facturas, 25 devoluciones, 5 formatos, 10 casos difíciles), con su respuesta exacta | `extraccion/generar_documentos.py`, `extraccion/docs/` | #61 |
+| 4.5 | Extracción con herramienta forzada y schema estricto, calificada campo por campo en código | `extraccion/schemas.py`, `extraccion/extraer.py`, `extraccion/comparar.py` | #62 |
+| 4.6 | Criterio de fechas día/mes/año y ejemplos few-shot; frase de motivo sin ambigüedad y línea base de 3 corridas | `extraccion/ejemplos.py`, `extraccion/generar_documentos.py` | #63, #64 |
+| 4.7 | Validación de significado y un reintento con el error concreto; estados `valido` / `corregido_en_reintento` / `revision_humana` | `extraccion/validar.py`, `extraccion/frecuencias.py` | #65 |
+| 4.8 | Message Batches API en dos fases, `--retomar`, guardado sin duplicar en la base y reporte de revisión humana con muestra estratificada | `extraccion/lote.py`, `extraccion/repositorio.py` | #66 |
+| 4.9 | Este cierre | `CLAUDE.md`, `bitacora.md` | #67 |
+
+### Decisiones principales
+
+- **"Hoy" se inyecta y las fechas se desplazan todas igual:** la app usa la fecha real; las pruebas, una fija. Un
+  desplazamiento uniforme conserva plazos y retrasos (#54).
+- **Abrir el mínimo privilegio solo lo necesario, en tres capas:** solo 2 integradas, un hook que bloquea otro servidor
+  y la cuenta exacta de herramientas al arrancar (#55).
+- **El contador por email no guarda el email:** guarda su HMAC, y el bloqueo vence solo para no dejar a nadie bloqueado
+  sin una herramienta para desbloquearlo (#56).
+- **Fallar rápido, sin migrar:** el esquema se compara con `esquema.sql`, no con una lista a mano; la base se regenera
+  (#57).
+- **Cancelar es una transacción:** o cambian el estado y el reembolso, o ninguno. La confirmación no muestra datos de un
+  pedido ajeno (#58).
+- **"Pagado" es un hecho guardado, no algo que se deduce** del método de pago (#59 lo intentó, #60 lo corrigió).
+- **Datos primero, texto después:** la respuesta correcta es exacta por construcción, nunca se lee del documento (#61).
+- **Herramienta forzada con `null` explícito y calificación en código, sin modelo-juez** (#62).
+- **El orden de las fechas es un criterio de negocio**, y los ejemplos se generan con otra semilla para no ser
+  documentos de prueba (#63).
+- **Separar errores reales del ruido con 3 corridas**, no con una (#64).
+- **Un reintento con el error concreto, que no corrige lo impreso:** un documento mal sumado va a revisión humana (#65).
+- **`custom_id` = id del documento, estado guardado antes de esperar y guardado idempotente** (#66).
+
+### Resultados
+
+**Pruebas automáticas:** de 363 al cerrar la Fase 3 a **755**, todas en verde. No llaman a la API ni tocan `andina.db`.
+
+**Evaluaciones del agente** (con la API):
+- **Conversaciones completas** (meta 80 %): la última corrida completa dio **23/23** (primer contacto 13/13, escalados
+  8/8; 0,0553 USD, #58). Después de la #59 se corrieron los casos que cambiaron (3, 10, 22 y 23): 4/4 (#59 y #60).
+- **Selección de herramientas** (meta 90 %): **84/84** en la última corrida (#59 y #60).
+
+**Extracción** (50 documentos, Haiku 5.5):
+
+| Entrada | Variante | Precisión | Costo por corrida |
+|---|---|---|---|
+| #62 | Herramienta forzada | 99,0 % | 0,0195 USD |
+| #63 | (a) Criterio de fechas / (b) + ejemplos | 98,9 / 99,2 % | 0,0199 / 0,0231 USD |
+| #64 | (b) con los documentos corregidos, 3 corridas | 99,7 / 99,7 / 99,6 % | 0,0231 USD |
+| #65 | + validación y reintento, 3 corridas | 99,6 / 99,7 / 99,7 % | 0,0249 / 0,0249 / 0,0256 USD |
+| #66 | Lo mismo, por lotes | 99,9 % | **0,0125 USD** (4,6 min) |
+
+- **Estados al final (#66):** 47 válidos y 3 en revisión humana (F-001, F-011 y F-022, los mal sumados a propósito).
+- **El único error estable:** F-020, el proveedor "Córnputo", que falla en todas las corridas desde la #63 y queda como
+  válido.
+
+**Cómo leer estos números:** son los mismos 50 documentos que se usaron para ajustar las instrucciones y los ejemplos, y
+entre una corrida y otra cambian 1 o 2 documentos por azar (#64). Muestran que lo que se corrigió quedó corregido, no
+cómo le iría a la extracción con documentos nuevos. Para eso harían falta documentos que no se hayan usado al ajustar.
+
+### Qué se descubrió en el camino
+
+- **Dos reglas correctas por separado pueden abrir un hueco juntas:** cancelar un pendiente (4.3a) y reembolsar un
+  cancelado pagado (4.3b) dejaron reembolsable lo que nunca se pagó (#59, #60).
+- **En un generador determinista, todo está acoplado por la secuencia aleatoria:** una palabra de más en una frase
+  cambió 28 archivos (#64).
+- **Una corrida no basta para comparar variantes:** la diferencia entre (a) y (b) era del tamaño del ruido (#63, #64).
+- **Una respuesta correcta discutible mide ruido, no extracción** (#64).
+- **La validación arregla incoherencias, no datos verosímiles:** F-017 se corrigió porque la suma no cuadraba; F-020
+  pasa porque "Córnputo" es un nombre posible (#65).
+- **Un lote cambia tiempo por dinero, no calidad:** mismos estados, mitad de precio, diez veces más lento (#66).
+
+### Pendientes, para decidir en fases futuras
+
+También están en `CLAUDE.md`. Ninguno está empezado: el alcance de la Fase 5 lo define el usuario. De la lista de la #52,
+la Fase 4 resolvió las fechas del seed (#54), el agente sin la política (#55), los intentos por cliente (#56) y los
+huecos de política (#58, #59, #60).
+- **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso empiezan de cero con
+  una conversación nueva o al reanudar (#49, #50, #51). Los intentos de verificación ya no: tienen el contador por email.
+- **Catálogo de proveedores:** comparar el proveedor extraído con los conocidos atraparía "Córnputo" (F-020) o
+  "M0biliario" (F-016), que ninguna cuenta ni formato ve (#65, #66). Un proveedor fuera del catálogo iría a revisión, no a
+  rechazo, porque puede ser nuevo.
+- **Generador aleatorio por documento** (semilla + id): un cambio en un documento no movería los demás. Se descartó en
+  la #64 para no perder la comparación con las corridas anteriores; conviene hacerlo la próxima vez que cambie el
+  generador.
+- **Disparador automático del lote,** fuera del alcance de esta fase: hoy se corre a mano. Hacerlo automático (por
+  horario o al llegar documentos) requiere decidir de dónde llegan los documentos y quién atiende la revisión humana
+  (#66).
+
+### Conceptos de examen practicados
+
+Por tarea de la guía de *Claude Certified Architect – Foundations*. Ojo: aquí "tarea 4.1" es del examen, no la etapa
+4.1 del proyecto; los números coinciden, pero no son lo mismo. La asignación de cada concepto a una tarea es mía.
+
+- **Tarea 4.1, criterios explícitos en el prompt:**
+  - pedir lo que dice el documento, sin corregir montos, y `null` si un dato no aparece, sin inventarlo ni
+    calcularlo (#62);
+  - el orden día/mes/año como criterio de negocio escrito, no adivinado (#63);
+  - categorías de motivo que no se solapan (#64), igual que las categorías de escalado (#51).
+- **Tarea 4.2, few-shot:**
+  - ejemplos en el historial como documento → `tool_use` → `tool_result`, solo los del tipo del documento (#63);
+  - ejemplos que no son casos de prueba y de otro proveedor, para medir si generaliza (#63);
+  - medir el criterio y los ejemplos por separado, con su costo en tokens (#63).
+- **Tarea 4.3, salida estructurada con tool use y JSON schema:**
+  - `tool_choice` forzado con el nombre de la herramienta y `strict: true` (#62);
+  - todos los campos obligatorios, con `null` explícito (`anyOf`) solo donde puede faltar (#62);
+  - `enum` con "otro" y un campo de detalle (#62);
+  - el schema garantiza la forma, no el significado (#65).
+- **Tarea 4.4, validación, reintento y retroalimentación:**
+  - validación de significado en código, con mensajes que traen los números (#65);
+  - el reintento devuelve un `tool_result` con `is_error` y las fallas, en la misma conversación (#65);
+  - máximo un reintento, y distinguir el error de lectura (se arregla) del error del documento (va a revisión) (#65);
+  - una falla de transporte no es una falla de significado: no se reintenta igual (#65, #66).
+- **Tarea 4.5, procesamiento por lotes:**
+  - Message Batches API con `custom_id` para unir resultados que llegan en cualquier orden (#66);
+  - reenviar solo lo que falló o expiró, salvo una petición inválida (#66);
+  - guardar el estado antes de esperar, para retomar sin pagar dos veces (#66);
+  - 50 % del costo a cambio de una latencia sin garantía: sirve para trabajo que puede esperar, no para el chat (#66);
+  - dos fases en serie cuando la segunda depende de la primera (#66).
+- **Tarea 5.5, revisión humana y confianza:**
+  - precisión por campo, tipo de documento, formato y caso difícil, no solo el total (#62);
+  - un estado que responde "¿se puede usar sin mirar?", con el motivo (#65);
+  - la muestra estratificada de los válidos (1 por tipo × formato), sin la respuesta correcta para no sesgar (#66);
+  - una muestra mide si la precisión se mantiene por grupo; no encuentra cada error (F-020, #66).
 
 <!-- Apuntes del usuario sobre esta entrada: -->

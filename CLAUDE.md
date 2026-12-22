@@ -39,10 +39,13 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   ⚠️ **Llama a la API de Claude y cuesta** (unos 0,025 USD los 50 con Haiku, ejemplos y reintentos): muestra el costo
   estimado (sin reintentos / con un reintento en todos) y pide confirmación (`s`). Por defecto lleva los ejemplos
   few-shot (4.6); `--sin-ejemplos` los quita. Valida lo extraído y reintenta una vez si hay fallas (4.7).
+  Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y `errores.md` en
+  `registros/extraccion/<fecha-hora>/` (fuera de git). No guarda nada en la base. No corre con `pytest`.
   `--comparar-con` dice, documento por documento, qué se arregló y qué se rompió respecto a otra corrida.
+  Responde en medio minuto; `extraccion.lote` (abajo) cuesta la mitad, pero tarda minutos.
 - Frecuencia de fallos entre series de corridas (4.7): `python -m extraccion.frecuencias --antes A,B,C --despues X,Y,Z`
-  (carpetas de `registros/extraccion/`). Sin API: lee corridas guardadas. Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y
-  `errores.md` en `registros/extraccion/<fecha-hora>/` (fuera de git). No corre con `pytest`.
+  (carpetas de `registros/extraccion/`). Sin API: solo lee corridas guardadas y cuenta, por documento, en cuántas
+  falló. No corre con `pytest`.
 - Extracción por lotes y guardado en la base (4.8): `python -m extraccion.lote [--ids F-001,D-003] [--retomar <id_de_lote>]
   [--base RUTA] [--intervalo 30]`.
   ⚠️ **Llama a la Message Batches API y cuesta** (unos 0,0125 USD los 50: la mitad que sin lote), pero tarda minutos
@@ -151,7 +154,7 @@ extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
 .gitattributes    # extraccion/docs/** con LF siempre (la prueba compara byte a byte)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
-  conversaciones.py # 21 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
+  conversaciones.py # 23 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -221,8 +224,8 @@ docs/
 
 ## Fases
 
-**Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.8 terminadas (bitácora #54 a #66; la #60 cierra el hueco de la 4.3b). La 4.9 empieza cuando el usuario la inicie.
+**Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 terminada** (etapas 4.0 a 4.9; inicio en
+la bitácora #53, cierre en la #67). La Fase 5 la define y la inicia el usuario.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -230,7 +233,7 @@ etapas 4.0 a 4.8 terminadas (bitácora #54 a #66; la #60 cierra el hueco de la 4
 | 1 | Base de datos SQLite (`andina.db`) con tablas `clientes`, `productos`, `pedidos`, `items_pedido`, `reembolsos` y `tickets`; script `scripts/seed.py` con casos difíciles sembrados; `RepositorioPedidosSQL` y `RepositorioReembolsos` (en memoria y SQL) sin modificar `pedidos/servicio.py`; y configuración de Claude Code (`.claude/rules/` y skills `/nueva-herramienta` y `/revisar-herramienta`) | ✅ Terminada |
 | 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | ✅ Terminada |
 | 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | ✅ Terminada |
-| 4 | Cierre de los pendientes de la Fase 3 (fechas del seed, resources en el agente, contadores en la base, cancelaciones) y pipeline de extracción. Por etapas (ver abajo) | 🔄 En curso |
+| 4 | Cierre de los pendientes de la Fase 3 (fechas del seed, resources en el agente, contadores en la base, cancelaciones) y pipeline de extracción. Por etapas (ver abajo) | ✅ Terminada |
 | 5+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
@@ -273,7 +276,7 @@ de extracción) se detallan cuando el usuario inicie cada una.
 | 4.6 | Criterio de fechas día/mes/año y ejemplos few-shot para los formatos que fallaron en la 4.5; medido en dos pasos (solo criterio: 98,9 %; criterio y ejemplos: 99,2 %, bitácora #63) | ✅ Terminada |
 | 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento (3 corridas: 99,6-99,7 %; los 3 mal sumados a revisión humana, bitácora #65) | ✅ Terminada |
 | 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos, `--retomar`) y guardado en las tablas `facturas_extraidas` y `devoluciones_extraidas` (con sus líneas); revisión humana con muestra estratificada (0,0125 USD, la mitad que sin lote; 4,6 min; 47 válidos y 3 a revisión, bitácora #66) | ✅ Terminada |
-| 4.9 | Cierre de la fase | ⏳ Pendiente |
+| 4.9 | Cierre de la fase (bitácora #67) | ✅ Terminada |
 
 ## Decisiones tomadas
 
@@ -513,11 +516,18 @@ de extracción) se detallan cuando el usuario inicie cada una.
 
 ## Pendientes para fases futuras
 
-El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están planeados en la Fase 4:
-huecos de política → 4.3. Ya resueltos: "Datos de prueba que envejecen" (4.0, bitácora #54), "El agente no lee los
-resources" (4.1, bitácora #55), los intentos de verificación entre sesiones (4.2, bitácora #56) y los huecos de política
-(4.3a y 4.3b, bitácora #58 y #59), con el hueco de la 4.3b cerrado con la columna `pedidos.pagado` (bitácora #60).
+El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la lista anterior está en su cierre
+(bitácora #67).
 
 - **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso se reinician con una
   conversación nueva o al reanudar (bitácora #49, #50 y #51). Los intentos de verificación ya tienen además el contador
   por email en la base (4.2).
+- **Catálogo de proveedores** (bitácora #65 y #66): comparar el proveedor extraído con los proveedores conocidos, para
+  atrapar nombres verosímiles mal leídos como "Córnputo" (F-020) o "M0biliario" (F-016), que la validación de cuentas y
+  formatos no ve. Un proveedor que no esté en el catálogo iría a revisión humana, no a rechazo (puede ser nuevo).
+- **Generador aleatorio por documento** (bitácora #64): hoy los 50 documentos comparten un `random.Random`, y cambiar
+  una frase puede mover todos los que vienen después. Con uno por documento (semilla + id), un cambio solo tocaría su
+  documento; cuesta regenerar los 50 una vez y perder la comparación con las corridas guardadas.
+- **Disparador automático del lote** (bitácora #66), fuera del alcance de la Fase 4: hoy `extraccion.lote` se corre a
+  mano. Un disparador (por horario o al llegar documentos) necesita definir de dónde llegan los documentos y quién
+  atiende la revisión humana.
