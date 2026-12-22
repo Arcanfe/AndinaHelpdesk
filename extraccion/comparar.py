@@ -145,3 +145,28 @@ def resumir(documentos: list[dict]) -> dict:
         **{f"por_{k}": _contar(v) for k, v in por.items()},
         "casos_dificiles": casos,
     }
+
+
+def _fallados(comparacion: list[dict]) -> list[str]:
+    return [c["campo"] for c in comparacion if c["resultado"] != ACIERTO and not c["agregado"]]
+
+
+def comparar_corridas(anterior: dict[str, list[dict]], actual: dict[str, list[dict]]) -> dict:
+    """Documento por documento (4.6): {id: comparacion} de dos corridas, solo los ids que están en las dos.
+
+    arreglados: tenía errores y ahora está perfecto; rotos: estaba perfecto y ahora tiene errores; siguen_fallando: con
+    errores en las dos (y qué campos en cada una); cambios_por_campo: campos que pasaron de error a acierto o al revés.
+    """
+    arreglados, rotos, siguen = [], [], {}
+    cambios: dict[str, list[str]] = {"a_acierto": [], "a_error": []}
+    for id_ in sorted(set(anterior) & set(actual)):
+        antes, ahora = _fallados(anterior[id_]), _fallados(actual[id_])
+        if antes and not ahora:
+            arreglados.append(id_)
+        elif ahora and not antes:
+            rotos.append(id_)
+        elif antes and ahora:
+            siguen[id_] = {"antes": antes, "ahora": ahora}
+        cambios["a_acierto"] += [f"{id_}.{c}" for c in antes if c not in ahora]
+        cambios["a_error"] += [f"{id_}.{c}" for c in ahora if c not in antes]
+    return {"arreglados": arreglados, "rotos": rotos, "siguen_fallando": siguen, "cambios_por_campo": cambios}

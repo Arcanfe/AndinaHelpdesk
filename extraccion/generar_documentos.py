@@ -394,22 +394,19 @@ def _json(obj) -> str:
     return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
 
 
-def generar(destino: Path = DESTINO) -> list[dict]:
-    """Escribe los documentos, sus respuestas y el índice en `destino`, y devuelve el índice.
+def construir_documentos(semilla: int = SEMILLA) -> list[dict]:
+    """Los documentos sin escribirlos: [{"entrada", "texto", "respuesta"}], en el orden del índice.
 
-    Antes borra solo los archivos que genera (F-*, D-* e indice.json): nunca otros.
+    Con SEMILLA son los 50 documentos de prueba; con otra semilla, documentos distintos con la misma mezcla (la 4.6 saca
+    de ahí sus ejemplos few-shot). El texto es exactamente el que se escribe en el .txt.
     """
-    rng = random.Random(SEMILLA)
-    destino.mkdir(parents=True, exist_ok=True)
-    for viejo in [*destino.glob("F-*.*"), *destino.glob("D-*.*"), destino / ARCHIVO_INDICE]:
-        viejo.unlink(missing_ok=True)
-
+    rng = random.Random(semilla)
     catalogo = _catalogo_del_seed()
     pedidos = _pedidos_entregados()
     detalles_otro = list(DETALLES_OTRO)
     usados: set[str] = set()
     contador = {"factura": 0, "devolucion": 0}
-    indice = []
+    documentos = []
     n = 0
     for formato in FORMATOS:
         for tipo in TIPOS:
@@ -449,11 +446,25 @@ def generar(destino: Path = DESTINO) -> list[dict]:
                     "formato_monto": formato_monto,
                 }
                 respuesta = {**entrada, "campos_faltantes": [falta] if falta else [], "esperado": datos["esperado"]}
-                texto = "\n".join(linea.rstrip() for linea in texto.split("\n"))
-                (destino / f"{id_}.txt").write_text(texto + "\n", encoding="utf-8", newline="\n")
-                (destino / f"{id_}.json").write_text(_json(respuesta), encoding="utf-8", newline="\n")
-                indice.append(entrada)
+                texto = "\n".join(linea.rstrip() for linea in texto.split("\n")) + "\n"
+                documentos.append({"entrada": entrada, "texto": texto, "respuesta": respuesta})
+    return documentos
 
+
+def generar(destino: Path = DESTINO) -> list[dict]:
+    """Escribe los documentos, sus respuestas y el índice en `destino`, y devuelve el índice.
+
+    Antes borra solo los archivos que genera (F-*, D-* e indice.json): nunca otros.
+    """
+    destino.mkdir(parents=True, exist_ok=True)
+    for viejo in [*destino.glob("F-*.*"), *destino.glob("D-*.*"), destino / ARCHIVO_INDICE]:
+        viejo.unlink(missing_ok=True)
+    documentos = construir_documentos(SEMILLA)
+    for d in documentos:
+        id_ = d["entrada"]["id"]
+        (destino / f"{id_}.txt").write_text(d["texto"], encoding="utf-8", newline="\n")
+        (destino / f"{id_}.json").write_text(_json(d["respuesta"]), encoding="utf-8", newline="\n")
+    indice = [d["entrada"] for d in documentos]
     (destino / ARCHIVO_INDICE).write_text(_json(indice), encoding="utf-8", newline="\n")
     return indice
 

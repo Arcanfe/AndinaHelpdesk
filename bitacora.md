@@ -150,6 +150,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 60 | 2026-12-21 | 4 | 🏛️ | Se cierra el hueco de la #59: la columna `pedidos.pagado` decide, no el método de pago |
 | 61 | 2026-12-22 | 4 | 🏛️ | Documentos de prueba para la extracción: datos primero, texto después |
 | 62 | 2026-12-22 | 4 | 🧪 | Extracción con tool_use forzado y medición campo por campo: 99,0 % en la primera corrida |
+| 63 | 2026-12-22 | 4 | 🧪 | Criterio de fechas y ejemplos few-shot, medidos por separado: 98,9 % y 99,2 % |
 
 ---
 
@@ -3933,5 +3934,103 @@ fallaron, no el promedio.
   documento.
 - **El modelo obedece la regla de no corregir totales, pero corrige de más un dígito.** La misma corrida que copia
   bien un total mal sumado pierde un cero en un monto con ruido: obedecer una regla no garantiza leer bien.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 63. 🧪 Criterio de fechas y ejemplos few-shot, medidos por separado: 98,9 % y 99,2 %
+
+**Contexto:** la #62 dejó 7 errores en 5 documentos, por tres causas:
+- ruido de OCR copiado en el nombre del proveedor (F-016 "M0biliario" y F-019 "Mobi1iario");
+- montos con `O` y `0` mezclados que perdieron un cero (F-017 y D-018);
+- una fecha `07/11/2026` leída como mes/día (F-024).
+
+La 4.6 prueba dos arreglos y mide cada uno aparte, para saber qué aportó cada cosa. Sin validación ni reintentos (4.7).
+
+**Decisión / Cambio:**
+- **Criterio explícito** en `INSTRUCCIONES` (`extraccion/extraer.py`): las fechas con barras están en orden
+  día/mes/año, como se escriben en Colombia ("07/11/2026 es el 7 de noviembre de 2026, no el 11 de julio"). Es una
+  regla de negocio: no se deja a que el modelo la adivine.
+- **Ejemplos few-shot** (`extraccion/ejemplos.py`), uno por tipo:
+  - salen del generador de la 4.4 con **otra semilla** (`SEMILLA_EJEMPLOS = 4406`). Para eso, el generador ahora
+    entrega los documentos sin escribirlos (`construir_documentos(semilla)`); los 50 de git no cambiaron (la prueba
+    de la 4.4 los compara byte a byte);
+  - la **factura** es `ocr`, de Transportes Ficticios del Norte, con el proveedor escrito "Transportcs" y montos como
+    "1200O0". No es de Mobiliario Imaginario (decisión del usuario): si F-016 y F-019 se arreglan, es porque el
+    modelo generalizó la corrección, no porque vio la respuesta;
+  - la **devolución** es `ocr`, con el monto escrito "$1.500.0O0";
+  - `elegir_ejemplos()` los escoge con reglas (formato, sin caso difícil, ruido en el proveedor, una `O` pegada a
+    dígitos), así que son deterministas y las pruebas revisan que cumplan lo pedido;
+  - una prueba revisa que **ningún ejemplo coincide con un documento de prueba**: ni el texto (tampoco normalizado),
+    ni la respuesta, ni el número de factura.
+- **Cómo van en la llamada:** en el historial, como un turno ya resuelto: el documento del ejemplo → un `tool_use`
+  con la respuesta correcta como entrada → un `tool_result` "Registrado." → el documento real. Cada llamada lleva solo
+  los ejemplos de su tipo, porque la herramienta del otro tipo no está en `tools`.
+- **Para medir:** `--sin-ejemplos` (paso a) y `--comparar-con <corrida>`, que usa `comparar_corridas()`
+  (`extraccion/comparar.py`) y dice, documento por documento, cuáles se arreglaron, cuáles se rompieron y cuáles siguen
+  fallando. El resumen guarda la variante y los tokens por llamada.
+
+**Resultados** (una corrida de los 50 por paso, Haiku 5.5):
+
+| | #62 | (a) solo criterio | (b) criterio + ejemplos |
+|---|---|---|---|
+| Precisión total | 99,0 % | 98,9 % | **99,2 %** |
+| Documentos perfectos | 45/50 | 44/50 | **46/50** |
+| Formato `ocr` | 96,7 % | 96,1 % | **98,7 %** |
+| Tokens de entrada por llamada | (no se guardó) | 2.186 | 2.827 (+641, +29 %) |
+| Costo de la corrida | 0,0195 USD | 0,0199 USD | 0,0231 USD (+16 %) |
+
+Los 5 que fallaban en la #62:
+
+| Documento | Error en la #62 | (a) | (b) |
+|---|---|---|---|
+| F-024 | fecha dd/mm leída como mm/dd | ✅ | ✅ |
+| D-018 | monto con `O`: perdió un cero | ✅ | ✅ |
+| F-017 | montos con `O` en las líneas | montos ✅, pero ahora copia "ergonórnica" | ✅ |
+| F-019 | "Mobi1iario" | ❌ | ✅ |
+| F-016 | "M0biliario" | ❌ | ❌ |
+
+Lo que estaba bien y se rompió:
+- **D-004, D-017 y D-025** (uno u otro según la corrida): el motivo "llegó tarde y ya no lo necesitaba a tiempo" se
+  registra como `otro` en vez de `llego_tarde`. La frase es ambigua por construcción (también suena a
+  `ya_no_lo_quiere`) y la usan 6 de las 25 devoluciones. En la #62 acertó las 6; en (a) falló 2 y en (b) otras 2 (una
+  distinta). Ningún cambio de esta etapa toca los motivos: es inestabilidad del modelo ante una frase ambigua, no un
+  efecto del criterio ni de los ejemplos.
+- **F-020:** el proveedor "Distribuidora Ficticia de Córnputo" (`rn` por `m`), que la #62 acertó, falla en las dos
+  variantes ("Córnputo" y "Córputo").
+
+**Qué aportó cada cosa:**
+- **El criterio de fechas** arregló F-024, el error que tenía una causa clara. Arreglar D-018 y los montos de F-017 en
+  (a), sin ningún cambio sobre montos, muestra cuánto se mueve una corrida a otra: ese 1-2 % de ruido es del tamaño de
+  todo lo que se está midiendo.
+- **Los ejemplos**, comparados con (a): arreglaron F-019 (proveedor) y F-017 (una palabra con ruido en una línea), y
+  subieron el formato `ocr` de 96,1 % a 98,7 %. Ayudan a corregir **palabras** con ruido de escaneo. No arreglaron
+  F-016 ni F-020: la mejora es real pero no completa.
+- **El costo:** los ejemplos agregan ~640 tokens de entrada a **cada** llamada (+29 %). Con Haiku y 50 documentos son
+  +0,003 USD; en volumen es un 16 % más por documento, aunque la salida no cambia.
+- **Variante por defecto:** con ejemplos, porque dio el mejor resultado y lo que rompió no viene de los ejemplos.
+
+**Alternativas descartadas:**
+- **Los ejemplos como texto en el system:** se alejan de la forma documento → llamada a la herramienta que el modelo
+  tiene que imitar; en el historial, el ejemplo es exactamente la conducta esperada.
+- **Un ejemplo de "Mobiliario Imaginario":** decisión del usuario. Habría arreglado F-016 y F-019 por copia, no por
+  generalización, y la medición no diría nada.
+- **Tomar ejemplos de los 50 documentos de prueba:** contaminaría la medición (el modelo vería la respuesta de un
+  documento que después se califica).
+- **Corregir la frase ambigua del motivo:** cambiaría los documentos de prueba y su comparación con la #62; no es de
+  esta etapa. Queda anotada.
+
+**Qué se rompió:** nada en el código. En las corridas, los documentos de la frase ambigua (arriba).
+
+**Qué se aprendió:**
+- **Medir en pasos sirve, pero una corrida por paso no alcanza** para atribuir cambios de 1 o 2 documentos. La
+  comparación documento por documento lo deja a la vista: cambios en documentos que ningún arreglo tocaba son ruido.
+- **Una regla de negocio va en las instrucciones; una habilidad, en ejemplos.** El orden de la fecha se arregló con
+  una frase. Corregir una palabra con ruido no se arregló con la instrucción de la #62 ("corrige errores evidentes de
+  escaneo"), pero sí mejoró al mostrar un caso resuelto.
+- **Un dato ambiguo en los documentos de prueba aparece como fallo intermitente.** Si la respuesta correcta es
+  discutible, el modelo no la acierta siempre. Es un aviso para la 4.7: un reintento no ayuda cuando el problema está
+  en el documento.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

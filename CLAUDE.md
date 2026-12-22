@@ -34,9 +34,11 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
 - Documentos de prueba de la extracción (4.4): `python -m extraccion.generar_documentos`. Regenera `extraccion/docs/`
   (50 documentos con su respuesta en JSON e `indice.json`); determinista, sin API. Están en git: después de cambiar el
   generador, regenerarlos y subirlos (si no, falla `tests/test_documentos_extraccion.py`).
-- Extracción de los documentos de prueba (4.5): `python -m extraccion.extraer [--ids F-001,D-003] [--paralelo N]`.
-  ⚠️ **Llama a la API de Claude y cuesta** (unos 0,02 USD los 50 con Haiku): muestra el costo estimado y pide
-  confirmación (`s`). Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y
+- Extracción de los documentos de prueba (4.5): `python -m extraccion.extraer [--ids F-001,D-003] [--paralelo N]
+  [--sin-ejemplos] [--comparar-con registros/extraccion/<fecha-hora>]`.
+  ⚠️ **Llama a la API de Claude y cuesta** (unos 0,023 USD los 50 con Haiku y ejemplos; 0,020 sin ellos): muestra el costo
+  estimado y pide confirmación (`s`). Por defecto lleva los ejemplos few-shot (4.6); `--sin-ejemplos` los quita.
+  `--comparar-con` dice, documento por documento, qué se arregló y qué se rompió respecto a otra corrida. Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y
   `errores.md` en `registros/extraccion/<fecha-hora>/` (fuera de git). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
@@ -114,13 +116,17 @@ tests/
   test_arranque.py         # Fallar rápido: esquema viejo (tabla o columna que falta) y sin llave detienen el MCP y el agente
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, un ticket por caso, esquema
   test_documentos_extraccion.py # Documentos de la 4.4: deterministas, iguales a git, mezcla esperada, exactos por construcción, nada real
-  test_extraccion.py       # 4.5 sin API: comparador (null, inventado, normalizado, líneas), casos difíciles, schemas ≡ respuestas, petición, costo
+  test_extraccion.py       # 4.5 y 4.6 sin API: comparador, casos difíciles, schemas ≡ respuestas, petición, costo; ejemplos que no
+                           # son documentos de prueba, su estructura en la petición, criterio de fechas y comparar_corridas
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
-  generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija)
+  generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
+                  # construir_documentos(semilla) los entrega sin escribirlos
+  ejemplos.py     # 4.6: ejemplos few-shot (1 factura + 1 devolución) del generador con otra semilla (SEMILLA_EJEMPLOS)
   docs/           # <id>.txt + <id>.json (respuesta correcta) e indice.json (tipo, formato, caso difícil); en git, con LF
   schemas.py      # registrar_factura y registrar_devolucion: input_schema estrictos con los campos de la respuesta (null explícito)
-  comparar.py     # Puro: compara campo por campo (acierto/error/inventado/omitido), casos difíciles y resumen por grupo
+  comparar.py     # Puro: compara campo por campo (acierto/error/inventado/omitido), casos difíciles, resumen por grupo
+                  # y comparar_corridas() (arreglados / rotos / siguen fallando, por documento)
   extraer.py      # Una llamada por documento con la herramienta forzada; costo estimado + confirmación. Usa la API (cuesta)
 .gitattributes    # extraccion/docs/** con LF siempre (la prueba compara byte a byte)
 evals/
@@ -196,7 +202,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.5 terminadas (bitácora #54 a #62; la #60 cierra el hueco de la 4.3b). La 4.6 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.6 terminadas (bitácora #54 a #63; la #60 cierra el hueco de la 4.3b). La 4.7 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -244,7 +250,7 @@ de extracción) se detallan cuando el usuario inicie cada una.
 | 4.3b | Reembolso de pedidos que ya estaban cancelados y pagados (por `procesar_reembolso`: total, sin plazo ni retornables, con el límite) | ✅ Terminada |
 | 4.4 | Documentos de prueba con su respuesta correcta: unos 50, generados por un script determinista, con formatos variados y casos difíciles marcados | ✅ Terminada |
 | 4.5 | Schema y extracción con `tool_use`: campos que pueden quedar en `null` y categorías con "otro"; medir la precisión por campo y por tipo de documento (primera corrida: 99,0 %, bitácora #62) | ✅ Terminada |
-| 4.6 | Ejemplos few-shot para los formatos que fallen en la 4.5; medir antes y después | ⏳ Pendiente |
+| 4.6 | Criterio de fechas día/mes/año y ejemplos few-shot para los formatos que fallaron en la 4.5; medido en dos pasos (solo criterio: 98,9 %; criterio y ejemplos: 99,2 %, bitácora #63) | ✅ Terminada |
 | 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento | ⏳ Pendiente |
 | 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos) y guardado en la tabla `facturas` | ⏳ Pendiente |
 | 4.9 | Cierre de la fase | ⏳ Pendiente |
@@ -435,6 +441,18 @@ de extracción) se detallan cuando el usuario inicie cada una.
   valor) son clases aparte; las líneas y los productos se comparan **por posición**, y la lista completa es un
   agregado que no cuenta en las precisiones totales. Una llamada que falla cuenta como error en todos sus campos y
   **no se reintenta** (eso es de la 4.7).
+- Extracción (4.6, bitácora #63): las instrucciones dicen que las fechas con barras están en orden **día/mes/año**
+  (Colombia). Es un criterio de negocio, no se deja a que el modelo lo adivine.
+- Extracción (4.6): **ejemplos few-shot** en `extraccion/ejemplos.py`, generados con el generador de la 4.4 y **otra
+  semilla** (`SEMILLA_EJEMPLOS = 4406`): nunca son uno de los 50 documentos de prueba (lo revisa una prueba), y su
+  respuesta es exacta por construcción. Uno por tipo, ambos `ocr`: una factura con el proveedor con ruido y montos con
+  `O`/`0` (de **otro proveedor**, no "Mobiliario Imaginario", decisión del usuario: así se mide si el modelo generaliza)
+  y una devolución con el monto con `O`/`0`.
+- Extracción (4.6): cada ejemplo va en el **historial** como documento → `tool_use` con la respuesta correcta →
+  `tool_result` ("Registrado."), y después el documento real. Cada llamada lleva **solo los ejemplos de su tipo**.
+  Cuestan unos 640 tokens de entrada por llamada (+29 %; +16 % en el costo de la corrida).
+- Extracción (4.6): la variante **por defecto es con ejemplos** (mejor resultado medido); `--sin-ejemplos` queda para
+  medir. Con una corrida por variante, las diferencias de 1 o 2 documentos pueden ser azar.
 
 ## Pendientes para fases futuras
 

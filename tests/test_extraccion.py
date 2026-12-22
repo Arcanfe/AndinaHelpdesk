@@ -7,8 +7,8 @@ import pytest
 
 import config
 from extraccion import comparar as cmp
-from extraccion import extraer, schemas
-from extraccion.generar_documentos import CATEGORIAS_FACTURA, DESTINO, MOTIVOS_DEVOLUCION
+from extraccion import ejemplos, extraer, schemas
+from extraccion.generar_documentos import CATEGORIAS_FACTURA, DESTINO, MOTIVOS_DEVOLUCION, SEMILLA
 
 RESPUESTAS = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(DESTINO.glob("*-*.json"))]
 
@@ -245,7 +245,7 @@ def test_la_peticion_fuerza_la_herramienta_del_tipo(id_):
     assert p["model"] == config.ANTHROPIC_MODEL
     assert p["tools"] == [herramienta] and p["tools"][0]["strict"] is True
     assert p["tool_choice"] == {"type": "tool", "name": herramienta["name"]}
-    assert f"<documento>\n{texto}\n</documento>" in p["messages"][0]["content"]
+    assert f"<documento>\n{texto}\n</documento>" in p["messages"][-1]["content"]  # El real, después de los ejemplos
     assert p["system"] == extraer.INSTRUCCIONES
 
 
@@ -275,3 +275,94 @@ def test_sin_confirmacion_no_llama_a_la_api(monkeypatch, capsys):
 def test_schemas_y_comparar_no_usan_la_api():
     for modulo in (schemas, cmp):
         assert "anthropic" not in Path(modulo.__file__).read_text(encoding="utf-8")
+
+
+# --- 4.6: criterio de fechas y ejemplos few-shot (#63) --------------------------------------------------------------
+
+TODOS_LOS_EJEMPLOS = [e for tipo in ("factura", "devolucion") for e in ejemplos.ejemplos_del_tipo(tipo)]
+TEXTOS_DE_PRUEBA = {p.stem: p.read_text(encoding="utf-8") for p in DESTINO.glob("*-*.txt")}
+
+
+def test_las_instrucciones_fijan_dia_mes_anio():
+    texto = extraer.INSTRUCCIONES
+    assert "día/mes/año" in texto and "07/11/2026 es el\n  7 de noviembre" in texto
+
+
+def test_ningun_ejemplo_es_un_documento_de_prueba():
+    assert ejemplos.SEMILLA_EJEMPLOS != SEMILLA
+    numeros_de_prueba = {r["esperado"].get("numero_factura") for r in RESPUESTAS} - {None}
+    for ejemplo in TODOS_LOS_EJEMPLOS:
+        normalizado = cmp.normalizar_texto(ejemplo["texto"])
+        for id_, texto in TEXTOS_DE_PRUEBA.items():
+            assert ejemplo["texto"] != texto and normalizado != cmp.normalizar_texto(texto), id_
+        assert all(ejemplo["respuesta"]["esperado"] != r["esperado"] for r in RESPUESTAS)
+        assert ejemplo["respuesta"]["esperado"].get("numero_factura") not in numeros_de_prueba
+
+
+def test_los_ejemplos_cubren_lo_pedido():
+    (factura,) = ejemplos.ejemplos_del_tipo("factura")
+    (devolucion,) = ejemplos.ejemplos_del_tipo("devolucion")
+    assert factura["entrada"]["formato"] == devolucion["entrada"]["formato"] == "ocr"
+    assert ejemplos.proveedor_con_ruido(factura)  # El texto trae el nombre con ruido; la respuesta, corregido
+    assert factura["respuesta"]["esperado"]["proveedor"] != ejemplos.PROVEEDOR_EXCLUIDO  # Decisión del usuario
+    assert ejemplos.monto_con_o(factura["texto"])
+    assert ejemplos.monto_con_o(ejemplos._linea(devolucion["texto"], "Monto"))
+    assert len(TODOS_LOS_EJEMPLOS) <= 3
+
+
+def test_los_ejemplos_son_deterministas():
+    ejemplos.elegir_ejemplos.cache_clear()
+    otra_vez = [e for tipo in ("factura", "devolucion") for e in ejemplos.ejemplos_del_tipo(tipo)]
+    assert otra_vez == TODOS_LOS_EJEMPLOS
+
+
+@pytest.mark.parametrize("ejemplo", TODOS_LOS_EJEMPLOS, ids=lambda e: e["entrada"]["tipo"])
+def test_la_llamada_del_ejemplo_cumple_el_schema(ejemplo):
+    test_el_schema_cubre_la_respuesta_correcta(ejemplo["respuesta"])
+
+
+@pytest.mark.parametrize("tipo", ["factura", "devolucion"])
+def test_los_ejemplos_van_como_turnos_resueltos_de_su_tipo(tipo):
+    entrada = next(e for e in extraer.leer_indice() if e["tipo"] == tipo)
+    p = extraer.parametros_peticion(entrada, extraer.leer_documento(entrada))
+    nombre = schemas.HERRAMIENTAS_POR_TIPO[tipo]["name"]
+    propios = ejemplos.ejemplos_del_tipo(tipo)
+    assert len(p["messages"]) == 3 * len(propios) + 1
+    for n, ejemplo in enumerate(propios):
+        usuario, asistente, resultado = p["messages"][3 * n: 3 * n + 3]
+        assert usuario["role"] == "user" and ejemplo["texto"] in usuario["content"]
+        (llamada,) = asistente["content"]
+        assert asistente["role"] == "assistant" and llamada["type"] == "tool_use" and llamada["name"] == nombre
+        assert llamada["input"] == ejemplo["respuesta"]["esperado"]
+        (devuelto,) = resultado["content"]
+        assert resultado["role"] == "user" and devuelto["tool_use_id"] == llamada["id"]
+    assert p["messages"][-1]["role"] == "user"
+    assert p["tool_choice"] == {"type": "tool", "name": nombre}
+
+
+def test_sin_ejemplos_hay_un_solo_mensaje_y_cuesta_menos():
+    indice = extraer.leer_indice()
+    docs = [(e, extraer.leer_documento(e)) for e in indice]
+    p = extraer.parametros_peticion(*docs[0], con_ejemplos=False)
+    assert len(p["messages"]) == 1
+    sin, con = extraer.estimar_costo(docs, con_ejemplos=False), extraer.estimar_costo(docs)
+    assert sin[0] < con[0] and sin[1] < con[1]  # Los ejemplos se pagan como entrada en cada llamada
+
+
+def _comparacion(errores: list[str]) -> list[dict]:
+    campos = ["proveedor", "total", "fecha_emision"]
+    return [{"campo": c, "resultado": cmp.ERROR if c in errores else cmp.ACIERTO, "agregado": False} for c in campos]
+
+
+def test_comparar_corridas_por_documento():
+    anterior = {"F-1": _comparacion(["proveedor"]), "F-2": _comparacion([]), "F-3": _comparacion(["total"]),
+                "F-4": _comparacion([]), "F-5": _comparacion(["total"])}
+    actual = {"F-1": _comparacion([]), "F-2": _comparacion(["fecha_emision"]), "F-3": _comparacion(["total"]),
+              "F-4": _comparacion([]), "F-5": _comparacion(["proveedor"])}
+    r = cmp.comparar_corridas(anterior, actual)
+    assert r["arreglados"] == ["F-1"]
+    assert r["rotos"] == ["F-2"]
+    assert r["siguen_fallando"] == {"F-3": {"antes": ["total"], "ahora": ["total"]},
+                                    "F-5": {"antes": ["total"], "ahora": ["proveedor"]}}
+    assert r["cambios_por_campo"] == {"a_acierto": ["F-1.proveedor", "F-5.total"],
+                                      "a_error": ["F-2.fecha_emision", "F-5.proveedor"]}

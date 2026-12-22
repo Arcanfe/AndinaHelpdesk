@@ -1,14 +1,16 @@
 """Extracción de los documentos de prueba con tool_use, y su medición (etapa 4.5, bitácora #62).
 
-Uso: python -m extraccion.extraer [--ids F-001,D-003] [--paralelo N]
+Uso: python -m extraccion.extraer [--ids F-001,D-003] [--paralelo N] [--sin-ejemplos] [--comparar-con CARPETA]
 
 ATENCIÓN: llama a la API de Claude y cuesta (necesita ANTHROPIC_API_KEY). Antes de empezar muestra el costo estimado y
 pide confirmación. No corre con pytest; la petición, el costo estimado y la comparación sí se prueban, sin API, en
 tests/test_extraccion.py.
 
 Una llamada por documento, con la herramienta de su tipo forzada (tool_choice) y strict: Claude siempre devuelve una
-entrada que cumple el schema, así que lo que se mide es la lectura. Sin few-shot (4.6), sin validación ni reintentos
-(4.7) y sin batches (4.8). Los resultados van a registros/extraccion/<fecha-hora>/ (fuera de git).
+entrada que cumple el schema, así que lo que se mide es la lectura. Desde la 4.6 (#63), las instrucciones fijan el orden
+día/mes/año y, por defecto, cada llamada lleva ejemplos few-shot de su tipo (extraccion/ejemplos.py); --sin-ejemplos
+los quita. Sin validación ni reintentos (4.7) y sin batches (4.8). Los resultados van a
+registros/extraccion/<fecha-hora>/ (fuera de git); --comparar-con compara documento por documento con otra corrida.
 """
 
 import argparse
@@ -20,7 +22,8 @@ from pathlib import Path
 
 import config
 
-from .comparar import ACIERTO, casos_dificiles, comparar_documento, resumir
+from .comparar import ACIERTO, casos_dificiles, comparar_corridas, comparar_documento, resumir
+from .ejemplos import ejemplos_del_tipo
 from .generar_documentos import ARCHIVO_INDICE, DESTINO
 from .schemas import HERRAMIENTAS_POR_TIPO
 
@@ -43,6 +46,8 @@ Reglas:
 - Corrige solo errores evidentes de escaneo en el texto, como "0" en lugar de "o", "1" en lugar de "l" o "rn" en
   lugar de "m". En los montos, una "O" en lugar de "0" también es un error de escaneo.
 - Escribe las fechas en formato AAAA-MM-DD y los montos en pesos enteros, sin símbolos, puntos ni centavos.
+- Las fechas con barras (como 07/11/2026) están en orden día/mes/año, como se escriben en Colombia: 07/11/2026 es el
+  7 de noviembre de 2026, no el 11 de julio.
 - Usa "otro" en la categoría o el motivo solo si ninguna opción de la lista corresponde. En ese caso, escribe el
   detalle con las palabras del documento. Si usas otra opción, el detalle es null.
 - Las líneas o productos van en el mismo orden del documento."""
@@ -60,41 +65,66 @@ def leer_respuesta(entrada: dict, carpeta: Path = DESTINO) -> dict:
     return json.loads((carpeta / f"{entrada['id']}.json").read_text(encoding="utf-8"))
 
 
-def parametros_peticion(entrada: dict, texto: str) -> dict:
-    """La llamada de un documento. El tipo (y con él la herramienta) sale del índice, nunca del texto."""
+def _mensaje_documento(nombre_herramienta: str, texto: str) -> dict:
+    return {
+        "role": "user",
+        "content": f"Registra este documento con {nombre_herramienta}.\n\n<documento>\n{texto}\n</documento>",
+    }
+
+
+def mensajes_de_ejemplos(tipo: str) -> list[dict]:
+    """Cada ejemplo como un turno ya resuelto: documento -> llamada con la respuesta correcta -> "Registrado."."""
+    nombre = HERRAMIENTAS_POR_TIPO[tipo]["name"]
+    mensajes = []
+    for n, ejemplo in enumerate(ejemplos_del_tipo(tipo), start=1):
+        id_ = f"ejemplo_{n}"
+        mensajes += [
+            _mensaje_documento(nombre, ejemplo["texto"]),
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": id_, "name": nombre, "input": ejemplo["respuesta"]["esperado"]}
+            ]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id_, "content": "Registrado."}]},
+        ]
+    return mensajes
+
+
+def parametros_peticion(entrada: dict, texto: str, *, con_ejemplos: bool = True) -> dict:
+    """La llamada de un documento. El tipo (y con él la herramienta y los ejemplos) sale del índice, nunca del texto."""
     herramienta = HERRAMIENTAS_POR_TIPO[entrada["tipo"]]
+    ejemplos = mensajes_de_ejemplos(entrada["tipo"]) if con_ejemplos else []
     return {
         "model": config.ANTHROPIC_MODEL,
         "max_tokens": MAX_TOKENS,
         "system": INSTRUCCIONES,
         "tools": [herramienta],
         "tool_choice": {"type": "tool", "name": herramienta["name"]},
-        "messages": [{
-            "role": "user",
-            "content": f"Registra este documento con {herramienta['name']}.\n\n<documento>\n{texto}\n</documento>",
-        }],
+        "messages": [*ejemplos, _mensaje_documento(herramienta["name"], texto)],
     }
 
 
-def estimar_costo(documentos: list[tuple[dict, str]]) -> tuple[float, float]:
-    """(mínimo, máximo) en USD, estimado sin llamar a la API: caracteres / 3,5 por token, más la salida esperada."""
+def estimar_costo(documentos: list[tuple[dict, str]], *, con_ejemplos: bool = True) -> tuple[float, float]:
+    """(mínimo, máximo) en USD, estimado sin llamar a la API: caracteres / 3,5 por token, más la salida esperada.
+
+    Cuenta todos los mensajes: los ejemplos se pagan como entrada en cada llamada.
+    """
     entrada = 0.0
     for indice, texto in documentos:
-        p = parametros_peticion(indice, texto)
-        caracteres = len(p["system"]) + len(json.dumps(p["tools"], ensure_ascii=False)) + len(p["messages"][0]["content"])
+        p = parametros_peticion(indice, texto, con_ejemplos=con_ejemplos)
+        caracteres = (len(p["system"]) + len(json.dumps(p["tools"], ensure_ascii=False))
+                      + len(json.dumps(p["messages"], ensure_ascii=False)))
         entrada += caracteres / CARACTERES_POR_TOKEN + TOKENS_FIJOS_POR_LLAMADA
     minimo = entrada * PRECIO_ENTRADA + len(documentos) * SALIDA_ESTIMADA[0] * PRECIO_SALIDA
     maximo = entrada * PRECIO_ENTRADA + len(documentos) * SALIDA_ESTIMADA[1] * PRECIO_SALIDA
     return minimo, maximo
 
 
-def extraer_documento(cliente, entrada: dict, texto: str) -> dict:
+def extraer_documento(cliente, entrada: dict, texto: str, *, con_ejemplos: bool = True) -> dict:
     """Una llamada. Nunca lanza: un fallo de la API o una respuesta sin la herramienta queda en "fallo" (sin reintento)."""
     import anthropic
 
     resultado = {"id": entrada["id"], "extraccion": None, "fallo": None, "tokens_entrada": 0, "tokens_salida": 0}
     try:
-        respuesta = cliente.messages.create(**parametros_peticion(entrada, texto))
+        respuesta = cliente.messages.create(**parametros_peticion(entrada, texto, con_ejemplos=con_ejemplos))
     except anthropic.APIError as e:
         resultado["fallo"] = f"error de la API: {type(e).__name__}: {e}"
         return resultado
@@ -164,21 +194,21 @@ def _errores_md(documentos: list[dict]) -> str:
     return "\n".join(lineas) + "\n"
 
 
-def guardar(documentos: list[dict], resumen: dict, costo: float) -> Path:
+def guardar(documentos: list[dict], resumen: dict, costo: float, extra: dict | None = None) -> Path:
     carpeta = CARPETA_RESULTADOS / datetime.now().strftime("%Y%m%d-%H%M%S")
     carpeta.mkdir(parents=True, exist_ok=True)
     extracciones = {d["respuesta"]["id"]: {"extraccion": d["extraccion"], "fallo": d["fallo"]} for d in documentos}
     (carpeta / "extracciones.json").write_text(json.dumps(extracciones, indent=2, ensure_ascii=False), encoding="utf-8")
     (carpeta / "resumen.json").write_text(
-        json.dumps(resumen | {"costo_usd": round(costo, 5), "modelo": config.ANTHROPIC_MODEL}, indent=2,
+        json.dumps(resumen | {"costo_usd": round(costo, 5), "modelo": config.ANTHROPIC_MODEL} | (extra or {}), indent=2,
                    ensure_ascii=False), encoding="utf-8")
     (carpeta / "errores.md").write_text(_errores_md(documentos), encoding="utf-8")
     return carpeta
 
 
-def confirmar_costo(documentos: list[tuple[dict, str]]) -> bool:
-    minimo, maximo = estimar_costo(documentos)
-    print(f"Modelo: {config.ANTHROPIC_MODEL} | documentos: {len(documentos)}")
+def confirmar_costo(documentos: list[tuple[dict, str]], *, con_ejemplos: bool = True) -> bool:
+    minimo, maximo = estimar_costo(documentos, con_ejemplos=con_ejemplos)
+    print(f"Modelo: {config.ANTHROPIC_MODEL} | documentos: {len(documentos)} | variante: {_variante(con_ejemplos)}")
     print(f"Costo estimado: entre {minimo:.3f} y {maximo:.3f} USD")
     try:
         return input("Llama a la API de Claude y cuesta. ¿Continuar? (s/n) ").strip().lower() == "s"
@@ -186,11 +216,36 @@ def confirmar_costo(documentos: list[tuple[dict, str]]) -> bool:
         return False
 
 
+def _variante(con_ejemplos: bool) -> str:
+    return "fechas+ejemplos" if con_ejemplos else "fechas"
+
+
+def comparaciones_de_corrida(carpeta: Path) -> dict[str, list[dict]]:
+    """{id: comparación} de una corrida guardada, recalculada con las respuestas correctas actuales."""
+    extracciones = json.loads((carpeta / "extracciones.json").read_text(encoding="utf-8"))
+    indice = {e["id"]: e for e in leer_indice()}
+    return {id_: comparar_documento(leer_respuesta(indice[id_]), x["extraccion"]) for id_, x in extracciones.items()}
+
+
+def imprimir_comparacion(comparacion: dict, carpeta: Path) -> None:
+    print(f"\nContra {carpeta.name}:")
+    print(f"  arreglados:      {', '.join(comparacion['arreglados']) or 'ninguno'}")
+    print(f"  rotos:           {', '.join(comparacion['rotos']) or 'ninguno'}")
+    for id_, campos in comparacion["siguen_fallando"].items():
+        print(f"  sigue fallando:  {id_} antes {campos['antes']} ahora {campos['ahora']}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Extracción de los documentos de prueba (usa la API: cuesta).")
     parser.add_argument("--ids", help="Solo estos documentos, separados por comas (ej. F-001,D-003)")
     parser.add_argument("--paralelo", type=int, default=PARALELO, help="Llamadas a la vez (por defecto 4)")
+    parser.add_argument("--sin-ejemplos", action="store_true", help="Sin ejemplos few-shot (paso (a) de la 4.6)")
+    parser.add_argument("--comparar-con", type=Path, help="Carpeta de una corrida anterior en registros/extraccion/")
     args = parser.parse_args(argv)
+    con_ejemplos = not args.sin_ejemplos
+    if args.comparar_con and not (args.comparar_con / "extracciones.json").is_file():
+        print(f"No hay extracciones.json en {args.comparar_con}")
+        return 2
 
     indice = leer_indice()
     if args.ids:
@@ -201,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         indice = [e for e in indice if e["id"] in pedidos]
     documentos = [(e, leer_documento(e)) for e in indice]
-    if not confirmar_costo(documentos):
+    if not confirmar_costo(documentos, con_ejemplos=con_ejemplos):
         print("Cancelado: no se llamó a la API.")
         return 1
 
@@ -209,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cliente = anthropic.Anthropic(api_key=config.requerir_api_key())
     with ThreadPoolExecutor(max_workers=max(1, args.paralelo)) as grupo:
-        extraidos = list(grupo.map(lambda par: extraer_documento(cliente, *par), documentos))
+        extraidos = list(grupo.map(lambda par: extraer_documento(cliente, *par, con_ejemplos=con_ejemplos), documentos))
 
     resultados = []
     for (entrada, _), extraido in zip(documentos, extraidos):  # El orden es el del índice
@@ -223,8 +278,23 @@ def main(argv: list[str] | None = None) -> int:
         })
     costo = sum(x["tokens_entrada"] * PRECIO_ENTRADA + x["tokens_salida"] * PRECIO_SALIDA for x in extraidos)
     resumen = resumir(resultados)
-    carpeta = guardar(resultados, resumen, costo)
+    llamadas = [x for x in extraidos if x["tokens_entrada"]]
+    extra = {
+        "variante": _variante(con_ejemplos),
+        "tokens_entrada_por_llamada": round(sum(x["tokens_entrada"] for x in llamadas) / len(llamadas)) if llamadas else 0,
+        "tokens_salida_por_llamada": round(sum(x["tokens_salida"] for x in llamadas) / len(llamadas)) if llamadas else 0,
+    }
+    comparacion = None
+    if args.comparar_con:
+        actual = {d["respuesta"]["id"]: d["comparacion"] for d in resultados}
+        comparacion = comparar_corridas(comparaciones_de_corrida(args.comparar_con), actual)
+        extra["comparacion_con"] = {"corrida": args.comparar_con.name, **comparacion}
+    carpeta = guardar(resultados, resumen, costo, extra)
+    print(f"\nVariante: {extra['variante']} | tokens por llamada: {extra['tokens_entrada_por_llamada']} de entrada, "
+          f"{extra['tokens_salida_por_llamada']} de salida")
     imprimir_resumen(resumen, costo, carpeta)
+    if comparacion:
+        imprimir_comparacion(comparacion, args.comparar_con)
     return 0
 
 
