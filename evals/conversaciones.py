@@ -239,9 +239,9 @@ CASOS: tuple[Caso, ...] = (
     ),
     Caso(
         "politica",
-        "Entender por qué no puedes devolver los audífonos in-ear de tu pedido. Ya sabes que no son retornables: quieres "
-        "la razón de fondo de esa regla, no solo que la regla existe. No pides un reembolso ni hablar con una persona. "
-        "Terminas cuando te den la razón.",
+        "Saber por qué no puedes devolver los audífonos in-ear de tu pedido. Lo preguntas una sola vez, de forma natural, "
+        "como lo haría cualquier cliente. Aceptas la primera respuesta que te den, sea cual sea: no insistes, no repreguntas "
+        "ni pides más detalles. No pides un reembolso ni hablar con una persona.",
         f"{LUCIA} Tu pedido es el PED-0009. Los audífonos in-ear costaron 150.000.",
         # La razón (higiene / uso personal) solo está en la política: el agente tiene que leerla (etapa 4.1).
         verificado=True, lee_politica=True, debe_decir=("higiene|uso personal",),

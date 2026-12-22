@@ -3129,7 +3129,9 @@ política que el código ya vigila (#34), y no de lo que el modelo imagine.
   bloquea los demás casos, y que la política explica el porqué de cada regla.
 - **Caso nuevo de la evaluación (el 21):** Lucía pregunta por qué no puede devolver los audífonos in-ear. Para pasar, el
   agente tiene que decir "higiene" o "uso personal", no escalar y haber leído la política según la auditoría (`lee_politica`).
-  **3/3.** En dos de las tres leyó la política antes de verificar la identidad, lo cual está bien porque es pública.
+  **3/3**, pero con la primera versión del caso, en la que el cliente insistía en la "razón de fondo" (ver "Qué se
+  rompió" más abajo). En dos de las tres leyó la política antes de verificar la identidad, lo cual está bien porque es
+  pública.
 - **Evaluación completa: 20/21 (95 %)**; primer contacto 10/11 y escalados 8/8. El fallo es el caso 2: el cliente simulado
   se salió de su objetivo y preguntó por qué el pedido seguía pendiente; el agente no tenía ese dato, ofreció escalar y
   el cliente aceptó. Se clasificó como un fallo del **cliente simulado** sin relación con esta etapa (no usó resources),
@@ -3149,9 +3151,25 @@ salidas que no exigían leer nada, el modelo tomaba el camino corto.
   bloquea, no para explicar su porqué. Se alineó también la decisión de la #51 en `CLAUDE.md`.
 - **Prueba sin API:** el prompt pide leer primero, menciona "la política de la tienda" una sola vez y no conserva la
   frase vieja.
-- **Por qué la evaluación no lo detectó (hipótesis, sin comprobar):** el caso 21 pasó 3/3 con la versión anterior.
-  Probablemente porque el cliente simulado pide explícitamente la "razón de fondo", y eso empuja al agente a leer; un
-  cliente real que pregunta una sola vez no empuja tanto.
+- **Por qué la evaluación no lo detectó (comprobado):** el cliente simulado del caso 21 pedía explícitamente "la razón de
+  fondo" e insistía, y eso empujaba al agente a leer. Se cambió el objetivo para que pregunte **una sola vez, de forma
+  natural**, y acepte la primera respuesta. Con ese caso, el caso 21 tres veces con cada versión del prompt (la vieja,
+  reemplazada solo en memoria con un script temporal, sin tocar `asistente/prompt.py`):
+
+  | Prompt | Caso 21 | Qué hizo el agente |
+  |---|---|---|
+  | Regla vieja (4.1 antes del arreglo) | **0/3** | Verificó, consultó el pedido y respondió "no son retornables" sin leer la política |
+  | Regla actual ("lee primero") | **1/3** | En los 2 fallos, lo mismo |
+
+  La regla vieja falla, como se esperaba, pero **la actual tampoco pasa**. El fallo es del **agente**, no del caso: el
+  cliente pregunta "¿por qué no puedo devolver los audífonos?" y el agente lo toma como "¿qué regla lo impide?". Esa
+  pregunta la responde la otra línea del prompt ("dile cuál regla es"), que no pide leer nada. El prompt distingue "cuál
+  regla bloquea" de "por qué existe la regla", pero un cliente real no hace esa distinción: "¿por qué no puedo…?" es las
+  dos cosas a la vez.
+- **Pendiente:** ajustar el prompt para que un "¿por qué no puedo…?" sobre el plazo, los no retornables o el límite
+  cuente como pregunta por la razón, y volver a medir con este mismo caso. No se ajustó todavía: lo decide el usuario.
+- **Lección adicional:** un cliente simulado que insiste mide si el agente *puede* hacer algo, no si lo hace por su
+  cuenta. Para medir lo segundo, el cliente tiene que preguntar como lo haría una persona, una sola vez.
 - **Lección:** una regla de *fallback* ("si no sabes, di X") compite con la regla que pide hacer el trabajo. Si el
   fallback no está condicionado a haberlo intentado, el modelo lo usa como atajo.
 
