@@ -170,7 +170,7 @@ def crear_opciones(
         # Prompt propio (una sola fuente con el chat); nada del prompt de Claude Code.
         # snapshot=False: por defecto, una conversación reanudada seguiría con el prompt que grabó al empezar, con las
         # reglas viejas y la "Fecha de hoy" de ese día (bitácora #50).
-        system_prompt={"type": "custom", "prompt": prompt_sistema(), "snapshot": False},
+        system_prompt={"type": "custom", "prompt": prompt_sistema(lee_politica=True), "snapshot": False},
         model=config.ANTHROPIC_MODEL,
         effort="low",  # Como el chat: consultas simples, más rápido y barato
         max_turns=MAX_TURNOS,

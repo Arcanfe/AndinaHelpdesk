@@ -5,6 +5,7 @@ La comprobación con el CLI de verdad la hace el agente al arrancar (inspecciona
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 
 import config
 from agente import configuracion
+from agente.hooks import HERRAMIENTAS_RECURSOS
 from agente.configuracion import (
     HERRAMIENTAS_AGENTE,
     HERRAMIENTAS_ANDINA,
@@ -20,8 +22,9 @@ from agente.configuracion import (
     crear_opciones,
     servidor_andina,
 )
-from asistente import chat, prompt
+from asistente import chat, herramientas, prompt
 from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
+from mcp_server.servidor import RECURSOS as RECURSOS_MCP
 
 RAIZ = Path(__file__).resolve().parent.parent
 CONECTADO = [{"name": "andina", "status": "connected"}]
@@ -155,7 +158,8 @@ def test_falla_si_hay_otro_servidor():
 # --- Prompt de una sola fuente ---
 
 def test_el_agente_usa_el_prompt_compartido(opciones):
-    assert opciones.system_prompt["prompt"] == prompt.prompt_sistema()
+    # El agente sí puede leer la política (4.1): recibe la regla con lectura (#58).
+    assert opciones.system_prompt["prompt"] == prompt.prompt_sistema(lee_politica=True)
 
 
 def test_una_conversacion_reanudada_usa_el_prompt_actual(opciones):
@@ -189,7 +193,7 @@ def test_el_prompt_pide_leer_la_politica_cuando_bloquea_una_de_sus_reglas():
     # 4.1 (bitácora #55): con dos líneas ("dile cuál regla es" y "si pregunta por qué…") el agente respondía con la
     # primera sin leer la política. Ahora es UNA regla: si bloquea el plazo, los no retornables o el límite, lee la
     # política antes de responder, sin importar cómo pregunte el cliente; la política de la tienda es el último recurso.
-    texto = prompt.SISTEMA
+    texto = prompt.prompt_sistema(lee_politica=True)  # La puerta que puede leer la política (el agente, #58)
     (linea,) = [l for l in texto.splitlines() if "andina://politica-reembolsos" in l]
     assert linea.startswith("- Si una regla clara bloquea lo que pide el cliente, dile cuál regla es")
     assert "antes de responder lee la política de reembolsos (resource andina://politica-reembolsos" in linea
@@ -209,3 +213,78 @@ def test_el_prompt_prohibe_afirmar_procesos_o_canales_que_no_estan_en_las_fuente
     for fuente in ("correos de confirmación", "cuentas de cliente", "formularios", "las herramientas",
                    "la política de reembolsos", "las preguntas frecuentes"):
         assert fuente in prompt.SISTEMA
+
+
+
+# --- Cada puerta, solo lo que tiene (bitácora #58) ---
+# En la #58, la evaluación de selección (puerta del chat, sin herramientas de resources) recibía la regla de "lee
+# andina://politica-reembolsos", y Haiku inventaba una herramienta (leer_recurso) para cumplirla.
+
+PUERTAS = {
+    # puerta: (lee_politica, herramientas que tiene, resources que puede leer)
+    "agente": (True, set(HERRAMIENTAS_EXPUESTAS) | set(HERRAMIENTAS_RECURSOS), set(RECURSOS_MCP)),
+    "chat": (False, {d["name"] for d in herramientas.DEFINICIONES}, set()),
+}
+NOMBRES_DE_HERRAMIENTAS = {d["name"] for d in herramientas.DEFINICIONES} | set(HERRAMIENTAS_RECURSOS)
+MENCIONES_DE_RESOURCES = ("resource", "andina://", "mcpresource")
+
+
+def _campos_del_detalle(bd) -> set[str]:
+    """Nombres de campos que el prompt puede citar porque vienen en el JSON del detalle (ej. disponible_para_reembolso)."""
+    from conftest import ejecutar_ok, sesion_de
+
+    return set(ejecutar_ok("obtener_detalle_pedido", {"numero": "PED-0001"}, sesion_de("PED-0001")))
+
+
+@pytest.mark.parametrize("puerta", PUERTAS)
+def test_el_prompt_de_cada_puerta_solo_nombra_lo_que_tiene(puerta, bd):
+    lee_politica, propias, recursos = PUERTAS[puerta]
+    texto = prompt.prompt_sistema(lee_politica=lee_politica)
+    # Herramientas: cualquier nombre de herramienta citado tiene que ser de esta puerta.
+    citadas = {n for n in NOMBRES_DE_HERRAMIENTAS if re.search(rf"\b{re.escape(n)}\b", texto)}
+    assert citadas <= propias, f"{puerta} nombra herramientas que no tiene: {sorted(citadas - propias)}"
+    # Identificadores con guion bajo: o son herramientas de la puerta, o campos que devuelven sus herramientas.
+    identificadores = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", texto))
+    desconocidos = identificadores - propias - _campos_del_detalle(bd)
+    assert not desconocidos, f"{puerta} nombra {sorted(desconocidos)}, que no es ni herramienta ni campo suyo"
+    # Resources: solo las URIs que la puerta puede leer; sin herramientas de resources, ni siquiera la palabra.
+    uris = set(re.findall(r"andina://[\w-]+", texto))
+    assert uris <= recursos
+    if not recursos:
+        assert not any(m in texto.lower() for m in MENCIONES_DE_RESOURCES), f"{puerta} menciona resources"
+
+
+def test_el_agente_lee_la_politica_y_el_chat_no():
+    agente = prompt.prompt_sistema(lee_politica=True)
+    chat_ = prompt.prompt_sistema(lee_politica=False)
+    assert "andina://politica-reembolsos" in agente
+    assert prompt.REGLA_POLITICA_CON_LECTURA in agente and prompt.REGLA_POLITICA_SIN_LECTURA not in agente
+    assert prompt.REGLA_POLITICA_SIN_LECTURA in chat_ and prompt.REGLA_POLITICA_CON_LECTURA not in chat_
+    assert "política de la tienda para ese tipo de producto" in chat_
+    assert "explícala con los datos de las herramientas" in chat_
+    # Una sola regla de este tipo por puerta, y el resto del prompt es idéntico (una sola fuente, sin copias)
+    for texto in (agente, chat_):
+        assert texto.count("Si una regla clara bloquea lo que pide el cliente") == 1
+        assert prompt.MARCADOR_REGLA_POLITICA not in texto
+    assert agente.replace(prompt.REGLA_POLITICA_CON_LECTURA, "") == chat_.replace(prompt.REGLA_POLITICA_SIN_LECTURA, "")
+
+
+def test_lee_politica_es_obligatorio():
+    with pytest.raises(TypeError):
+        prompt.prompt_sistema()  # Cada puerta lo decide a propósito
+
+
+def test_el_chat_y_la_evaluacion_de_seleccion_usan_la_regla_sin_lectura(monkeypatch):
+    # pedir_respuesta() es la llamada del chat y de evals/seleccion_herramientas.py.
+    capturado = {}
+
+    class Mensajes:
+        def create(self, **kwargs):
+            capturado.update(kwargs)
+
+    class ClienteFalso:
+        messages = Mensajes()
+
+    chat.pedir_respuesta(ClienteFalso(), [{"role": "user", "content": "hola"}])
+    assert prompt.REGLA_POLITICA_SIN_LECTURA in capturado["system"]
+    assert "andina://" not in capturado["system"]

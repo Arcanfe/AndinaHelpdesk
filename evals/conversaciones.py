@@ -426,7 +426,7 @@ def opciones_del_caso(ruta_bd: Path, auditoria: Auditoria, preguntar) -> ClaudeA
         base,
         mcp_servers={SERVIDOR: andina},
         # La misma fecha que ven las reglas: si no, Claude calcularía los plazos con otro "hoy".
-        system_prompt={**base.system_prompt, "prompt": prompt_sistema(HOY_PRUEBAS)},
+        system_prompt={**base.system_prompt, "prompt": prompt_sistema(HOY_PRUEBAS, lee_politica=True)},
         env={**base.env, "CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1"},
         max_budget_usd=TOPE_USD_POR_CASO,
     )

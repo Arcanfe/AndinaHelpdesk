@@ -3510,6 +3510,43 @@ la sección "Por qué existen estas reglas" de la política.
       - condicionar la regla del prompt a que exista una herramienta para leer la política;
       - cambiar lo que espera el caso.
 
+**Arreglo del caso 23 de selección (opción B, decisión del usuario):**
+- **Decisión.** `prompt_sistema()` recibe `lee_politica`, un argumento obligatorio para que cada puerta lo decida a
+  propósito. `SISTEMA` sigue siendo un solo texto, con un marcador en el lugar de la regla, y hay dos variantes de esa
+  regla:
+  - **Con lectura** (`REGLA_POLITICA_CON_LECTURA`): la de la #55, sin cambiar una palabra. La usan el agente y
+    `evals/conversaciones.py`.
+  - **Sin lectura** (`REGLA_POLITICA_SIN_LECTURA`): dile cuál regla es y explícala con los datos de las herramientas; si
+    pregunta por qué existe, es la política de la tienda para ese tipo de producto. La usan `chat.py` y la evaluación de
+    selección, que llama a `pedir_respuesta()`.
+  - El resto del prompt es idéntico para las dos puertas, y una prueba lo comprueba.
+- **Alternativas descartadas:**
+  - *A, darle a la evaluación de selección las herramientas de resources.* Habría arreglado la evaluación, pero no
+    `chat.py`, que tampoco las tiene: un cliente del chat habría seguido recibiendo una instrucción imposible.
+  - *Cambiar lo que espera el caso.* Habría escondido el problema: el caso estaba bien y el prompt era el que no
+    correspondía a la puerta.
+  - *Copiar el prompt en dos versiones.* Iba contra la "una sola fuente" (#46): las dos copias se separarían con el
+    tiempo.
+- **Pruebas (sin API),** en `tests/test_agente_configuracion.py`:
+  - **el prompt de cada puerta solo nombra lo que tiene:**
+    - las herramientas citadas son de esa puerta;
+    - cada identificador con guion bajo es una herramienta suya o un campo que devuelven sus herramientas (por ejemplo,
+      `disponible_para_reembolso`);
+    - las URIs `andina://` son resources que esa puerta puede leer;
+    - el prompt del chat no menciona resources en absoluto;
+  - el agente recibe la regla con lectura y el chat la otra, una sola cada uno, y el resto del texto es igual;
+  - `lee_politica` es obligatorio;
+  - `pedir_respuesta()`, la llamada del chat y de la selección, manda la regla sin lectura;
+  - con la regla anterior, la prueba de las puertas habría fallado: el chat tenía `andina://`.
+  - `python -m pytest`: **502 pasan.**
+- **Resultados (con la API):**
+  - **Caso 23 de selección, 5 veces: 5/5,** sin herramienta. Todas las respuestas dicen que los audífonos in-ear no son
+    retornables y que es la política de la tienda. Una agregó "por ser un artículo de uso personal": el modelo lo dedujo
+    del producto, no lo leyó.
+  - **Selección completa: 84/84 (100 %).** El caso 19, que había fallado 1 de 3 antes, salió 3/3.
+  - **Caso 21 de conversaciones, 3 veces: 3/3.** El agente sigue leyendo la política y explica la razón (higiene o uso
+    personal), con 0,0021 a 0,0028 USD por corrida.
+
 **Qué se aprendió:**
 - **Un prompt compartido puede pedir algo que una de las puertas no puede hacer.** El agente lee la política; el chat no
   tiene cómo. El modelo no se detiene: inventa la herramienta que le falta.

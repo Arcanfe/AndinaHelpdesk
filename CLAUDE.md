@@ -282,6 +282,11 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   pide leerla cuando el plazo, los no retornables o el límite sin supervisor bloquean lo que pide el cliente (o si pide
   detalles de la política), no en cada conversación.
 - Prompt: **una sola fuente**, `asistente/prompt.py`, para el chat y el agente.
+- Prompt (bitácora #58): `prompt_sistema(lee_politica=...)` es obligatorio. Solo la puerta con herramientas para leer
+  resources (el agente, también en `evals/conversaciones.py`) recibe la regla de leer `andina://politica-reembolsos`.
+  El chat (y `evals/seleccion_herramientas.py`, que usa su llamada) recibe otra: explica la regla con los datos de las
+  herramientas y, si preguntan por qué, dice que es la política de la tienda para ese tipo de producto. El prompt de cada
+  puerta solo nombra herramientas, resources o campos que esa puerta tiene (lo revisa `test_agente_configuracion.py`).
 - Identidad: se verifica con **email + número de uno de sus pedidos**; nunca solo con el nombre (hay homónimos).
 - Escalado (3.5, bitácora #49): `escalar_a_humano(categoria, resumen, intentado, sugerencia, numero?, contacto?)`
   registra un ticket `escalado` y devuelve su número (`TCK-0004`). Categorías: `solicitud_cliente`, `supera_autoridad`,

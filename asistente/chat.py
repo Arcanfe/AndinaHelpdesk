@@ -25,7 +25,7 @@ def pedir_respuesta(cliente: anthropic.Anthropic, mensajes: list[dict[str, Any]]
     return cliente.messages.create(
         model=config.ANTHROPIC_MODEL,
         max_tokens=16000,
-        system=prompt_sistema(),
+        system=prompt_sistema(lee_politica=False),  # El chat no tiene herramientas de resources (#58)
         tools=herramientas.DEFINICIONES,
         output_config={"effort": "low"},
         messages=mensajes,
