@@ -9,15 +9,17 @@ tests/test_extraccion.py.
 Una llamada por documento, con la herramienta de su tipo forzada (tool_choice) y strict: Claude siempre devuelve una
 entrada que cumple el schema, así que lo que se mide es la lectura. Desde la 4.6 (#63), las instrucciones fijan el orden
 día/mes/año y, por defecto, cada llamada lleva ejemplos few-shot de su tipo (extraccion/ejemplos.py); --sin-ejemplos
-los quita. Sin validación ni reintentos (4.7) y sin batches (4.8). Los resultados van a
-registros/extraccion/<fecha-hora>/ (fuera de git); --comparar-con compara documento por documento con otra corrida.
+los quita. Desde la 4.7 (#65), lo extraído se valida en código (extraccion/validar.py); si hay fallas, se le devuelven
+al modelo en un tool_result con is_error y se reintenta UNA vez. Cada documento termina en valido,
+corregido_en_reintento o revision_humana. Sin batches (4.8). Los resultados van a registros/extraccion/<fecha-hora>/
+(fuera de git); --comparar-con compara documento por documento con otra corrida.
 """
 
 import argparse
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import config
@@ -26,6 +28,7 @@ from .comparar import ACIERTO, casos_dificiles, comparar_corridas, comparar_docu
 from .ejemplos import ejemplos_del_tipo
 from .generar_documentos import ARCHIVO_INDICE, DESTINO
 from .schemas import HERRAMIENTAS_POR_TIPO
+from .validar import validar
 
 RAIZ = Path(__file__).resolve().parent.parent
 CARPETA_RESULTADOS = RAIZ / "registros" / "extraccion"
@@ -35,6 +38,13 @@ PRECIO_ENTRADA, PRECIO_SALIDA = 0.10 / 1e6, 0.50 / 1e6  # Haiku 5.5, USD por tok
 CARACTERES_POR_TOKEN = 3.5
 TOKENS_FIJOS_POR_LLAMADA = 350  # Lo que la API agrega por usar herramientas
 SALIDA_ESTIMADA = (400, 900)  # Tokens de salida por documento, mínimo y máximo
+MAX_REINTENTOS = 1  # Un documento que sigue fallando después va a revisión humana: no se reintenta sin fin
+# "Hoy" de la evaluación: el día en que se "recibieron" los documentos de prueba (fijo, como sus fechas). La última
+# solicitud de los documentos es del 2026-12-17. La app pasaría la fecha real.
+FECHA_RECEPCION = date(2026, 12, 20)
+
+VALIDO, CORREGIDO, REVISION = "valido", "corregido_en_reintento", "revision_humana"
+ESTADOS = (VALIDO, CORREGIDO, REVISION)
 
 INSTRUCCIONES = """\
 Extraes datos de documentos de una tienda en Colombia (facturas de proveedores y solicitudes de devolución de clientes)
@@ -105,7 +115,9 @@ def parametros_peticion(entrada: dict, texto: str, *, con_ejemplos: bool = True)
 def estimar_costo(documentos: list[tuple[dict, str]], *, con_ejemplos: bool = True) -> tuple[float, float]:
     """(mínimo, máximo) en USD, estimado sin llamar a la API: caracteres / 3,5 por token, más la salida esperada.
 
-    Cuenta todos los mensajes: los ejemplos se pagan como entrada en cada llamada.
+    Cuenta todos los mensajes: los ejemplos se pagan como entrada en cada llamada. El mínimo supone que ningún documento
+    se reintenta; el máximo, que todos se reintentan una vez (el reintento reenvía la conversación, más la primera
+    respuesta y las fallas).
     """
     entrada = 0.0
     for indice, texto in documentos:
@@ -113,30 +125,133 @@ def estimar_costo(documentos: list[tuple[dict, str]], *, con_ejemplos: bool = Tr
         caracteres = (len(p["system"]) + len(json.dumps(p["tools"], ensure_ascii=False))
                       + len(json.dumps(p["messages"], ensure_ascii=False)))
         entrada += caracteres / CARACTERES_POR_TOKEN + TOKENS_FIJOS_POR_LLAMADA
-    minimo = entrada * PRECIO_ENTRADA + len(documentos) * SALIDA_ESTIMADA[0] * PRECIO_SALIDA
-    maximo = entrada * PRECIO_ENTRADA + len(documentos) * SALIDA_ESTIMADA[1] * PRECIO_SALIDA
+    n = len(documentos)
+    minimo = entrada * PRECIO_ENTRADA + n * SALIDA_ESTIMADA[0] * PRECIO_SALIDA
+    reintentos = (entrada + n * (SALIDA_ESTIMADA[1] + 150)) * PRECIO_ENTRADA + n * SALIDA_ESTIMADA[1] * PRECIO_SALIDA
+    maximo = entrada * PRECIO_ENTRADA + n * SALIDA_ESTIMADA[1] * PRECIO_SALIDA + reintentos
     return minimo, maximo
 
 
-def extraer_documento(cliente, entrada: dict, texto: str, *, con_ejemplos: bool = True) -> dict:
-    """Una llamada. Nunca lanza: un fallo de la API o una respuesta sin la herramienta queda en "fallo" (sin reintento)."""
+def mensajes_reintento(bloque: dict, fallas: list[str]) -> list[dict]:
+    """Lo que se agrega a la conversación para reintentar: la llamada del modelo y su resultado con is_error.
+
+    El mensaje dice qué falló, con los números, y pide releer el documento. Si el documento realmente dice esos valores,
+    se mantienen: la validación detecta incoherencias, pero no sabe si el error es de lectura o del documento.
+    """
+    lista = "\n".join(f"- {f}" for f in fallas)
+    return [
+        {"role": "assistant", "content": [
+            {"type": "tool_use", "id": bloque["id"], "name": bloque["name"], "input": bloque["input"]}
+        ]},
+        {"role": "user", "content": [{
+            "type": "tool_result",
+            "tool_use_id": bloque["id"],
+            "is_error": True,
+            "content": (
+                f"La validación encontró estas incoherencias en los datos registrados:\n{lista}\n\n"
+                f"Relee el documento y vuelve a llamar {bloque['name']} con todos los campos. Si leíste mal algún "
+                "valor, corrígelo. Si el documento realmente dice esos valores, mantenlos tal como están escritos: "
+                "no los cambies para que las cuentas cuadren."
+            ),
+        }]},
+    ]
+
+
+def _llamar(cliente, parametros: dict, nombre: str) -> dict:
+    """Una llamada. Nunca lanza: un fallo de la API o una respuesta sin la herramienta queda en "fallo"."""
     import anthropic
 
-    resultado = {"id": entrada["id"], "extraccion": None, "fallo": None, "tokens_entrada": 0, "tokens_salida": 0}
+    resultado = {"bloque": None, "fallo": None, "tokens_entrada": 0, "tokens_salida": 0}
     try:
-        respuesta = cliente.messages.create(**parametros_peticion(entrada, texto, con_ejemplos=con_ejemplos))
+        respuesta = cliente.messages.create(**parametros)
     except anthropic.APIError as e:
         resultado["fallo"] = f"error de la API: {type(e).__name__}: {e}"
         return resultado
     resultado["tokens_entrada"] = respuesta.usage.input_tokens
     resultado["tokens_salida"] = respuesta.usage.output_tokens
-    nombre = HERRAMIENTAS_POR_TIPO[entrada["tipo"]]["name"]
     bloque = next((b for b in respuesta.content if b.type == "tool_use" and b.name == nombre), None)
     if respuesta.stop_reason != "tool_use" or bloque is None:
         resultado["fallo"] = f"sin llamada a {nombre} (stop_reason={respuesta.stop_reason})"
         return resultado
-    resultado["extraccion"] = bloque.input
+    resultado["bloque"] = {"id": bloque.id, "name": bloque.name, "input": bloque.input}
     return resultado
+
+
+def extraer_documento(cliente, entrada: dict, texto: str, *, hoy: date, con_ejemplos: bool = True) -> dict:
+    """Extrae, valida y, si hay fallas, reintenta como máximo MAX_REINTENTOS veces. Nunca lanza.
+
+    Estado final: valido (sin fallas al primer intento), corregido_en_reintento (el reintento ya no tiene fallas) o
+    revision_humana (siguen las fallas, o una llamada falló). Una llamada que falla (API o sin herramienta) no se
+    reintenta aquí: es un error de transporte, no de significado.
+    """
+    nombre = HERRAMIENTAS_POR_TIPO[entrada["tipo"]]["name"]
+    parametros = parametros_peticion(entrada, texto, con_ejemplos=con_ejemplos)
+    resultado = {"id": entrada["id"], "extraccion": None, "primer_intento": None, "fallo": None, "estado": REVISION,
+                 "fallas_iniciales": [], "fallas_finales": [], "llamadas": 0,
+                 "tokens_entrada": 0, "tokens_salida": 0, "tokens_entrada_reintento": 0, "tokens_salida_reintento": 0}
+
+    llamada = _llamar(cliente, parametros, nombre)
+    resultado["llamadas"] = 1
+    resultado["tokens_entrada"], resultado["tokens_salida"] = llamada["tokens_entrada"], llamada["tokens_salida"]
+    if llamada["fallo"]:
+        resultado["fallo"] = llamada["fallo"]
+        resultado["fallas_finales"] = [f"La llamada falló: {llamada['fallo']}"]
+        return resultado
+    bloque = llamada["bloque"]
+    resultado["primer_intento"] = resultado["extraccion"] = bloque["input"]
+    fallas = validar(entrada["tipo"], bloque["input"], hoy=hoy)
+    resultado["fallas_iniciales"] = resultado["fallas_finales"] = fallas
+    if not fallas:
+        resultado["estado"] = VALIDO
+        return resultado
+
+    for _ in range(MAX_REINTENTOS):
+        parametros = {**parametros, "messages": [*parametros["messages"], *mensajes_reintento(bloque, fallas)]}
+        llamada = _llamar(cliente, parametros, nombre)
+        resultado["llamadas"] += 1
+        resultado["tokens_entrada_reintento"] += llamada["tokens_entrada"]
+        resultado["tokens_salida_reintento"] += llamada["tokens_salida"]
+        if llamada["fallo"]:  # Queda el primer intento, con sus fallas, para revisión
+            resultado["fallas_finales"] = [*fallas, f"El reintento no se pudo hacer: {llamada['fallo']}"]
+            return resultado
+        bloque = llamada["bloque"]
+        resultado["extraccion"] = bloque["input"]
+        fallas = validar(entrada["tipo"], bloque["input"], hoy=hoy)
+        resultado["fallas_finales"] = fallas
+        if not fallas:
+            resultado["estado"] = CORREGIDO
+            return resultado
+    return resultado  # Sigue con fallas: revision_humana, sin más reintentos
+
+
+def costo_de(extraido: dict, *, solo_reintento: bool = False) -> float:
+    entrada = extraido["tokens_entrada_reintento"] + (0 if solo_reintento else extraido["tokens_entrada"])
+    salida = extraido["tokens_salida_reintento"] + (0 if solo_reintento else extraido["tokens_salida"])
+    return entrada * PRECIO_ENTRADA + salida * PRECIO_SALIDA
+
+
+def resumir_validacion(resultados: list[dict], extraidos: list[dict]) -> dict:
+    """Qué hizo la validación en una corrida: estados, qué activó el reintento, qué arregló y qué empeoró.
+
+    "Arregló" y "empeoró" comparan el primer intento con la extracción final, campo por campo, contra la respuesta
+    correcta (comparar_corridas): así se ve si el reintento ayudó, no solo si la validación quedó contenta.
+    """
+    primeros = {r["respuesta"]["id"]: comparar_documento(r["respuesta"], x["primer_intento"])
+                for r, x in zip(resultados, extraidos)}
+    finales = {r["respuesta"]["id"]: r["comparacion"] for r in resultados}
+    cambios = comparar_corridas(primeros, finales)
+    precision_primer_intento = resumir([{**r, "comparacion": primeros[r["respuesta"]["id"]]} for r in resultados])
+    return {
+        "estados": {e: [x["id"] for x in extraidos if x["estado"] == e] for e in ESTADOS},
+        "activaron_validacion": [x["id"] for x in extraidos if x["fallas_iniciales"]],
+        "fallas_iniciales": {x["id"]: x["fallas_iniciales"] for x in extraidos if x["fallas_iniciales"]},
+        "fallas_finales": {x["id"]: x["fallas_finales"] for x in extraidos if x["estado"] == REVISION},
+        "precision_primer_intento": precision_primer_intento["precision_total"],
+        "reintento_arreglo": cambios["cambios_por_campo"]["a_acierto"],
+        "reintento_empeoro": cambios["cambios_por_campo"]["a_error"],
+        "costo_reintentos_usd": round(sum(costo_de(x, solo_reintento=True) for x in extraidos), 5),
+        "tokens_entrada_reintento": sum(x["tokens_entrada_reintento"] for x in extraidos),
+    }
 
 
 # --- Reporte --------------------------------------------------------------------------------------------------------
@@ -176,6 +291,22 @@ def imprimir_resumen(resumen: dict, costo: float, carpeta: Path) -> None:
     print(f"Resultados: {carpeta}")
 
 
+def imprimir_validacion(v: dict, resumen: dict) -> None:
+    print("\nValidación (4.7):")
+    for estado, ids in v["estados"].items():
+        print(f"  {estado:<24} {len(ids):>2}  {', '.join(ids) if estado != VALIDO else ''}")
+    print(f"  activaron la validación: {', '.join(v['activaron_validacion']) or 'ninguno'}")
+    print(f"  precisión: primer intento {v['precision_primer_intento'] * 100:.1f} % → final "
+          f"{resumen['precision_total'] * 100:.1f} %")
+    print(f"  el reintento arregló: {', '.join(v['reintento_arreglo']) or 'nada'}")
+    print(f"  el reintento empeoró: {', '.join(v['reintento_empeoro']) or 'nada'}")
+    for id_, fallas in v["fallas_finales"].items():
+        for f in fallas:
+            print(f"  revisión {id_}: {f}")
+    print(f"  costo de los reintentos: {v['costo_reintentos_usd']:.4f} USD ({v['tokens_entrada_reintento']} tokens de "
+          f"entrada)")
+
+
 def _errores_md(documentos: list[dict]) -> str:
     lineas = ["# Errores de la extracción", "",
               "| Documento | Tipo | Formato | Caso difícil | Campo | Esperado | Extraído | Clase |",
@@ -194,10 +325,15 @@ def _errores_md(documentos: list[dict]) -> str:
     return "\n".join(lineas) + "\n"
 
 
+_GUARDADOS_DE_VALIDACION = ("primer_intento", "estado", "fallas_iniciales", "fallas_finales", "llamadas")
+
+
 def guardar(documentos: list[dict], resumen: dict, costo: float, extra: dict | None = None) -> Path:
     carpeta = CARPETA_RESULTADOS / datetime.now().strftime("%Y%m%d-%H%M%S")
     carpeta.mkdir(parents=True, exist_ok=True)
-    extracciones = {d["respuesta"]["id"]: {"extraccion": d["extraccion"], "fallo": d["fallo"]} for d in documentos}
+    extracciones = {d["respuesta"]["id"]: {"extraccion": d["extraccion"], "fallo": d["fallo"],
+                                           **{k: d[k] for k in _GUARDADOS_DE_VALIDACION if k in d}}
+                    for d in documentos}
     (carpeta / "extracciones.json").write_text(json.dumps(extracciones, indent=2, ensure_ascii=False), encoding="utf-8")
     (carpeta / "resumen.json").write_text(
         json.dumps(resumen | {"costo_usd": round(costo, 5), "modelo": config.ANTHROPIC_MODEL} | (extra or {}), indent=2,
@@ -264,7 +400,8 @@ def main(argv: list[str] | None = None) -> int:
 
     cliente = anthropic.Anthropic(api_key=config.requerir_api_key())
     with ThreadPoolExecutor(max_workers=max(1, args.paralelo)) as grupo:
-        extraidos = list(grupo.map(lambda par: extraer_documento(cliente, *par, con_ejemplos=con_ejemplos), documentos))
+        extraidos = list(grupo.map(
+            lambda par: extraer_documento(cliente, *par, hoy=FECHA_RECEPCION, con_ejemplos=con_ejemplos), documentos))
 
     resultados = []
     for (entrada, _), extraido in zip(documentos, extraidos):  # El orden es el del índice
@@ -275,14 +412,17 @@ def main(argv: list[str] | None = None) -> int:
             "fallo": extraido["fallo"],
             "comparacion": comparar_documento(respuesta, extraido["extraccion"]),
             "casos": casos_dificiles(respuesta, extraido["extraccion"]),
+            **{k: extraido[k] for k in _GUARDADOS_DE_VALIDACION},
         })
-    costo = sum(x["tokens_entrada"] * PRECIO_ENTRADA + x["tokens_salida"] * PRECIO_SALIDA for x in extraidos)
+    costo = sum(costo_de(x) for x in extraidos)
     resumen = resumir(resultados)
+    validacion = resumir_validacion(resultados, extraidos)
     llamadas = [x for x in extraidos if x["tokens_entrada"]]
     extra = {
         "variante": _variante(con_ejemplos),
         "tokens_entrada_por_llamada": round(sum(x["tokens_entrada"] for x in llamadas) / len(llamadas)) if llamadas else 0,
         "tokens_salida_por_llamada": round(sum(x["tokens_salida"] for x in llamadas) / len(llamadas)) if llamadas else 0,
+        "validacion": validacion,
     }
     comparacion = None
     if args.comparar_con:
@@ -293,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nVariante: {extra['variante']} | tokens por llamada: {extra['tokens_entrada_por_llamada']} de entrada, "
           f"{extra['tokens_salida_por_llamada']} de salida")
     imprimir_resumen(resumen, costo, carpeta)
+    imprimir_validacion(validacion, resumen)
     if comparacion:
         imprimir_comparacion(comparacion, args.comparar_con)
     return 0

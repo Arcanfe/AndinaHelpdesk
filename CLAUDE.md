@@ -36,9 +36,12 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   generador, regenerarlos y subirlos (si no, falla `tests/test_documentos_extraccion.py`).
 - Extracción de los documentos de prueba (4.5): `python -m extraccion.extraer [--ids F-001,D-003] [--paralelo N]
   [--sin-ejemplos] [--comparar-con registros/extraccion/<fecha-hora>]`.
-  ⚠️ **Llama a la API de Claude y cuesta** (unos 0,023 USD los 50 con Haiku y ejemplos; 0,020 sin ellos): muestra el costo
-  estimado y pide confirmación (`s`). Por defecto lleva los ejemplos few-shot (4.6); `--sin-ejemplos` los quita.
-  `--comparar-con` dice, documento por documento, qué se arregló y qué se rompió respecto a otra corrida. Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y
+  ⚠️ **Llama a la API de Claude y cuesta** (unos 0,025 USD los 50 con Haiku, ejemplos y reintentos): muestra el costo
+  estimado (sin reintentos / con un reintento en todos) y pide confirmación (`s`). Por defecto lleva los ejemplos
+  few-shot (4.6); `--sin-ejemplos` los quita. Valida lo extraído y reintenta una vez si hay fallas (4.7).
+  `--comparar-con` dice, documento por documento, qué se arregló y qué se rompió respecto a otra corrida.
+- Frecuencia de fallos entre series de corridas (4.7): `python -m extraccion.frecuencias --antes A,B,C --despues X,Y,Z`
+  (carpetas de `registros/extraccion/`). Sin API: lee corridas guardadas. Compara cada campo con la respuesta correcta y guarda `extracciones.json`, `resumen.json` y
   `errores.md` en `registros/extraccion/<fecha-hora>/` (fuera de git). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
@@ -116,6 +119,8 @@ tests/
   test_arranque.py         # Fallar rápido: esquema viejo (tabla o columna que falta) y sin llave detienen el MCP y el agente
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, un ticket por caso, esquema
   test_documentos_extraccion.py # Documentos de la 4.4: deterministas, iguales a git, mezcla esperada, exactos por construcción, nada real
+  test_validar.py          # 4.7 sin API: cada comprobación (pasa y falla), mensajes, las 50 respuestas, reintento con cliente falso
+                           # (máximo 1, estados, llamada que falla), conversación del reintento y frecuencias
   test_extraccion.py       # 4.5 y 4.6 sin API: comparador, casos difíciles, schemas ≡ respuestas, petición, costo; ejemplos que no
                            # son documentos de prueba, su estructura en la petición, criterio de fechas y comparar_corridas
 pytest.ini        # testpaths = tests, pythonpath = .
@@ -127,7 +132,10 @@ extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   schemas.py      # registrar_factura y registrar_devolucion: input_schema estrictos con los campos de la respuesta (null explícito)
   comparar.py     # Puro: compara campo por campo (acierto/error/inventado/omitido), casos difíciles, resumen por grupo
                   # y comparar_corridas() (arreglados / rotos / siguen fallando, por documento)
-  extraer.py      # Una llamada por documento con la herramienta forzada; costo estimado + confirmación. Usa la API (cuesta)
+  extraer.py      # Una llamada por documento con la herramienta forzada, validación y 1 reintento con is_error; estado
+                  # final (valido / corregido_en_reintento / revision_humana); costo estimado + confirmación. Usa la API
+  validar.py      # 4.7, puro: cuentas de la factura, fechas y formatos (NIT, PED-0000); mensajes con los números
+  frecuencias.py  # 4.7, sin API: fallos por documento en k de n corridas, antes y después
 .gitattributes    # extraccion/docs/** con LF siempre (la prueba compara byte a byte)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
@@ -202,7 +210,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.6 terminadas (bitácora #54 a #64; la #60 cierra el hueco de la 4.3b). La 4.7 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.7 terminadas (bitácora #54 a #65; la #60 cierra el hueco de la 4.3b). La 4.8 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -251,7 +259,7 @@ de extracción) se detallan cuando el usuario inicie cada una.
 | 4.4 | Documentos de prueba con su respuesta correcta: unos 50, generados por un script determinista, con formatos variados y casos difíciles marcados | ✅ Terminada |
 | 4.5 | Schema y extracción con `tool_use`: campos que pueden quedar en `null` y categorías con "otro"; medir la precisión por campo y por tipo de documento (primera corrida: 99,0 %, bitácora #62) | ✅ Terminada |
 | 4.6 | Criterio de fechas día/mes/año y ejemplos few-shot para los formatos que fallaron en la 4.5; medido en dos pasos (solo criterio: 98,9 %; criterio y ejemplos: 99,2 %, bitácora #63) | ✅ Terminada |
-| 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento | ⏳ Pendiente |
+| 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento (3 corridas: 99,6-99,7 %; los 3 mal sumados a revisión humana, bitácora #65) | ✅ Terminada |
 | 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos) y guardado en la tabla `facturas` | ⏳ Pendiente |
 | 4.9 | Cierre de la fase | ⏳ Pendiente |
 
@@ -460,6 +468,18 @@ de extracción) se detallan cuando el usuario inicie cada una.
 - Extracción (#64): la **línea base de la 4.7** son 3 corridas de la variante con ejemplos sobre los documentos de la
   #64: 99,7 %, 99,7 % y 99,6 %. Error real (falla en las 3): F-020 (proveedor con `rn` por `m`). Ruido (falla a veces):
   F-016 (proveedor) y D-020 (fecha). Se compara por documento contra las 3 corridas, no contra una.
+- Extracción (4.7, bitácora #65): **validación de significado en código** (`extraccion/validar.py`). Facturas:
+  cantidad × precio = subtotal de cada línea, suma de líneas = subtotal, subtotal + IVA = total, vencimiento ≥ emisión
+  y NIT `000.000.000-0`. Devoluciones: pedido `PED-0000` y solicitud no posterior a "hoy". Cada falla es un mensaje con
+  los números. Un campo en `null` no se valida. "Hoy" se inyecta: la evaluación usa `FECHA_RECEPCION` (2026-12-20).
+- Extracción (4.7): si hay fallas, se devuelve al modelo un `tool_result` con `is_error` y las fallas, en la misma
+  conversación, pidiéndole releer y volver a llamar la herramienta; **si el documento realmente dice esos valores, los
+  mantiene** sin corregirlos. **Máximo 1 reintento** (`MAX_REINTENTOS`). Estado final: `valido`,
+  `corregido_en_reintento` o `revision_humana` (con las fallas que quedan). Una llamada que falla (API o sin
+  herramienta) **no** se reintenta: va a revisión.
+- Extracción (4.7): la validación **solo detecta lo que se revisa con aritmética o formato**. Un dato mal leído pero
+  verosímil (un nombre con ruido, una fecha posible) pasa. Un documento mal sumado activa la validación y, si el
+  modelo conserva lo impreso, termina en `revision_humana`: el reintento no puede arreglar un error del documento.
 
 ## Pendientes para fases futuras
 

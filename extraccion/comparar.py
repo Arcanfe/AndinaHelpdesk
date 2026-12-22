@@ -170,3 +170,20 @@ def comparar_corridas(anterior: dict[str, list[dict]], actual: dict[str, list[di
         cambios["a_acierto"] += [f"{id_}.{c}" for c in antes if c not in ahora]
         cambios["a_error"] += [f"{id_}.{c}" for c in ahora if c not in antes]
     return {"arreglados": arreglados, "rotos": rotos, "siguen_fallando": siguen, "cambios_por_campo": cambios}
+
+
+def frecuencia_de_fallos(corridas: list[dict[str, list[dict]]]) -> dict[str, dict]:
+    """Por documento, en cuántas de varias corridas falló y qué campos (4.7): separa errores reales de ruido.
+
+    corridas: una {id: comparacion} por corrida. Solo aparecen los documentos que fallaron en alguna.
+    """
+    frecuencias: dict[str, dict] = {}
+    for corrida in corridas:
+        for id_, comparacion in corrida.items():
+            campos = _fallados(comparacion)
+            if campos:
+                f = frecuencias.setdefault(id_, {"fallos": 0, "corridas": len(corridas), "campos": {}})
+                f["fallos"] += 1
+                for c in campos:
+                    f["campos"][c] = f["campos"].get(c, 0) + 1
+    return dict(sorted(frecuencias.items()))

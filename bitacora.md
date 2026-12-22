@@ -152,6 +152,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 62 | 2026-12-22 | 4 | 🧪 | Extracción con tool_use forzado y medición campo por campo: 99,0 % en la primera corrida |
 | 63 | 2026-12-22 | 4 | 🧪 | Criterio de fechas y ejemplos few-shot, medidos por separado: 98,9 % y 99,2 % |
 | 64 | 2026-12-22 | 4 | 🧪 | Frase de motivo sin ambigüedad y línea base de 3 corridas: errores reales frente a ruido |
+| 65 | 2026-12-22 | 4 | 🏛️ | Validación de significado y un reintento con el error concreto: qué arregla y qué va a revisión humana |
 
 ---
 
@@ -4105,5 +4106,113 @@ arreglar F-020 o el ruido de forma consistente, y se compara por documento contr
 - **Varias corridas separan lo real del azar.** Con una sola, F-016 parecía un error fijo y D-020 no existía. Con
   tres, cada error tiene una frecuencia, y para la 4.7 importa: reintentar puede arreglar el ruido (D-020), pero no un
   error que el modelo comete siempre (F-020) si no se le dice qué está mal.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 65. 🏛️ Validación de significado y un reintento con el error concreto: qué arregla y qué va a revisión humana
+
+**Contexto:** el schema estricto (4.5) garantiza la **forma** de lo extraído (tipos, campos, enums), pero no que los
+datos tengan sentido entre sí. La 4.7 agrega una validación en código y un reintento que le dice al modelo qué falló.
+Esta etapa debe responder cuándo reintentar sirve y cuándo el problema está en el documento. La línea base son las 3
+corridas de la #64. Sin batches (4.8).
+
+**Decisión / Cambio:**
+- **`extraccion/validar.py`** (puro, sin API) devuelve una lista de fallas, cada una con los números:
+  - **facturas:**
+    - cantidad × precio = subtotal de cada línea ("Línea 2 (Silla): 3 × 90.000 = 270.000; el subtotal extraído de la
+      línea es 2.700.000");
+    - suma de las líneas = subtotal;
+    - subtotal + IVA = total;
+    - vencimiento ≥ emisión;
+    - NIT con el formato `000.000.000-0`;
+  - **devoluciones:** el pedido con el formato `PED-0000` y la fecha de solicitud no posterior a "hoy";
+  - **un campo en `null` no se valida:** puede faltar en el documento, y eso lo mide la comparación;
+  - **"hoy" es obligatorio**, como en el resto del proyecto. La evaluación pasa `FECHA_RECEPCION` = 2026-12-20, fija
+    como las fechas de los documentos. `HOY_PRUEBAS` (2026-12-16) no servía, porque D-014 es del 2026-12-17.
+- **El reintento** (`extraccion/extraer.py`), si la validación encuentra fallas:
+  - a la misma conversación se agregan la llamada del modelo y un `tool_result` con `is_error: true`, el mismo
+    `tool_use_id` y las fallas;
+  - el mensaje pide releer el documento y volver a llamar la herramienta: si leyó mal algún valor, lo corrige; si el
+    documento realmente dice esos valores, los mantiene, sin cambiarlos para que las cuentas cuadren;
+  - el `tool_choice` sigue forzado, y el resultado del reintento se valida otra vez.
+- **Máximo 1 reintento** (`MAX_REINTENTOS`). Estado final de cada documento:
+  - `valido`: sin fallas al primer intento;
+  - `corregido_en_reintento`: el reintento ya no tiene fallas;
+  - `revision_humana`: le quedan fallas, que se guardan. También va aquí una llamada que falla (API o sin
+    herramienta), que no se reintenta: es un error de transporte, no de significado.
+- **La medición:**
+  - `extracciones.json` guarda el primer intento y la extracción final;
+  - el reporte compara los dos contra la respuesta correcta. Así se ve si el reintento **ayudó**, no solo si la
+    validación quedó satisfecha;
+  - `python -m extraccion.frecuencias --antes … --despues …` (sin API) cuenta, por documento, en cuántas corridas
+    falló.
+- **Pruebas** (`tests/test_validar.py`, 83, sin API):
+  - cada comprobación, en un caso que pasa y en uno que falla, con el mensaje exacto;
+  - las 50 respuestas correctas: 47 pasan, y los 3 mal sumados fallan solo en el total;
+  - el ciclo con un cliente falso: 1 llamada si es válido; 2 y `corregido_en_reintento`; 2 y `revision_humana`, sin
+    tercera; una llamada que falla no se reintenta;
+  - la conversación del reintento (`is_error`, ids, el pedido de no corregir lo impreso) y las frecuencias.
+
+**Resultados** (3 corridas con validación, Haiku 5.5, comparadas con las 3 de la #64):
+
+| | Línea base (#64) | Con validación (#65) |
+|---|---|---|
+| Precisión final | 99,7 / 99,7 / 99,6 % | 99,6 / 99,7 / 99,7 % |
+| Activaron la validación | — | 3 / 3 / 4 |
+| `corregido_en_reintento` | — | 0 / 0 / 1 (F-017) |
+| `revision_humana` | — | 3 / 3 / 3 (F-001, F-011, F-022) |
+| El reintento empeoró algo | — | nada, en las 3 |
+| Costo de la corrida | 0,0231 USD | 0,0249 / 0,0249 / 0,0256 USD |
+| Costo de los reintentos | — | 0,0019 / 0,0019 / 0,0025 USD (+8-11 %) |
+
+Por documento (fallos en k de 3 corridas, antes → después):
+
+| Documento | Antes | Después | Qué pasó |
+|---|---|---|---|
+| F-001, F-011, F-022 (mal sumados) | 0/3 | 0/3 | Activan la validación en las 3 corridas, **conservan el total impreso** en el reintento y terminan en `revision_humana` con la falla del total |
+| F-017 | 0/3 | 1/3 | En una corrida, el primer intento perdió un cero (90.000 en vez de 900.000) en una línea con su subtotal coherente: la suma de las líneas no daba el subtotal, el reintento releyó y lo corrigió. En otra copió "ergonórnica" en la descripción: la validación no lo ve |
+| F-020 | 3/3 | 3/3 | "Córnputo": no activa nada. Es un nombre verosímil |
+| F-016 | 2/3 | 3/3 | "M0biliario": no activa nada. 2/3 → 3/3 es ruido |
+| D-020 | 2/3 | 0/3 | No activó la validación en ninguna corrida (2026-11-15 es una fecha posible): la mejora es ruido, no efecto de la etapa |
+
+**Qué aportó la validación:**
+- **El reintento sirve cuando el error es de lectura y deja una incoherencia.** F-017 lo muestra bien: la línea
+  equivocada era coherente por sí sola (3 × 90.000 = 270.000) y lo que la delató fue la suma. La regla "las líneas
+  suman el subtotal" vale más que la de cada línea, porque el modelo tiende a leer cantidad, precio y subtotal de la
+  misma manera.
+- **El reintento no sirve cuando el error está en el documento.** Los 3 mal sumados gastan un reintento en cada
+  corrida (la mayor parte del costo extra) y lo correcto es que terminen en revisión humana. El modelo obedeció en 9 de
+  9: no "arregló" ningún total. Era el riesgo de la etapa y no se dio.
+- **La validación no ve los datos verosímiles.** Los errores que quedan (F-020, F-016, la descripción de F-017) son
+  nombres con ruido. Ninguna cuenta ni formato los detecta; la precisión final quedó igual que la línea base porque
+  esos son casi todos los errores que había.
+- **Un documento en `revision_humana` no es un error de extracción.** F-001, F-011 y F-022 están extraídos
+  perfectamente y aun así van a revisión, porque el documento está mal. El estado responde "¿se puede usar sin
+  mirar?", no "¿la extracción acertó?".
+
+**Alternativas descartadas:**
+- **Reintentar sin decir qué falla:** el modelo no sabe qué releer, y lo más probable es que repita la respuesta.
+- **Más de un reintento:** si el documento dice esos valores, la respuesta no cambia y el costo sí. Un segundo
+  reintento solo serviría para errores de lectura muy inestables, y no se vio ninguno.
+- **Validar el nombre del proveedor contra una lista de proveedores conocidos:** arreglaría F-020 y F-016, pero es un
+  dato maestro que la extracción no tiene hoy. Si se hace, es otra etapa (y un proveedor nuevo no estaría en la lista).
+- **No reintentar los totales que no cuadran e ir directo a revisión:** ahorraría el costo, pero no se puede saber de
+  antemano si es un error del documento o de lectura (F-017 tenía una suma que no cuadraba y sí era de lectura).
+- **Usar la fecha real como "hoy":** la validación dependería del día en que se corre (lo que la 4.0 eliminó de las
+  pruebas).
+
+**Qué se rompió:** nada. La corrida mínima (F-001 y D-001) confirmó primero que la API acepta el `tool_result` con
+`is_error` seguido de otra llamada forzada.
+
+**Qué se aprendió:**
+- **Validar y reintentar distingue tres casos:** error de lectura con incoherencia (el reintento lo arregla), error
+  del documento (va a revisión con el motivo) y error de lectura verosímil (pasa sin que nadie lo note). El tercero es
+  el que queda, y no se arregla con más reintentos sino con otra fuente de verdad.
+- **El mensaje de error concreto es el que hace útil el reintento.** "Las líneas suman 4.514.000; el subtotal
+  extraído es 6.944.000" le dijo al modelo dónde mirar, y corrigió la línea, no el subtotal.
+- **Pedir "mantén lo que el documento dice" funciona** si se dice explícitamente: en los 9 reintentos de totales mal
+  sumados, el modelo conservó el valor impreso.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
