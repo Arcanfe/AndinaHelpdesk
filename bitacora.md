@@ -146,6 +146,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 56 | 2026-12-21 | 4 | 🏛️ | Intentos fallidos por email, en la base y entre sesiones |
 | 57 | 2026-12-21 | 4 | 💥 | Fallar rápido al arrancar, un cliente simulado que obedece sus datos y canales inventados |
 | 58 | 2026-12-21 | 4 | 🏛️ | Cancelar pedidos: dos cambios en una transacción y una confirmación que no filtra datos |
+| 59 | 2026-12-21 | 4 | 🏛️ | Reembolso de pedidos ya cancelados y pagados: "pagado" según el método de pago |
 
 ---
 
@@ -3558,3 +3559,93 @@ la sección "Por qué existen estas reglas" de la política.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
 - Luego de realizar las pruebas, puedo validar que las reglas, instrucciones y restricciones anteriores se mantienen.
+
+---
+
+## 59. 🏛️ Reembolso de pedidos ya cancelados y pagados: "pagado" según el método de pago
+
+**Contexto:** desde la #51, un pedido cancelado que ya se había pagado (PED-0004 de Lucía, tarjeta, 350.000) no tenía
+regla. `procesar_reembolso` lo rechazaba ("solo entregados") y el agente escalaba con `fuera_de_politica`. La #53 decidió
+la regla: se reembolsa como una cancelación, hasta el total menos lo ya reembolsado, sin plazo y sin la regla de
+retornables, pero con el límite sin supervisor. Esta es la etapa 4.3b.
+
+**Decisión / Cambio (etapa 4.3b):**
+- `_validar_reglas_reembolso` y `_disponibilidad` aceptan los pedidos `cancelado`. La rama va en el mismo lugar en las
+  dos funciones, para que el detalle nunca prometa algo distinto de lo que permiten las reglas (#47). El orden es:
+  1. estado;
+  2. si es cancelado, si se pagó;
+  3. plazo (solo entregados);
+  4. total;
+  5. retornables (solo entregados);
+  6. límite sin supervisor.
+- **"Pagado" lo decide el método de pago** (`_cancelado_pagado()`), y esta es la simplificación:
+  - un método de `METODOS_SIN_PAGO_PREVIO` (por ahora, `contraentrega`) se paga al recibir, así que un cancelado con él
+    no tuvo pago. Queda en disponible 0, con el motivo "cancelado sin pago: se pagaba Contraentrega, no hubo pago que
+    reembolsar";
+  - cualquier otro método cuenta como pagado;
+  - la comparación ignora mayúsculas y espacios: "Contra entrega" también cuenta.
+- **Sin método de pago registrado** (decisión del usuario): disponible 0, con el motivo "cancelado sin método de pago
+  registrado: no se puede saber si se pagó". Es el mismo criterio que con un entregado sin fecha de entrega: si no se
+  puede verificar, se bloquea.
+- `reembolsable_hasta` sigue en `null` para un cancelado, porque no tiene plazo.
+- Descripciones:
+  - `procesar_reembolso` explica los dos casos;
+  - `obtener_detalle_pedido` agrega "cancelado sin pago" a los motivos;
+  - en `categoria` se quitó el ejemplo "un pedido cancelado y pagado sin reembolso" de `fuera_de_politica`, porque ahora
+    tiene regla.
+- La política tiene una sección nueva, "Pedidos cancelados que ya pagaste", y el porqué: el producto nunca llegó, así que
+  el dinero es del cliente, y contraentrega se paga al recibir. La regla 1 pasa a ser "Solo pedidos entregados, o
+  cancelados que ya pagaste". Las FAQs tienen una pregunta nueva.
+
+**El hueco de la simplificación (riesgo aceptado por el usuario):** desde la 4.3a se puede cancelar un pedido
+**pendiente**, que todavía no se pagó. Si ese pendiente era con tarjeta o PSE, al quedar cancelado la regla lo toma como
+pagado y permite reembolsarlo, aunque el dinero nunca entró. El seed no tiene ese caso: el único pendiente, PED-0003, es
+contraentrega. Una prueba (`test_hueco_aceptado_pendiente_con_tarjeta_cancelado_queda_reembolsable`) lo deja a la vista:
+documenta la simplificación, no la aprueba. Quedó como pendiente en `CLAUDE.md`, "Guardar si un pedido se pagó".
+- *Alternativa descartada: cerrar el hueco en `cancelar_pedido`* (solo cancelar un pendiente si es contraentrega). Cambiaba
+  una regla de la #53, y un pendiente con PSE es un caso real que el cliente querría cancelar.
+- *Alternativa descartada: guardar el estado previo al cancelar* (una columna nueva). Es más exacto, pero cambiaba el
+  esquema (una tercera rotura de la base local, después de la #49 y la #57), y PED-0004 del seed no tendría ese dato.
+- *Alternativa descartada: tratar un cancelado sin método como pagado.* Sería reembolsar sin poder verificar el pago.
+
+**Pruebas (sin API):**
+- `tests/test_reglas_reembolso.py`:
+  - **cancelado pagado:** PED-0004 tiene 350.000 disponibles, sin motivo y sin `reembolsable_hasta`. Se reembolsa, y
+    después queda en 0 con "total ya reembolsado", `estado_reembolso` en `total` y el estado sigue `cancelado`;
+  - **cancelado contraentrega:** PED-0003, cancelado con `cancelar_pedido`, queda en 0 con el motivo; 1 COP se rechaza y
+    la base no cambia. La contraentrega se reconoce con mayúsculas o espacios;
+  - **sin método de pago** (`None`, vacío o espacios): 0 con su motivo, y 1 COP se rechaza;
+  - **límite:** el seed no tiene un cancelado de más de 800.000, así que PED-0012 (950.000) se marca cancelado en la base
+    temporal. Su disponible es 800.000; 800.001 se rechaza mencionando al supervisor; 800.000 pasa y después queda en 0;
+  - **ya reembolsado del todo:** PED-0011, cancelado con `cancelar_pedido`, ya tiene sus 450.000, así que queda en 0 con
+    "total ya reembolsado" y 1 COP se rechaza;
+  - **sin plazo ni retornables:** PED-0011 cancelado sin reembolso, 100 días después y con un no retornable, se reembolsa
+    completo;
+  - **el hueco aceptado:** un pendiente con tarjeta cancelado queda reembolsable;
+  - **los demás estados** (pendiente, pagado, enviado, devuelto) siguen en 0, con "no entregado";
+  - "el disponible coincide con las reglas" ahora cubre PED-0004 y PED-0012 cancelado.
+- `tests/test_politica_codigo.py`:
+  - la sección nueva nombra cada método de `METODOS_SIN_PAGO_PREVIO`, con el límite del código, y dice que no aplican ni
+    el plazo ni los retornables;
+  - la regla 1 admite los cancelados pagados;
+  - el porqué cubre los dos casos nuevos.
+- `python -m pytest`: **525 pasan.**
+
+**Evaluación:**
+- El **caso 3** (Lucía, PED-0004) esperaba un escalado `fuera_de_politica`. Ahora espera un reembolso de 350.000,
+  confirmado en la consola, sin ticket, y que diga "cancelado". El cliente simulado acepta el reembolso si se lo ofrecen.
+- El caso pasó de escalado a primer contacto: los totales quedan en 14/7/2.
+- Resultados (con la API, pedidos por el usuario):
+  - **Casos 3, 10, 22 y 23: 4/4**, 0,0115 USD.
+    - El 3 reembolsó PED-0004 en 3 turnos.
+    - El 10 canceló PED-0003, el 22 canceló PED-0011 y el 23 escaló PED-0012: siguen igual.
+  - **Selección de herramientas: 84/84 (100 %).**
+- No falló ningún caso, así que no hay nada que clasificar.
+
+**Qué se aprendió:**
+- **Una simplificación necesita su prueba.** "Pagado según el método" es fácil de implementar y de explicar, pero tiene
+  un hueco. La prueba que lo muestra evita que se olvide, y avisa si algún día se arregla.
+- **Una regla nueva puede abrir otra puerta.** Por separado, la 4.3a (cancelar un pendiente) y la 4.3b (reembolsar un
+  cancelado pagado) están bien; juntas, crean el hueco. Hay que revisar las reglas juntas, no solo una a una.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

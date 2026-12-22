@@ -98,7 +98,7 @@ def test_pedido_ya_cancelado_del_seed(foto):
     error = cancelar_error("PED-0004", sesion_de("PED-0009"))  # Lucía
     assert error["tipo"] == "regla_negocio"
     assert "ya está cancelado" in error["mensaje"]
-    assert foto("PED-0004") == ("cancelado", [])  # La 4.3b decidirá su reembolso
+    assert foto("PED-0004") == ("cancelado", [])  # Su reembolso va por procesar_reembolso (4.3b, #59)
 
 
 def test_pedido_de_otro_cliente_es_no_encontrado(foto):

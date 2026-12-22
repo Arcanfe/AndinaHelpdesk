@@ -126,10 +126,12 @@ docs/
 
 ## Reembolsos
 
-- Solo pedidos en estado `entregado`.
+- Solo pedidos en estado `entregado`, o `cancelado` que ya se pagó (4.3b, bitácora #59).
 - Solo dentro de los 30 días siguientes a `fecha_entrega` (el día 30 se permite, el 31 no; `PLAZO_REEMBOLSO_DIAS`).
+  No se aplica a un cancelado pagado.
 - Nunca más del total del pedido, contando reembolsos previos.
-- Nunca más del valor de los productos retornables del pedido, contando reembolsos previos.
+- Nunca más del valor de los productos retornables del pedido, contando reembolsos previos. No se aplica a un cancelado
+  pagado (se reembolsa hasta el total).
 - Más de 800.000 COP acumulados en el pedido requiere aprobación de un supervisor.
 - El detalle del pedido muestra `estado_reembolso` (`ninguno` / `parcial` / `total`), `disponible_para_reembolso`,
   `motivo_no_disponible` (null si hay disponible; si es 0, la regla que lo impide) y `reembolsable_hasta` (último día
@@ -178,7 +180,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.2 y 4.3a terminadas (bitácora #54 a #56 y #58). La 4.3b empieza cuando el usuario la inicie.
+etapas 4.0 a 4.3b terminadas (bitácora #54 a #59). La 4.4 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -222,7 +224,7 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 | 4.1 | El agente puede leer solo los resources de `andina` (`andina://politica-reembolsos` y `andina://faqs`) | ✅ Terminada |
 | 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ✅ Terminada |
 | 4.3a | Cancelar pedidos: `cancelar_pedido` (solo `pendiente` o `pagado`, con reembolso del total si estaba pagado, en una sola transacción) y confirmación en la consola | ✅ Terminada |
-| 4.3b | Reembolso de pedidos que ya estaban cancelados y pagados | ⏳ Pendiente |
+| 4.3b | Reembolso de pedidos que ya estaban cancelados y pagados (por `procesar_reembolso`: total, sin plazo ni retornables, con el límite) | ✅ Terminada |
 | 4.4 a 4.8 | Pipeline de extracción, según el plan original de la Fase 4 (se detalla al llegar) | ⏳ Pendiente |
 | 4.9 | Cierre de la fase | ⏳ Pendiente |
 
@@ -323,8 +325,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Categorías de escalado (bitácora #51): se registra la **causa de fondo**. Si existe una regla que lo permite con
   aprobación, es `supera_autoridad`; si no existe regla, es `fuera_de_politica`. `solicitud_cliente` solo si no aplica
   ninguna otra. Las definiciones están en la descripción de `categoria` (`asistente/herramientas.py`): que no se solapen.
-- Pedido cancelado y pagado: se **escala** con `fuera_de_politica` (no hay regla ni herramienta hasta la 4.3b).
-  Cancelar un pedido ya no se escala desde la 4.3a: se hace con `cancelar_pedido` (bitácora #58).
+- Pedido cancelado y pagado: ya **no se escala** (4.3b, bitácora #59): se reembolsa con `procesar_reembolso`. Cancelar
+  un pedido tampoco se escala desde la 4.3a: se hace con `cancelar_pedido` (bitácora #58).
 - Explicar una regla no es motivo para escalar: el agente la explica. Si lo que pide el cliente lo bloquea el **plazo**,
   los **no retornables** o el **límite sin supervisor**, **antes de responder** lee `andina://politica-reembolsos` y dice
   en la misma respuesta cuál regla aplica y **por qué existe**, aunque el cliente no pregunte por qué (no depende de cómo
@@ -360,7 +362,16 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   **no** se le aplican el plazo de 30 días ni la regla de productos retornables, pero **sí** el límite sin supervisor
   (800.000 COP acumulados por pedido).
 - Cancelaciones (4.3): los pedidos **ya cancelados y pagados sin reembolso** se reembolsan con la misma regla (total, sin
-  plazo ni retornables, con el límite sin supervisor). Deja de escalarse con `fuera_de_politica` cuando la 4.3b esté hecha.
+  plazo ni retornables, con el límite sin supervisor). Ya no se escala con `fuera_de_politica` (4.3b, bitácora #59).
+- Reembolso de cancelados (4.3b, decisión del usuario): **"pagado" lo decide el método de pago** (simplificación). Los
+  métodos de `METODOS_SIN_PAGO_PREVIO` (`contraentrega`) se pagan al recibir: un cancelado con ellos no tuvo pago y da
+  disponible 0 ("cancelado sin pago"). Cualquier otro método cuenta como pagado. Sin método registrado, disponible 0
+  ("cancelado sin método de pago registrado"), como un entregado sin fecha de entrega.
+- Reembolso de cancelados (riesgo aceptado, 4.3b): un pedido **pendiente** con tarjeta o PSE (aún no pagado) que se
+  cancela queda como "pagado" y sería reembolsable. Lo documenta una prueba. Arreglarlo exige guardar si el pedido se
+  pagó (ver Pendientes).
+- Reembolso de cancelados (4.3b): `_validar_reglas_reembolso` y `_disponibilidad` tienen la misma rama de cancelado, en
+  el mismo orden: estado → pago → (plazo, solo entregados) → total → (retornables, solo entregados) → límite.
 - Cancelaciones (4.3a, bitácora #58): `cancelar_pedido(numero, motivo)`. Ya cancelado, o en otro estado que no sea
   `pendiente` / `pagado`: `regla_negocio` (cancelar dos veces no duplica nada). Si el reembolso supera el límite sin
   supervisor, **no cambia nada** y el mensaje pide escalar con `supera_autoridad`.
@@ -380,10 +391,12 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 
 El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están planeados en la Fase 4:
 huecos de política → 4.3. Ya resueltos: "Datos de prueba que envejecen" (4.0, bitácora #54), "El agente no lee los
-resources" (4.1, bitácora #55) y los intentos de verificación entre sesiones (4.2, bitácora #56).
+resources" (4.1, bitácora #55), los intentos de verificación entre sesiones (4.2, bitácora #56) y los huecos de política
+(4.3a y 4.3b, bitácora #58 y #59).
 
-- **Huecos de política** (bitácora #51): ¿qué pasa con un pedido **cancelado y ya pagado**? Hoy no hay herramienta: se
-  escala (lo resuelve la 4.3b). Cancelar pedidos ya está resuelto (4.3a, bitácora #58).
+- **Guardar si un pedido se pagó** (bitácora #59): hoy "pagado" sale del método de pago. Un pendiente con tarjeta o PSE
+  que se cancela queda reembolsable aunque el dinero nunca entró. Los huecos de política de la #51 (cancelar y
+  reembolsar cancelados pagados) ya están resueltos (4.3a y 4.3b).
 - **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso se reinician con una
   conversación nueva o al reanudar (bitácora #49, #50 y #51). Los intentos de verificación ya tienen además el contador
   por email en la base (4.2).

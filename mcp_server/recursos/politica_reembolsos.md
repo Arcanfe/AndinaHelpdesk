@@ -5,9 +5,10 @@ Los montos están en pesos colombianos (COP).
 
 ## Cuándo se puede reembolsar
 
-1. **Solo pedidos entregados.** El pedido debe estar en estado `entregado`. Un pedido pendiente, pagado, enviado,
-   cancelado o devuelto no se puede reembolsar con una solicitud de reembolso. Un pedido pendiente o pagado sí se puede
-   **cancelar** (ver "Cancelaciones").
+1. **Solo pedidos entregados, o cancelados que ya pagaste.** El pedido debe estar en estado `entregado`, o
+   `cancelado` y ya pagado (ver "Pedidos cancelados que ya pagaste"). Un pedido pendiente, pagado, enviado o devuelto no
+   se puede reembolsar con una solicitud de reembolso. Un pedido pendiente o pagado sí se puede **cancelar** (ver
+   "Cancelaciones"). Las reglas 2 y 4 son solo para pedidos entregados.
 2. **Dentro de los 30 días siguientes a la entrega.** Se cuenta desde la fecha real de entrega del pedido. El día 30
    todavía se puede pedir; desde el día siguiente, no. Si el pedido no tiene fecha de entrega registrada, no se
    puede reembolsar por este canal.
@@ -36,6 +37,21 @@ Los montos están en pesos colombianos (COP).
    cancelación solo se hace si la confirmas. Se cancela el pedido y se registra el reembolso, o no se hace ninguna de
    las dos cosas.
 
+## Pedidos cancelados que ya pagaste
+
+1. **Se te reembolsa hasta el total.** Si tu pedido quedó cancelado y ya lo habías pagado, se puede reembolsar hasta
+   el total del pedido, menos lo que ya se haya reembolsado. Si la cancelación ya registró el reembolso del total, no
+   queda nada por reembolsar.
+2. **Sin plazo ni regla de productos retornables.** No se aplican el plazo de 30 días ni la regla de los productos
+   no retornables.
+3. **Con el límite sin supervisor.** Si lo acumulado en el pedido pasa de 800.000 COP, el reembolso requiere aprobación
+   de un supervisor y el caso se escala a una persona del equipo. Sí se puede pedir un monto menor que no supere el
+   límite.
+4. **Pago contraentrega.** Si el pedido se iba a pagar `contraentrega` (al recibirlo), al cancelarse no hubo pago, así
+   que no hay nada que reembolsar.
+5. **Sin método de pago registrado.** Si el pedido no tiene método de pago registrado, no se puede saber si se pagó y
+   no se puede reembolsar por este canal.
+
 ## Por qué existen estas reglas
 
 - **Plazo de 30 días desde la entrega.** Es tiempo suficiente para revisar el producto y darte cuenta si tiene un
@@ -54,6 +70,10 @@ Los montos están en pesos colombianos (COP).
   pedido enviado ya va en camino y no se puede detener: cuando llegue, aplica la política de reembolsos.
 - **Reembolso del total al cancelar, sin plazo ni regla de retornables.** El producto nunca llegó a tus manos: no hubo
   uso, no hay riesgo de higiene ni una entrega desde la cual contar un plazo. Por eso se devuelve todo lo que pagaste.
+- **Reembolso de un pedido cancelado que ya pagaste.** Si el pedido se canceló, el producto nunca te llegó: el dinero
+  que pagaste es tuyo, sin importar el tiempo que haya pasado ni el tipo de producto. Por eso se te devuelve todo, sin
+  plazo ni regla de retornables. Un pedido contraentrega se paga al recibirlo: si se canceló, nunca hubo pago y no hay
+  nada que devolver.
 - **El límite sin supervisor también aplica al cancelar.** Un reembolso grande lo revisa una persona, venga de una
   devolución o de una cancelación: es la misma protección para tu dinero y el de la tienda.
 

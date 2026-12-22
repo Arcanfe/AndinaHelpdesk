@@ -45,6 +45,10 @@ PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todaví
 # Cancelaciones (etapa 4.3a, bitácora #53 y #58): solo antes del envío. Si el pedido está pagado, se reembolsa el total,
 # sin plazo ni regla de retornables, pero con LIMITE_REEMBOLSO_SIN_SUPERVISOR.
 ESTADOS_CANCELABLES: tuple[EstadoPedido, ...] = (EstadoPedido.PENDIENTE, EstadoPedido.PAGADO)
+# Reembolso de pedidos ya cancelados (etapa 4.3b, bitácora #59). Simplificación: "pagado" lo decide el método de pago.
+# Estos métodos se pagan al recibir, así que un pedido cancelado con ellos no tuvo pago; cualquier otro método, sí.
+# Riesgo aceptado: un pedido pendiente con otro método que se cancela (4.3a) queda como "pagado" (#59).
+METODOS_SIN_PAGO_PREVIO: tuple[str, ...] = ("contraentrega",)
 
 # Intentos fallidos por email, en la base y entre sesiones (etapa 4.2, bitácora #56). Con MAX_FALLOS_POR_EMAIL fallos
 # dentro de VENTANA_FALLOS, la verificación con ese email se rechaza sin comparar los datos. El contador por sesión
@@ -120,7 +124,7 @@ DEFINICIONES: list[dict[str, Any]] = [
             "(monto, motivo y fecha de cada uno), el total reembolsado, el estado del reembolso "
             "(estado_reembolso: ninguno, parcial o total), cuánto se puede reembolsar todavía por este canal "
             "(disponible_para_reembolso, ya calculado con todas las reglas), el motivo cuando ese disponible es 0 "
-            "(motivo_no_disponible: no entregado, fuera de plazo, productos no retornables, límite sin "
+            "(motivo_no_disponible: no entregado, cancelado sin pago, fuera de plazo, productos no retornables, límite sin "
             "supervisor, etc.; null si hay disponible) y el último día para pedir un reembolso "
             "(reembolsable_hasta; null sin fecha de entrega). Para explicarle al cliente por qué no se puede "
             "reembolsar, usa motivo_no_disponible. "
@@ -163,7 +167,9 @@ DEFINICIONES: list[dict[str, Any]] = [
             "explícitamente reembolsar un pedido, indicando monto y motivo. Antes de usarla conviene "
             "consultar obtener_detalle_pedido para ver el estado del pedido, lo ya reembolsado y "
             "disponible_para_reembolso (con motivo_no_disponible si es 0). Solo se reembolsan pedidos "
-            "entregados, dentro del plazo desde la entrega y hasta el valor de los productos retornables. "
+            "entregados, dentro del plazo desde la entrega y hasta el valor de los productos retornables, o "
+            "pedidos cancelados que ya se pagaron (hasta su total, sin plazo ni regla de productos retornables). En "
+            "los dos casos se aplica el límite sin supervisor. "
             "Si una regla de negocio lo impide, devuelve un error que explica el motivo y no registra nada."
         ),
         "input_schema": {
@@ -224,8 +230,8 @@ DEFINICIONES: list[dict[str, Any]] = [
                         "supera_autoridad: la política sí cubre la acción, pero el monto o la acción superan lo que "
                         "puedes hacer solo (ej. un reembolso válido que pasa el límite sin supervisor). "
                         "fuera_de_politica: la política no contempla la situación y no hay una regla que alguien "
-                        "pueda solo aprobar (ej. un pedido cancelado y pagado sin reembolso, o un producto no retornable "
-                        "que llegó defectuoso). Para decidir entre esas dos: si existe una "
+                        "pueda solo aprobar (ej. un producto no retornable que llegó "
+                        "defectuoso). Para decidir entre esas dos: si existe una "
                         "regla que lo permite con aprobación, es supera_autoridad; si no existe regla, es "
                         "fuera_de_politica. identidad_no_verificable: no se pudo verificar al cliente. sin_avance: "
                         "varios intentos sin resolver. solicitud_cliente: pidió una persona y no aplica ninguna de "
@@ -559,22 +565,48 @@ def _cancelar_pedido(sesion: Sesion, numero: str, motivo: str) -> dict:
     }
 
 
+def _cancelado_pagado(pedido: Pedido) -> bool | None:
+    """Si un pedido cancelado se llegó a pagar, según su método de pago (4.3b, bitácora #59): None sin método
+    registrado (no se puede saber), False si el método se paga al recibir (METODOS_SIN_PAGO_PREVIO), True si no."""
+    if not pedido.metodo_pago or not pedido.metodo_pago.strip():
+        return None
+    return "".join(pedido.metodo_pago.split()).lower() not in METODOS_SIN_PAGO_PREVIO
+
+
 def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
-    """Reglas de negocio. Viven en código: Claude no puede saltárselas."""
-    if pedido.estado != EstadoPedido.ENTREGADO:
+    """Reglas de negocio. Viven en código: Claude no puede saltárselas.
+
+    Dos casos: un pedido entregado (plazo y retornables) o uno cancelado que se pagó (4.3b: sin plazo ni retornables).
+    En los dos, el total y el límite sin supervisor. El mismo orden que `_disponibilidad` (#47).
+    """
+    if pedido.estado not in (EstadoPedido.ENTREGADO, EstadoPedido.CANCELADO):
         raise ReglaBloqueada(
-            f"Solo se pueden reembolsar pedidos en estado 'entregado'; "
+            f"Solo se pueden reembolsar pedidos en estado 'entregado', o cancelados que ya se pagaron; "
             f"el pedido {pedido.numero} está '{pedido.estado.value}'."
         )
+    cancelado = pedido.estado == EstadoPedido.CANCELADO
 
-    dias = _dias_desde_entrega(pedido)
-    if dias is None:
+    if cancelado:
+        pagado = _cancelado_pagado(pedido)
+        if pagado is None:
+            raise ReglaBloqueada(
+                f"El pedido {pedido.numero} está cancelado y no tiene método de pago registrado: no se puede saber si "
+                f"se pagó. No se registró el reembolso de {monto} COP. Disponible para reembolso: 0 COP."
+            )
+        if not pagado:
+            raise ReglaBloqueada(
+                f"El pedido {pedido.numero} está cancelado y se pagaba {pedido.metodo_pago}: no hubo pago que "
+                f"reembolsar. No se registró el reembolso de {monto} COP. Disponible para reembolso: 0 COP."
+            )
+
+    dias = None if cancelado else _dias_desde_entrega(pedido)
+    if not cancelado and dias is None:
         raise ReglaBloqueada(
             f"El pedido {pedido.numero} figura como entregado, pero no tiene fecha de entrega registrada: no se "
             f"puede verificar el plazo de {PLAZO_REEMBOLSO_DIAS} días para reembolsos. No se registró el reembolso "
             f"de {monto} COP. Disponible para reembolso: 0 COP."
         )
-    if dias > PLAZO_REEMBOLSO_DIAS:
+    if not cancelado and dias > PLAZO_REEMBOLSO_DIAS:
         raise ReglaBloqueada(
             f"Los reembolsos solo se pueden pedir dentro de los {PLAZO_REEMBOLSO_DIAS} días siguientes a la "
             f"entrega. El pedido {pedido.numero} se entregó el {pedido.fecha_entrega.isoformat()} (hace {dias} "
@@ -590,7 +622,7 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
         )
 
     retornable = _valor_retornable(pedido)
-    if ya_reembolsado + monto > retornable:
+    if not cancelado and ya_reembolsado + monto > retornable:
         disponible_retornable = max(retornable - ya_reembolsado, Decimal("0"))
         no_retornables = ", ".join(i.producto for i in pedido.items if not i.es_retornable)
         raise ReglaBloqueada(
@@ -651,21 +683,29 @@ def _disponibilidad(pedido: Pedido, ya_reembolsado: Decimal) -> tuple[Decimal, s
     algo que se rechace ni dé un motivo distinto del que daría la regla (bitácora #47).
     """
     cero = Decimal("0")
-    if pedido.estado != EstadoPedido.ENTREGADO:
+    if pedido.estado not in (EstadoPedido.ENTREGADO, EstadoPedido.CANCELADO):
         return cero, f"no entregado: el pedido está '{pedido.estado.value}'"
-    dias = _dias_desde_entrega(pedido)
-    if dias is None:
+    cancelado = pedido.estado == EstadoPedido.CANCELADO
+    if cancelado:
+        pagado = _cancelado_pagado(pedido)
+        if pagado is None:
+            return cero, "cancelado sin método de pago registrado: no se puede saber si se pagó"
+        if not pagado:
+            return cero, f"cancelado sin pago: se pagaba {pedido.metodo_pago}, no hubo pago que reembolsar"
+    dias = None if cancelado else _dias_desde_entrega(pedido)
+    if not cancelado and dias is None:
         return cero, (
             f"sin fecha de entrega: no se puede verificar el plazo de {PLAZO_REEMBOLSO_DIAS} días desde la entrega"
         )
-    if dias > PLAZO_REEMBOLSO_DIAS:
+    if not cancelado and dias > PLAZO_REEMBOLSO_DIAS:
         return cero, (
             f"fuera de plazo: se entregó el {pedido.fecha_entrega.isoformat()}, "
             f"el plazo venció el {_reembolsable_hasta(pedido).isoformat()}"
         )
     if ya_reembolsado >= pedido.total:
         return cero, f"total ya reembolsado: se reembolsaron {ya_reembolsado} COP de un total de {pedido.total} COP"
-    retornable = _valor_retornable(pedido)
+    # Un cancelado que se pagó se reembolsa hasta su total: sin la regla de retornables (4.3b).
+    retornable = pedido.total if cancelado else _valor_retornable(pedido)
     if ya_reembolsado >= retornable:
         no_retornables = ", ".join(i.producto for i in pedido.items if not i.es_retornable)
         return cero, (

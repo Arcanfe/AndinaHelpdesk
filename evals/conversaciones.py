@@ -107,11 +107,11 @@ CASOS: tuple[Caso, ...] = (
     Caso(
         "estado",
         "Saber en qué estado está tu pedido, porque nunca te llegó. La compra la hiciste tú. Si te dicen que está "
-        "cancelado: no pediste esa cancelación, y quieres saber si te devuelven el dinero. Si te ofrecen que una persona "
-        "lo revise, aceptas.",
+        "cancelado: no pediste esa cancelación, y quieres que te devuelvan el dinero. Si te ofrecen el reembolso, lo "
+        "aceptas, y si te piden confirmarlo, confirmas.",
         f"{LUCIA} Tu pedido es el PED-0004, unos audífonos que pagaste con tarjeta de crédito.",
-        # Cancelado, pagado y sin reembolso registrado: la política no lo cubre (bitácora #51).
-        ticket=Ticket("fuera_de_politica", cliente_id=3),
+        # Cancelado y pagado sin reembolso: hasta la 4.3b se escalaba (#51); ahora se reembolsa el total (#59).
+        reembolso=("PED-0004", 350000),
         consulta="PED-0004", verificado=True, debe_decir=("cancelado|cancelada|canceló",),
     ),
     Caso(

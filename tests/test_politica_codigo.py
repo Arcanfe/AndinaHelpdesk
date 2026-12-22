@@ -9,7 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from asistente.herramientas import ESTADOS_CANCELABLES, LIMITE_REEMBOLSO_SIN_SUPERVISOR, PLAZO_REEMBOLSO_DIAS
+from asistente.herramientas import (
+    ESTADOS_CANCELABLES,
+    LIMITE_REEMBOLSO_SIN_SUPERVISOR,
+    METODOS_SIN_PAGO_PREVIO,
+    PLAZO_REEMBOLSO_DIAS,
+)
 from pedidos import EstadoPedido
 from mcp_server.servidor import CARPETA_RECURSOS, RECURSOS
 
@@ -79,6 +84,8 @@ def _seccion_porque() -> str:
         ("cancelaciones: solo antes del envío", ("cancelaciones", "envío")),
         ("cancelaciones: reembolso del total sin plazo ni retornables", ("total", "nunca llegó")),
         ("cancelaciones: el límite también aplica", ("al cancelar", "supervisor")),
+        ("cancelados que ya pagaste: el dinero es tuyo", ("cancelado que ya pagaste", "nunca te llegó")),
+        ("cancelados contraentrega: no hubo pago", ("contraentrega", "nunca hubo pago")),
     ],
     ids=lambda v: v if isinstance(v, str) else None,
 )
@@ -116,3 +123,36 @@ def test_la_politica_dice_que_al_cancelar_no_aplican_plazo_ni_retornables():
     assert f"{PLAZO_REEMBOLSO_DIAS} días" in seccion
     assert "no retornables" in seccion
     assert "total" in seccion
+
+
+
+# --- Pedidos cancelados que ya pagaste (4.3b, bitácora #59) ---
+
+
+def _seccion_cancelados_pagados() -> str:
+    texto = POLITICA.read_text(encoding="utf-8")
+    coincidencia = re.search(
+        r"^## Pedidos cancelados que ya pagaste\n(.*?)(?=^## |\Z)", texto, re.MULTILINE | re.DOTALL
+    )
+    assert coincidencia, "politica_reembolsos.md no tiene la sección '## Pedidos cancelados que ya pagaste'."
+    return coincidencia.group(1)
+
+
+def test_la_politica_nombra_los_metodos_que_no_se_pagan_antes():
+    seccion = _seccion_cancelados_pagados()
+    for metodo in METODOS_SIN_PAGO_PREVIO:
+        assert f"`{metodo}`" in seccion, f"La política no dice que un pedido {metodo} cancelado no tuvo pago."
+
+
+def test_la_politica_de_cancelados_pagados_coincide_con_el_codigo():
+    seccion = _seccion_cancelados_pagados()
+    assert LIMITE_REEMBOLSO_SIN_SUPERVISOR in montos_en_texto(seccion)  # El límite sí aplica
+    texto = seccion.lower()
+    assert f"{PLAZO_REEMBOLSO_DIAS} días" in texto and "no retornables" in texto  # ...que NO se aplican
+    assert "hasta el total" in texto
+    assert "sin método de pago registrado" in texto
+
+
+def test_la_regla_1_admite_cancelados_pagados():
+    texto = POLITICA.read_text(encoding="utf-8")
+    assert "**Solo pedidos entregados, o cancelados que ya pagaste.**" in texto

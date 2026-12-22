@@ -39,7 +39,8 @@ reembolsar todavía, hasta qué fecha y, si ya no se puede, por qué.
 
 ## ¿Por qué no se pudo procesar mi reembolso?
 
-Porque alguna regla de la política lo impide; por ejemplo, el pedido todavía no se ha entregado, ya pasó el plazo
+Porque alguna regla de la política lo impide; por ejemplo, el pedido todavía no se ha entregado (y no es un pedido
+cancelado que ya pagaste), ya pasó el plazo
 desde la entrega, el producto no es retornable o el monto supera lo que queda por reembolsar. En ese caso no se
 registra nada y se te informa el motivo. Cuando aplica, se te indica cuánto ya se reembolsó y cuánto todavía se
 puede reembolsar.
@@ -65,6 +66,14 @@ llegaron. Antes de cancelar se te muestra el pedido y lo que se te reembolsará,
 el reembolso es grande y requiere aprobación de un supervisor, la cancelación no se hace por este canal: el caso pasa
 a una persona del equipo. Un pedido que ya va en camino o que ya llegó no se puede cancelar; si ya llegó, puedes pedir
 un reembolso según la política.
+
+## Mi pedido fue cancelado y ya lo había pagado, ¿me devuelven el dinero?
+
+Sí. Si el pedido quedó cancelado y ya lo habías pagado, se te puede reembolsar hasta el total, menos lo que ya se haya
+reembolsado. No importa cuánto tiempo haya pasado ni si los productos son retornables, porque nunca te llegaron. Si el
+reembolso es grande y requiere aprobación de un supervisor, el caso pasa a una persona del equipo. Si el pedido era
+contraentrega, al cancelarse no hubo pago, así que no hay nada que reembolsar. En el detalle del pedido puedes ver
+cuánto se puede reembolsar.
 
 ## ¿Puedo hablar con una persona?
 

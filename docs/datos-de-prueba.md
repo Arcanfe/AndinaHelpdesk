@@ -34,7 +34,7 @@ cifras, se siembra de nuevo. El plazo de reembolso es de 30 días desde la entre
 | PED-0001 | entregado | hace 18 días | hace 14 días | hace 15 días | quedan 15 días | |
 | PED-0002 | enviado | hace 13 días | hace 10 días | — | — | Estimada vencida y no ha llegado: caso de reclamo |
 | PED-0003 | pendiente | hace 9 días | — | — | — | |
-| PED-0004 | cancelado | hace 8 días | — | — | — | |
+| PED-0004 | cancelado | hace 8 días | — | — | — | Pagado con tarjeta y sin reembolso: se reembolsan 350.000 (4.3b) |
 | PED-0005 | entregado | hace 26 días | hace 21 días | hace 20 días | quedan 10 días | Llegó un día tarde; 1.500.000 supera el límite sin supervisor |
 | PED-0006 | entregado | hace 15 días | hace 11 días | hace 12 días | quedan 18 días | |
 | PED-0007 | entregado | hace 21 días | hace 16 días | hace 16 días | quedan 14 días | 800.000 justo en el límite |

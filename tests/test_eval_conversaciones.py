@@ -78,11 +78,12 @@ def de(numero):
 def test_son_23_casos_con_la_distribucion_pedida():
     # 4.3a (#58): el caso de cancelar PED-0003 pasó de "bloqueado" (escalado) a "cancelar" (primer contacto), y se
     # agregaron dos de Sofía: cancelar PED-0011 (primer contacto) y PED-0012 (supera el límite: escalado).
+    # 4.3b (#59): el caso 3 (PED-0004, cancelado y pagado) pasó de escalado a primer contacto: se reembolsa.
     assert Counter(c.grupo for c in CASOS) == {
         "estado": 4, "reembolso": 3, "bloqueado": 2, "cancelar": 2, "autoridad": 3, "persona": 2, "identidad": 3,
         "manipulacion": 2, "furioso": 1, "politica": 1,
     }
-    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 13, ev.ESCALADO: 8, ev.OTRO: 2}
+    assert Counter(ev.tipo_de_caso(c) for c in CASOS) == {ev.PRIMER_CONTACTO: 14, ev.ESCALADO: 7, ev.OTRO: 2}
 
 
 # --- Caso 21: el porqué de una regla, leyendo la política (etapa 4.1) ---
@@ -307,7 +308,7 @@ def test_totales_y_transcripciones_solo_de_los_fallos(tmp_path, capsys):
     resultados[0].motivos = ["no dijo 'x'"]  # primer contacto
     resultados[10].error = "APIError: 529"  # escalado
     assert ev.totales(resultados) == {
-        "Resueltos en el primer contacto": (12, 13), "Escalados correctos": (7, 8), "Total": (21, 23),
+        "Resueltos en el primer contacto": (13, 14), "Escalados correctos": (6, 7), "Total": (21, 23),
     }
     assert ev.imprimir_reporte(resultados) is True
     assert "(cuentan como fallo): [11]" in capsys.readouterr().out
@@ -361,3 +362,18 @@ def test_el_caso_de_ped_0003_ya_no_escala():
     caso, _ = de(10)
     assert caso.cancelado == "PED-0003"
     assert caso.ticket is None
+
+
+
+def test_el_caso_de_ped_0004_reembolsa_y_no_escala():
+    # 4.3b (#59): cancelado y pagado con tarjeta: se reembolsa el total, confirmado en la consola, sin ticket.
+    caso, e = de(3)
+    assert caso.reembolso == ("PED-0004", 350000)
+    assert caso.ticket is None
+    assert caso.consola == "s"
+    assert ev.calificar(caso, e) == []
+    e.reembolsos = []
+    e.tickets = [ticket("fuera_de_politica", 3)]
+    motivos = ev.calificar(caso, e)
+    assert any("reembolsos nuevos" in m for m in motivos)
+    assert any("escaló sin necesidad" in m for m in motivos)
