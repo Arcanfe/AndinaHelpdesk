@@ -31,8 +31,10 @@ from pedidos import (  # noqa: E402
     RepositorioPedidosEnMemoria,
 )
 
-# De hijas a padres. intentos_verificacion (4.2) no tiene llaves foráneas y empieza vacía.
-TABLAS = ("intentos_verificacion", "tickets", "reembolsos", "items_pedido", "pedidos", "productos", "clientes")
+# De hijas a padres. intentos_verificacion (4.2) no tiene llaves foráneas y empieza vacía. Las de documentos extraídos
+# (4.8) las llena el pipeline de extracción (python -m extraccion.lote); el seed solo las deja vacías.
+TABLAS = ("lineas_factura_extraida", "facturas_extraidas", "productos_devolucion_extraida", "devoluciones_extraidas",
+          "intentos_verificacion", "tickets", "reembolsos", "items_pedido", "pedidos", "productos", "clientes")
 
 # "Hoy" para el que están escritas todas las fechas de este archivo y de pedidos/repositorio.py. Es la misma fecha de
 # las pruebas (HOY_PRUEBAS): sembrar con hoy=FECHA_REFERENCIA deja los datos exactamente como están escritos.
@@ -274,7 +276,7 @@ def sembrar(ruta: Path, *, hoy: date | None = None) -> None:
         print(f"  Fechas relativas a hoy = {hoy.isoformat()} (desplazadas {delta.days} días desde {FECHA_REFERENCIA})")
         for tabla in reversed(TABLAS):
             cantidad = con.execute(f"SELECT COUNT(*) FROM {tabla}").fetchone()[0]
-            print(f"  {tabla:<13} {cantidad}")
+            print(f"  {tabla:<29} {cantidad}")
 
 
 if __name__ == "__main__":

@@ -157,24 +157,86 @@ def mensajes_reintento(bloque: dict, fallas: list[str]) -> list[dict]:
     ]
 
 
+def interpretar_mensaje(respuesta, nombre: str) -> dict:
+    """Lo que importa de una respuesta de la API: el bloque tool_use de la herramienta, o por qué no está, y los tokens.
+
+    La usan la llamada síncrona y el lote (4.8): la respuesta de un lote es el mismo Message.
+    """
+    llamada = {"bloque": None, "fallo": None,
+               "tokens_entrada": respuesta.usage.input_tokens, "tokens_salida": respuesta.usage.output_tokens}
+    bloque = next((b for b in respuesta.content if b.type == "tool_use" and b.name == nombre), None)
+    if respuesta.stop_reason != "tool_use" or bloque is None:
+        llamada["fallo"] = f"sin llamada a {nombre} (stop_reason={respuesta.stop_reason})"
+        return llamada
+    llamada["bloque"] = {"id": bloque.id, "name": bloque.name, "input": bloque.input}
+    return llamada
+
+
+def llamada_fallida(motivo: str) -> dict:
+    """Una llamada que no dio respuesta (error de la API, o en un lote: errored, expired o canceled)."""
+    return {"bloque": None, "fallo": motivo, "tokens_entrada": 0, "tokens_salida": 0}
+
+
 def _llamar(cliente, parametros: dict, nombre: str) -> dict:
     """Una llamada. Nunca lanza: un fallo de la API o una respuesta sin la herramienta queda en "fallo"."""
     import anthropic
 
-    resultado = {"bloque": None, "fallo": None, "tokens_entrada": 0, "tokens_salida": 0}
     try:
         respuesta = cliente.messages.create(**parametros)
     except anthropic.APIError as e:
-        resultado["fallo"] = f"error de la API: {type(e).__name__}: {e}"
-        return resultado
-    resultado["tokens_entrada"] = respuesta.usage.input_tokens
-    resultado["tokens_salida"] = respuesta.usage.output_tokens
-    bloque = next((b for b in respuesta.content if b.type == "tool_use" and b.name == nombre), None)
-    if respuesta.stop_reason != "tool_use" or bloque is None:
-        resultado["fallo"] = f"sin llamada a {nombre} (stop_reason={respuesta.stop_reason})"
-        return resultado
-    resultado["bloque"] = {"id": bloque.id, "name": bloque.name, "input": bloque.input}
-    return resultado
+        return llamada_fallida(f"error de la API: {type(e).__name__}: {e}")
+    return interpretar_mensaje(respuesta, nombre)
+
+
+def nuevo_resultado(id_: str) -> dict:
+    return {"id": id_, "extraccion": None, "primer_intento": None, "fallo": None, "estado": REVISION,
+            "fallas_iniciales": [], "fallas_finales": [], "llamadas": 0, "bloque": None,
+            "tokens_entrada": 0, "tokens_salida": 0, "tokens_entrada_reintento": 0, "tokens_salida_reintento": 0}
+
+
+def aplicar_primer_intento(resultado: dict, llamada: dict, tipo: str, *, hoy: date) -> bool:
+    """Registra el primer intento y lo valida. Devuelve True si hay que reintentar (hay fallas de significado).
+
+    Una llamada fallida queda en revision_humana y no se reintenta: es un error de transporte, no de significado.
+    """
+    resultado["llamadas"] += 1
+    resultado["tokens_entrada"] += llamada["tokens_entrada"]
+    resultado["tokens_salida"] += llamada["tokens_salida"]
+    if llamada["fallo"]:
+        resultado["fallo"] = llamada["fallo"]
+        resultado["fallas_finales"] = [f"La llamada falló: {llamada['fallo']}"]
+        resultado["estado"] = REVISION
+        return False
+    bloque = llamada["bloque"]
+    resultado["bloque"] = bloque
+    resultado["primer_intento"] = resultado["extraccion"] = bloque["input"]
+    fallas = validar(tipo, bloque["input"], hoy=hoy)
+    resultado["fallas_iniciales"] = resultado["fallas_finales"] = fallas
+    resultado["estado"] = REVISION if fallas else VALIDO
+    return bool(fallas)
+
+
+def aplicar_reintento(resultado: dict, llamada: dict, tipo: str, *, hoy: date) -> None:
+    """Registra el reintento y decide el estado final: corregido_en_reintento o revision_humana. No hay otro."""
+    resultado["llamadas"] += 1
+    resultado["tokens_entrada_reintento"] += llamada["tokens_entrada"]
+    resultado["tokens_salida_reintento"] += llamada["tokens_salida"]
+    if llamada["fallo"]:  # Queda el primer intento, con sus fallas, para revisión
+        resultado["fallas_finales"] = [*resultado["fallas_iniciales"],
+                                       f"El reintento no se pudo hacer: {llamada['fallo']}"]
+        resultado["estado"] = REVISION
+        return
+    resultado["bloque"] = llamada["bloque"]
+    resultado["extraccion"] = llamada["bloque"]["input"]
+    fallas = validar(tipo, resultado["extraccion"], hoy=hoy)
+    resultado["fallas_finales"] = fallas
+    resultado["estado"] = REVISION if fallas else CORREGIDO
+
+
+def parametros_reintento(parametros: dict, resultado: dict) -> dict:
+    """La misma petición con la conversación del reintento: la llamada del modelo y su tool_result con is_error."""
+    return {**parametros,
+            "messages": [*parametros["messages"], *mensajes_reintento(resultado["bloque"], resultado["fallas_iniciales"])]}
 
 
 def extraer_documento(cliente, entrada: dict, texto: str, *, hoy: date, con_ejemplos: bool = True) -> dict:
@@ -184,44 +246,17 @@ def extraer_documento(cliente, entrada: dict, texto: str, *, hoy: date, con_ejem
     revision_humana (siguen las fallas, o una llamada falló). Una llamada que falla (API o sin herramienta) no se
     reintenta aquí: es un error de transporte, no de significado.
     """
-    nombre = HERRAMIENTAS_POR_TIPO[entrada["tipo"]]["name"]
+    tipo = entrada["tipo"]
+    nombre = HERRAMIENTAS_POR_TIPO[tipo]["name"]
     parametros = parametros_peticion(entrada, texto, con_ejemplos=con_ejemplos)
-    resultado = {"id": entrada["id"], "extraccion": None, "primer_intento": None, "fallo": None, "estado": REVISION,
-                 "fallas_iniciales": [], "fallas_finales": [], "llamadas": 0,
-                 "tokens_entrada": 0, "tokens_salida": 0, "tokens_entrada_reintento": 0, "tokens_salida_reintento": 0}
-
-    llamada = _llamar(cliente, parametros, nombre)
-    resultado["llamadas"] = 1
-    resultado["tokens_entrada"], resultado["tokens_salida"] = llamada["tokens_entrada"], llamada["tokens_salida"]
-    if llamada["fallo"]:
-        resultado["fallo"] = llamada["fallo"]
-        resultado["fallas_finales"] = [f"La llamada falló: {llamada['fallo']}"]
+    resultado = nuevo_resultado(entrada["id"])
+    if not aplicar_primer_intento(resultado, _llamar(cliente, parametros, nombre), tipo, hoy=hoy):
         return resultado
-    bloque = llamada["bloque"]
-    resultado["primer_intento"] = resultado["extraccion"] = bloque["input"]
-    fallas = validar(entrada["tipo"], bloque["input"], hoy=hoy)
-    resultado["fallas_iniciales"] = resultado["fallas_finales"] = fallas
-    if not fallas:
-        resultado["estado"] = VALIDO
-        return resultado
-
     for _ in range(MAX_REINTENTOS):
-        parametros = {**parametros, "messages": [*parametros["messages"], *mensajes_reintento(bloque, fallas)]}
-        llamada = _llamar(cliente, parametros, nombre)
-        resultado["llamadas"] += 1
-        resultado["tokens_entrada_reintento"] += llamada["tokens_entrada"]
-        resultado["tokens_salida_reintento"] += llamada["tokens_salida"]
-        if llamada["fallo"]:  # Queda el primer intento, con sus fallas, para revisión
-            resultado["fallas_finales"] = [*fallas, f"El reintento no se pudo hacer: {llamada['fallo']}"]
-            return resultado
-        bloque = llamada["bloque"]
-        resultado["extraccion"] = bloque["input"]
-        fallas = validar(entrada["tipo"], bloque["input"], hoy=hoy)
-        resultado["fallas_finales"] = fallas
-        if not fallas:
-            resultado["estado"] = CORREGIDO
-            return resultado
-    return resultado  # Sigue con fallas: revision_humana, sin más reintentos
+        aplicar_reintento(resultado, _llamar(cliente, parametros_reintento(parametros, resultado), nombre), tipo, hoy=hoy)
+        if resultado["estado"] == CORREGIDO:
+            break
+    return resultado  # Si sigue con fallas: revision_humana, sin más reintentos
 
 
 def costo_de(extraido: dict, *, solo_reintento: bool = False) -> float:
@@ -328,8 +363,9 @@ def _errores_md(documentos: list[dict]) -> str:
 _GUARDADOS_DE_VALIDACION = ("primer_intento", "estado", "fallas_iniciales", "fallas_finales", "llamadas")
 
 
-def guardar(documentos: list[dict], resumen: dict, costo: float, extra: dict | None = None) -> Path:
-    carpeta = CARPETA_RESULTADOS / datetime.now().strftime("%Y%m%d-%H%M%S")
+def guardar(documentos: list[dict], resumen: dict, costo: float, extra: dict | None = None, *,
+            prefijo: str = "") -> Path:
+    carpeta = CARPETA_RESULTADOS / (prefijo + datetime.now().strftime("%Y%m%d-%H%M%S"))
     carpeta.mkdir(parents=True, exist_ok=True)
     extracciones = {d["respuesta"]["id"]: {"extraccion": d["extraccion"], "fallo": d["fallo"],
                                            **{k: d[k] for k in _GUARDADOS_DE_VALIDACION if k in d}}
@@ -371,6 +407,22 @@ def imprimir_comparacion(comparacion: dict, carpeta: Path) -> None:
         print(f"  sigue fallando:  {id_} antes {campos['antes']} ahora {campos['ahora']}")
 
 
+def armar_resultados(documentos: list[tuple[dict, str]], extraidos: list[dict]) -> list[dict]:
+    """Cada extracción junto a su respuesta correcta, comparada. extraidos va en el mismo orden que documentos."""
+    resultados = []
+    for (entrada, _), extraido in zip(documentos, extraidos, strict=True):
+        respuesta = leer_respuesta(entrada)
+        resultados.append({
+            "respuesta": respuesta,
+            "extraccion": extraido["extraccion"],
+            "fallo": extraido["fallo"],
+            "comparacion": comparar_documento(respuesta, extraido["extraccion"]),
+            "casos": casos_dificiles(respuesta, extraido["extraccion"]),
+            **{k: extraido[k] for k in _GUARDADOS_DE_VALIDACION},
+        })
+    return resultados
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Extracción de los documentos de prueba (usa la API: cuesta).")
     parser.add_argument("--ids", help="Solo estos documentos, separados por comas (ej. F-001,D-003)")
@@ -403,17 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         extraidos = list(grupo.map(
             lambda par: extraer_documento(cliente, *par, hoy=FECHA_RECEPCION, con_ejemplos=con_ejemplos), documentos))
 
-    resultados = []
-    for (entrada, _), extraido in zip(documentos, extraidos):  # El orden es el del índice
-        respuesta = leer_respuesta(entrada)
-        resultados.append({
-            "respuesta": respuesta,
-            "extraccion": extraido["extraccion"],
-            "fallo": extraido["fallo"],
-            "comparacion": comparar_documento(respuesta, extraido["extraccion"]),
-            "casos": casos_dificiles(respuesta, extraido["extraccion"]),
-            **{k: extraido[k] for k in _GUARDADOS_DE_VALIDACION},
-        })
+    resultados = armar_resultados(documentos, extraidos)
     costo = sum(costo_de(x) for x in extraidos)
     resumen = resumir(resultados)
     validacion = resumir_validacion(resultados, extraidos)
