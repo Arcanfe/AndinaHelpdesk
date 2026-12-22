@@ -4206,6 +4206,19 @@ Por documento (fallos en k de 3 corridas, antes → después):
 **Qué se rompió:** nada. La corrida mínima (F-001 y D-001) confirmó primero que la API acepta el `tool_result` con
 `is_error` seguido de otra llamada forzada.
 
+**Nota posterior (revisión del usuario): una dependencia no declarada.** `tests/test_validar.py` importaba `httpx`
+para crear la falla de conexión simulada (`anthropic.APIConnectionError(request=httpx.Request(...))`). `httpx` no está
+en `requirements.txt`: solo llegaba como dependencia de versiones antiguas de `anthropic`, y la actual ya no lo
+instala. En una instalación limpia, la prueba fallaría al importar.
+- **Arreglo:** una excepción propia de la prueba, `FallaDeConexion`, que hereda de `anthropic.APIConnectionError` pero
+  no llama a su constructor (el que pide el `httpx.Request`). Solo deja los atributos que la clase define. Para
+  `extraer.py` sigue siendo un `anthropic.APIError`, que es lo que captura, y una prueba lo comprueba.
+- **Alternativa descartada:** declarar `httpx` en `requirements.txt`. Sería una dependencia solo para fabricar un
+  objeto que la prueba no usa.
+- **Qué se aprendió:** que algo se importe en mi máquina no quiere decir que esté declarado. Una prueba no debe
+  apoyarse en dependencias que llegan de rebote con otra librería: si esa librería deja de traerlas, la prueba falla
+  sin que nadie haya cambiado nada.
+
 **Qué se aprendió:**
 - **Validar y reintentar distingue tres casos:** error de lectura con incoherencia (el reintento lo arregla), error
   del documento (va a revisión con el motivo) y error de lectura verosímil (pasa sin que nadie lo note). El tercero es

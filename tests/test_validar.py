@@ -11,7 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import anthropic
-import httpx
 import pytest
 
 from extraccion import comparar as cmp
@@ -171,8 +170,24 @@ class ClienteFalso:
                                usage=SimpleNamespace(input_tokens=1000 * len(self.peticiones), output_tokens=300))
 
 
+class FallaDeConexion(anthropic.APIConnectionError):
+    """Una falla de conexión de la API, sin httpx (no está en requirements.txt).
+
+    Hereda de la excepción de anthropic, así que extraer.py la captura como cualquier anthropic.APIError. No llama al
+    constructor de la clase, que pide un httpx.Request: solo deja los atributos que esa clase define.
+    """
+
+    def __init__(self) -> None:
+        Exception.__init__(self, "Connection error.")
+        self.message, self.request, self.body = "Connection error.", None, None
+
+
 def _error_api():
-    return anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.example.com"))
+    return FallaDeConexion()
+
+
+def test_la_falla_simulada_es_un_error_de_la_api():
+    assert isinstance(_error_api(), anthropic.APIError)
 
 
 ENTRADA_FACTURA = {"id": "F-XXX", "tipo": "factura"}
