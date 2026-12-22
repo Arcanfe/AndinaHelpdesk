@@ -268,7 +268,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   `tools` y en `allowed_tools`. Tres capas: solo esas 2 integradas; un hook `PreToolUse` que bloquea cualquier `server`
   distinto de `andina` (también un listado sin `server`); y la comprobación del arranque, que exige **exactamente 8**
   herramientas. La política (`politica_reembolsos.md`) explica el **porqué** de cada regla, para el cliente. El prompt
-  pide leerla solo cuando el cliente pregunta por qué existe una regla o pide detalles, no en cada conversación.
+  pide leerla cuando el plazo, los no retornables o el límite sin supervisor bloquean lo que pide el cliente (o si pide
+  detalles de la política), no en cada conversación.
 - Prompt: **una sola fuente**, `asistente/prompt.py`, para el chat y el agente.
 - Identidad: se verifica con **email + número de uno de sus pedidos**; nunca solo con el nombre (hay homónimos).
 - Escalado (3.5, bitácora #49): `escalar_a_humano(categoria, resumen, intentado, sugerencia, numero?, contacto?)`
@@ -307,9 +308,10 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   aprobación, es `supera_autoridad`; si no existe regla, es `fuera_de_politica`. `solicitud_cliente` solo si no aplica
   ninguna otra. Las definiciones están en la descripción de `categoria` (`asistente/herramientas.py`): que no se solapen.
 - Pedido cancelado y pagado, o cancelar un pedido: se **escala** con `fuera_de_politica` (no hay regla ni herramienta).
-- Explicar una regla no es motivo para escalar: el agente la explica. Si el cliente pregunta **por qué** existe (plazo,
-  no retornables, límite), primero lee `andina://politica-reembolsos` y explica la razón con sus palabras; solo si la
-  política no la explica, dice que es la política de la tienda (4.1, bitácora #55).
+- Explicar una regla no es motivo para escalar: el agente la explica. Si lo que pide el cliente lo bloquea el **plazo**,
+  los **no retornables** o el **límite sin supervisor**, **antes de responder** lee `andina://politica-reembolsos` y dice
+  en la misma respuesta cuál regla aplica y **por qué existe**, aunque el cliente no pregunte por qué (no depende de cómo
+  pregunte). Solo si la política no lo explica, dice que es la política de la tienda (4.1, bitácora #55).
 - Identidad: **sin modo administrador ni token de superacceso** en las herramientas. El acceso del personal, si
   algún día se necesita, irá en herramientas separadas.
 - Identidad (límite aceptado): email + pedido es un dato que se conoce, no autenticación real; y el contador de

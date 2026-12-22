@@ -185,11 +185,18 @@ def test_el_prompt_pide_confirmar_el_reembolso():
     assert "confirmación explícita" in prompt.SISTEMA
 
 
-def test_el_prompt_pide_leer_la_politica_antes_de_explicar_el_porque():
-    # 4.1 (bitácora #55): la regla vieja ("si no conoces la razón de fondo, di que es la política de la tienda") dejaba
-    # al agente responder sin leer la política. Ahora lee primero, y la política de la tienda es el último recurso.
+def test_el_prompt_pide_leer_la_politica_cuando_bloquea_una_de_sus_reglas():
+    # 4.1 (bitácora #55): con dos líneas ("dile cuál regla es" y "si pregunta por qué…") el agente respondía con la
+    # primera sin leer la política. Ahora es UNA regla: si bloquea el plazo, los no retornables o el límite, lee la
+    # política antes de responder, sin importar cómo pregunte el cliente; la política de la tienda es el último recurso.
     texto = prompt.SISTEMA
-    assert "lee primero la política de reembolsos (resource andina://politica-reembolsos" in texto
-    assert "Solo si la política no explica esa razón, di que es la política de la tienda." in texto
+    (linea,) = [l for l in texto.splitlines() if "andina://politica-reembolsos" in l]
+    assert linea.startswith("- Si una regla clara bloquea lo que pide el cliente, dile cuál regla es")
+    assert "antes de responder lee la política de reembolsos (resource andina://politica-reembolsos" in linea
+    assert "en la misma respuesta cuál regla aplica y por qué existe" in linea
+    assert "aunque el cliente no pregunte por qué" in linea
+    assert all(r in linea for r in ("plazo", "no retornables", "límite sin supervisor"))
+    assert "Solo si la política no explica la razón, di que es la política de la tienda." in linea
     assert texto.count("política de la tienda") == 1  # Una sola salida, y condicionada a haber leído
+    assert texto.count("dile cuál regla es") == 1  # Ninguna otra línea compite con esta
     assert "razón de fondo" not in texto and "no conoces" not in texto

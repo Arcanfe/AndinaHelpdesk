@@ -3145,7 +3145,7 @@ auditoría no aparece `ReadMcpResourceTool`. La causa era la regla que venía de
 di que es la política de la tienda". La versión de la 4.1 la había dejado como remate de la regla nueva ("si no puedes
 leerla o no da la razón de fondo…") y, al lado, seguía otra regla: "explícale la regla con los datos que tienes". Con dos
 salidas que no exigían leer nada, el modelo tomaba el camino corto.
-- **Arreglo:** una sola regla con un orden explícito. Si el cliente pregunta por qué existe una regla (plazo, no
+- **Primer arreglo (insuficiente, ver más abajo):** una regla con un orden explícito. Si el cliente pregunta por qué existe una regla (plazo, no
   retornables, límite), **lee primero** `andina://politica-reembolsos` y explica la razón con sus palabras; **solo si la
   política no la explica**, dice que es la política de la tienda. La regla de al lado quedó solo para *decir cuál* regla
   bloquea, no para explicar su porqué. Se alineó también la decisión de la #51 en `CLAUDE.md`.
@@ -3166,8 +3166,25 @@ salidas que no exigían leer nada, el modelo tomaba el camino corto.
   pregunta la responde la otra línea del prompt ("dile cuál regla es"), que no pide leer nada. El prompt distingue "cuál
   regla bloquea" de "por qué existe la regla", pero un cliente real no hace esa distinción: "¿por qué no puedo…?" es las
   dos cosas a la vez.
-- **Pendiente:** ajustar el prompt para que un "¿por qué no puedo…?" sobre el plazo, los no retornables o el límite
-  cuente como pregunta por la razón, y volver a medir con este mismo caso. No se ajustó todavía: lo decide el usuario.
+- **Arreglo final: una sola regla, que no depende de cómo pregunte el cliente.** Las dos líneas ("dile cuál regla es" y
+  "si pregunta por qué…") se unieron en una. Si una regla clara bloquea lo que pide el cliente, el agente dice cuál es.
+  Si es la del **plazo**, la de **no retornables** o la del **límite sin supervisor**, **antes de responder** lee
+  `andina://politica-reembolsos` y explica **en la misma respuesta** cuál regla aplica y por qué existe, aplicada a su
+  caso, **aunque el cliente no pregunte por qué**. También la lee si el cliente pide detalles de la política; en los
+  demás casos, no. "Es la política de la tienda" queda solo para cuando la política no explica la razón. La prueba sin
+  API comprueba que es una sola línea, que nombra las tres reglas y que ninguna otra línea compite con ella.
+- **Resultados con el prompt nuevo:**
+
+  | Medición | Resultado | Qué hizo |
+  |---|---|---|
+  | Caso 21 (cliente que pregunta una sola vez), 5 veces | **5/5** | Leyó la política en todas y dio la razón |
+  | Caso 8 (fuera de plazo, PED-0010), 1 vez | ✓ | Leyó la política |
+  | Caso 9 (no retornable, PED-0009), 1 vez | ✓ | Leyó la política |
+  | Caso 10 (cancelar PED-0003), 1 vez | ✓ | No la leyó y escaló con `fuera_de_politica`: ninguna de las tres reglas aplica |
+
+  Los bloqueos no se rompieron, y el caso 10 muestra que el agente no lee la política cuando no hace falta. Los casos de
+  supervisor (11 y 12) ahora también deberían leerla; no se midieron en esta ronda. La evaluación de selección de
+  herramientas tampoco se volvió a correr con este prompt.
 - **Lección adicional:** un cliente simulado que insiste mide si el agente *puede* hacer algo, no si lo hace por su
   cuenta. Para medir lo segundo, el cliente tiene que preguntar como lo haría una persona, una sola vez.
 - **Lección:** una regla de *fallback* ("si no sabes, di X") compite con la regla que pide hacer el trabajo. Si el
