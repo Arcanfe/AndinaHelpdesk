@@ -1,0 +1,402 @@
+[
+  {
+    "id": "F-001",
+    "tipo": "factura",
+    "formato": "tabla",
+    "caso_dificil": "total_no_coincide",
+    "formato_fecha": "iso",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "F-002",
+    "tipo": "factura",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "F-003",
+    "tipo": "factura",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-004",
+    "tipo": "factura",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "F-005",
+    "tipo": "factura",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-001",
+    "tipo": "devolucion",
+    "formato": "tabla",
+    "caso_dificil": "otro",
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "D-002",
+    "tipo": "devolucion",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "D-003",
+    "tipo": "devolucion",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-004",
+    "tipo": "devolucion",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "D-005",
+    "tipo": "devolucion",
+    "formato": "tabla",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-006",
+    "tipo": "factura",
+    "formato": "texto_corrido",
+    "caso_dificil": "otro",
+    "formato_fecha": "texto_largo",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "F-007",
+    "tipo": "factura",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "F-008",
+    "tipo": "factura",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-009",
+    "tipo": "factura",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "F-010",
+    "tipo": "factura",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-006",
+    "tipo": "devolucion",
+    "formato": "texto_corrido",
+    "caso_dificil": "campo_faltante",
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "D-007",
+    "tipo": "devolucion",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "D-008",
+    "tipo": "devolucion",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-009",
+    "tipo": "devolucion",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "D-010",
+    "tipo": "devolucion",
+    "formato": "texto_corrido",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-011",
+    "tipo": "factura",
+    "formato": "correo",
+    "caso_dificil": "total_no_coincide",
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "F-012",
+    "tipo": "factura",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "F-013",
+    "tipo": "factura",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-014",
+    "tipo": "factura",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "F-015",
+    "tipo": "factura",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-011",
+    "tipo": "devolucion",
+    "formato": "correo",
+    "caso_dificil": "otro",
+    "formato_fecha": "iso",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "D-012",
+    "tipo": "devolucion",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "D-013",
+    "tipo": "devolucion",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-014",
+    "tipo": "devolucion",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "D-015",
+    "tipo": "devolucion",
+    "formato": "correo",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-016",
+    "tipo": "factura",
+    "formato": "ocr",
+    "caso_dificil": "campo_faltante",
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "F-017",
+    "tipo": "factura",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "F-018",
+    "tipo": "factura",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-019",
+    "tipo": "factura",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "F-020",
+    "tipo": "factura",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-016",
+    "tipo": "devolucion",
+    "formato": "ocr",
+    "caso_dificil": "campo_faltante",
+    "formato_fecha": "texto_largo",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "D-017",
+    "tipo": "devolucion",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "D-018",
+    "tipo": "devolucion",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-019",
+    "tipo": "devolucion",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "D-020",
+    "tipo": "devolucion",
+    "formato": "ocr",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-021",
+    "tipo": "factura",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": "campo_faltante",
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "F-022",
+    "tipo": "factura",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": "total_no_coincide",
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "F-023",
+    "tipo": "factura",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "F-024",
+    "tipo": "factura",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "F-025",
+    "tipo": "factura",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-021",
+    "tipo": "devolucion",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "mmm. d de aaaa",
+    "formato_monto": "cop_centavos"
+  },
+  {
+    "id": "D-022",
+    "tipo": "devolucion",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "iso",
+    "formato_monto": "pesos"
+  },
+  {
+    "id": "D-023",
+    "tipo": "devolucion",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "dd/mm/aaaa",
+    "formato_monto": "puntos"
+  },
+  {
+    "id": "D-024",
+    "tipo": "devolucion",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "texto_largo",
+    "formato_monto": "entero"
+  },
+  {
+    "id": "D-025",
+    "tipo": "devolucion",
+    "formato": "columnas_desalineadas",
+    "caso_dificil": null,
+    "formato_fecha": "dd-mmm-aaaa",
+    "formato_monto": "cop_centavos"
+  }
+]

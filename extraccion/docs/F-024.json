@@ -1,0 +1,29 @@
+{
+  "id": "F-024",
+  "tipo": "factura",
+  "formato": "columnas_desalineadas",
+  "caso_dificil": null,
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "pesos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Papelería La Inventada",
+    "nit_proveedor": "000.218.774-1",
+    "numero_factura": "PLI-8357",
+    "fecha_emision": "2026-11-07",
+    "fecha_vencimiento": "2026-12-07",
+    "lineas": [
+      {
+        "descripcion": "Cajas de cartón medianas",
+        "cantidad": 4,
+        "precio_unitario": 3200,
+        "subtotal": 12800
+      }
+    ],
+    "subtotal": 12800,
+    "iva": 2432,
+    "total": 15232,
+    "categoria": "papeleria",
+    "categoria_detalle": null
+  }
+}

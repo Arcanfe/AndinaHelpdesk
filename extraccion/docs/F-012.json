@@ -1,0 +1,41 @@
+{
+  "id": "F-012",
+  "tipo": "factura",
+  "formato": "correo",
+  "caso_dificil": null,
+  "formato_fecha": "iso",
+  "formato_monto": "entero",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Tecnología Ejemplo del Valle S.A.S.",
+    "nit_proveedor": "000.481.263-5",
+    "numero_factura": "TEV-5046",
+    "fecha_emision": "2026-11-02",
+    "fecha_vencimiento": "2026-11-17",
+    "lineas": [
+      {
+        "descripcion": "Monitor 27\"",
+        "cantidad": 3,
+        "precio_unitario": 720000,
+        "subtotal": 2160000
+      },
+      {
+        "descripcion": "Cable HDMI",
+        "cantidad": 6,
+        "precio_unitario": 15000,
+        "subtotal": 90000
+      },
+      {
+        "descripcion": "Parlante bluetooth",
+        "cantidad": 1,
+        "precio_unitario": 168000,
+        "subtotal": 168000
+      }
+    ],
+    "subtotal": 2418000,
+    "iva": 459420,
+    "total": 2877420,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

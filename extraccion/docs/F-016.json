@@ -1,0 +1,43 @@
+{
+  "id": "F-016",
+  "tipo": "factura",
+  "formato": "ocr",
+  "caso_dificil": "campo_faltante",
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "puntos",
+  "campos_faltantes": [
+    "fecha_vencimiento"
+  ],
+  "esperado": {
+    "proveedor": "Mobiliario Imaginario S.A.S.",
+    "nit_proveedor": "000.352.640-8",
+    "numero_factura": "MIM-2905",
+    "fecha_emision": "2026-11-05",
+    "fecha_vencimiento": null,
+    "lineas": [
+      {
+        "descripcion": "Lámpara de escritorio",
+        "cantidad": 3,
+        "precio_unitario": 72000,
+        "subtotal": 216000
+      },
+      {
+        "descripcion": "Silla ergonómica",
+        "cantidad": 2,
+        "precio_unitario": 900000,
+        "subtotal": 1800000
+      },
+      {
+        "descripcion": "Escritorio en L",
+        "cantidad": 5,
+        "precio_unitario": 690000,
+        "subtotal": 3450000
+      }
+    ],
+    "subtotal": 5466000,
+    "iva": 1038540,
+    "total": 6504540,
+    "categoria": "muebles_oficina",
+    "categoria_detalle": null
+  }
+}

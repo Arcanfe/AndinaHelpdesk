@@ -1,0 +1,12 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Carlos Ruiz
+Correo: carlos.ruiz@example.com
+Pedido: PED-0005
+Fecha de la solicitud: 2026-12-06
+
+| Producto | Cantidad |
+|---|---|
+| Silla ergonómica | 1 |
+
+Motivo: llegó una semana después de la fecha prometida
+Monto solicitado: COP 1.500.000,00

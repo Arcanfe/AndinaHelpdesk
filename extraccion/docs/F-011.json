@@ -1,0 +1,29 @@
+{
+  "id": "F-011",
+  "tipo": "factura",
+  "formato": "correo",
+  "caso_dificil": "total_no_coincide",
+  "formato_fecha": "mmm. d de aaaa",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Papelería La Inventada",
+    "nit_proveedor": "000.218.774-1",
+    "numero_factura": "PLI-4917",
+    "fecha_emision": "2026-12-01",
+    "fecha_vencimiento": "2027-01-30",
+    "lineas": [
+      {
+        "descripcion": "Cajas de cartón medianas",
+        "cantidad": 10,
+        "precio_unitario": 3200,
+        "subtotal": 32000
+      }
+    ],
+    "subtotal": 32000,
+    "iva": 6080,
+    "total": 138080,
+    "categoria": "papeleria",
+    "categoria_detalle": null
+  }
+}

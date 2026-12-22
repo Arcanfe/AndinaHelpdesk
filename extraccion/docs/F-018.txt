@@ -1,0 +1,14 @@
+FACTURA ELECTRONICA DE VENTA N.º TFN-7623
+Proveedor: Transp0rtes Fictici0s del Norte S.A.S.
+NIT: 000.663.029-4
+Fccha de emisión: 03-dic-2026
+Fecha de vencimiento: 18-dic-2026
+Cliente: Tienda Andina (ficticia)
+
+Descripción  Cant.  Precio unitario  Subtota1
+Cargue y descargue  1  COP 120.OOO,O0  COP 12O.00O,0O
+Flete Bogotá - Medellín  1  COP 480.OO0,0O  COP 480.000,00
+
+Subtotal: COP 600.000,00
+IVA (19 %): COP 114.O00,00
+Total a pagar: COP 714.00O,OO

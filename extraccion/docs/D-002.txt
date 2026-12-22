@@ -1,0 +1,12 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Ana Gómez
+Correo: ana.gomez@example.com
+Pedido: PED-0001
+Fecha de la solicitud: 11 de diciembre de 2026
+
+| Producto | Cantidad |
+|---|---|
+| Mouse inalámbrico | 1 |
+
+Motivo: vino dañado en el envío
+Monto solicitado: 80.000 pesos

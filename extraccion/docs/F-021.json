@@ -1,0 +1,31 @@
+{
+  "id": "F-021",
+  "tipo": "factura",
+  "formato": "columnas_desalineadas",
+  "caso_dificil": "campo_faltante",
+  "formato_fecha": "dd-mmm-aaaa",
+  "formato_monto": "puntos",
+  "campos_faltantes": [
+    "nit_proveedor"
+  ],
+  "esperado": {
+    "proveedor": "Mobiliario Imaginario S.A.S.",
+    "nit_proveedor": null,
+    "numero_factura": "MIM-2977",
+    "fecha_emision": "2026-12-09",
+    "fecha_vencimiento": "2026-12-24",
+    "lineas": [
+      {
+        "descripcion": "Silla ergonómica",
+        "cantidad": 4,
+        "precio_unitario": 900000,
+        "subtotal": 3600000
+      }
+    ],
+    "subtotal": 3600000,
+    "iva": 684000,
+    "total": 4284000,
+    "categoria": "muebles_oficina",
+    "categoria_detalle": null
+  }
+}

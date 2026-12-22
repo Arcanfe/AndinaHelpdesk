@@ -1,0 +1,7 @@
+DEVOLUCION           09/12/2026
+CLIENTE             CORREO             PEDIDO
+Diego Torres           diego.torres@example.com   PED-0007
+PRODUCTO              CANT
+  Impresora multifuncional        1
+MOTIVO        llegó una semana después de la fecha prometida
+           VALOR            $800.000

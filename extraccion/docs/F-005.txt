@@ -1,0 +1,16 @@
+FACTURA ELECTRÓNICA DE VENTA N.º TEV-3179
+Proveedor: Tecnología Ejemplo del Valle S.A.S.
+NIT: 000.481.263-5
+Fecha de emisión: nov. 6 de 2026
+Fecha de vencimiento: dic. 6 de 2026
+Cliente: Tienda Andina (ficticia)
+
+| Descripción | Cant. | Precio unitario | Subtotal |
+|---|---|---|---|
+| Audífonos inalámbricos | 9 | $120.000 | $1.080.000 |
+| Cable HDMI | 8 | $15.000 | $120.000 |
+| Televisor 50" | 6 | $570.000 | $3.420.000 |
+
+Subtotal: $4.620.000
+IVA (19 %): $877.800
+Total a pagar: $5.497.800

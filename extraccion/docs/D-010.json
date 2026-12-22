@@ -1,0 +1,24 @@
+{
+  "id": "D-010",
+  "tipo": "devolucion",
+  "formato": "texto_corrido",
+  "caso_dificil": null,
+  "formato_fecha": "texto_largo",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "cliente_nombre": "Diego Torres",
+    "email": "diego.torres@example.com",
+    "numero_pedido": "PED-0010",
+    "fecha_solicitud": "2026-11-07",
+    "productos": [
+      {
+        "producto": "Parlante bluetooth",
+        "cantidad": 1
+      }
+    ],
+    "motivo": "defectuoso",
+    "motivo_detalle": null,
+    "monto_solicitado": 280000
+  }
+}

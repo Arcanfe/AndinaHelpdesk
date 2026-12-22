@@ -1,0 +1,12 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Ana Gómez
+Correo: ana.gomez@example.com
+Pedido: PED-0001
+Fecha de la solicitud: 09-dic-2026
+
+| Producto | Cantidad |
+|---|---|
+| Teclado mecánico | 1 |
+
+Motivo: vino dañado en el envío
+Monto solicitado: $250.000

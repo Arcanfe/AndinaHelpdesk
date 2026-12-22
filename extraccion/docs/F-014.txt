@@ -1,0 +1,17 @@
+De: ventas.mobimaginario@example.com
+Para: cuentasporpagar.andina@example.com
+Asunto: Factura MIM-2729 - Mobiliario Imaginario S.A.S.
+Fecha: 4 de noviembre de 2026
+
+Buenos días:
+
+Adjuntamos la factura MIM-2729 de Mobiliario Imaginario S.A.S. (NIT 000.352.640-8), emitida el 4 de noviembre de 2026.
+Detalle:
+- 2 x Archivador metálico @ 340.000 pesos = 680.000 pesos
+
+Subtotal 680.000 pesos, IVA 129.200 pesos, total 809.200 pesos.
+Por favor pagar antes del vencimiento: 3 de enero de 2027.
+
+Cordialmente,
+Área de facturación
+Mobiliario Imaginario S.A.S.

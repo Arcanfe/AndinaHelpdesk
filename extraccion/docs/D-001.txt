@@ -1,0 +1,12 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Ana Gómez
+Correo: ana.gomez.r@example.com
+Pedido: PED-0006
+Fecha de la solicitud: 12/12/2026
+
+| Producto | Cantidad |
+|---|---|
+| Lámpara de escritorio | 1 |
+
+Motivo: el color no combina con mi escritorio
+Monto solicitado: COP 120.000,00

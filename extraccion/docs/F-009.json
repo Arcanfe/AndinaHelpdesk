@@ -1,0 +1,35 @@
+{
+  "id": "F-009",
+  "tipo": "factura",
+  "formato": "texto_corrido",
+  "caso_dificil": null,
+  "formato_fecha": "iso",
+  "formato_monto": "pesos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Tecnología Ejemplo del Valle S.A.S.",
+    "nit_proveedor": "000.481.263-5",
+    "numero_factura": "TEV-8530",
+    "fecha_emision": "2026-12-12",
+    "fecha_vencimiento": "2027-01-11",
+    "lineas": [
+      {
+        "descripcion": "Teclado mecánico",
+        "cantidad": 4,
+        "precio_unitario": 150000,
+        "subtotal": 600000
+      },
+      {
+        "descripcion": "Audífonos in-ear",
+        "cantidad": 4,
+        "precio_unitario": 90000,
+        "subtotal": 360000
+      }
+    ],
+    "subtotal": 960000,
+    "iva": 182400,
+    "total": 1142400,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

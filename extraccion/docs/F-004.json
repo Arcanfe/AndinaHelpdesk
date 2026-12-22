@@ -1,0 +1,41 @@
+{
+  "id": "F-004",
+  "tipo": "factura",
+  "formato": "tabla",
+  "caso_dificil": null,
+  "formato_fecha": "dd-mmm-aaaa",
+  "formato_monto": "pesos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Tecnología Ejemplo del Valle S.A.S.",
+    "nit_proveedor": "000.481.263-5",
+    "numero_factura": "TEV-1092",
+    "fecha_emision": "2026-11-16",
+    "fecha_vencimiento": "2027-01-15",
+    "lineas": [
+      {
+        "descripcion": "Parlante bluetooth",
+        "cantidad": 3,
+        "precio_unitario": 168000,
+        "subtotal": 504000
+      },
+      {
+        "descripcion": "Monitor 27\"",
+        "cantidad": 5,
+        "precio_unitario": 720000,
+        "subtotal": 3600000
+      },
+      {
+        "descripcion": "Audífonos",
+        "cantidad": 10,
+        "precio_unitario": 210000,
+        "subtotal": 2100000
+      }
+    ],
+    "subtotal": 6204000,
+    "iva": 1178760,
+    "total": 7382760,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

@@ -1,0 +1,14 @@
+FACTURA ELECTRÓNICA DE VENTA N.º MIM-5840
+Proveedor: Mobi1iario Imaginario S.A.S.
+NIT: 000.352.640-8
+Fecha de emision: nov. 17 de 2026
+Fecha de vencimiento: ene. 16 de 2027
+Cliente: Tienda Andina (ficticia)
+
+Descripción  Cant.  Precio unitario  Subtotal
+Silla erg0nómica  9  900.00O pesos  8.100.OO0 pesos
+Archivador metálico  8  34O.0O0 pesos  2.72O.OO0 pesos
+
+Subtotal: 10.820.000 pesos
+IVA (19 %): 2.O55.80O pes0s
+Total a pagar: 12.875.800 pesos

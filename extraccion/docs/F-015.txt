@@ -1,0 +1,17 @@
+De: facturas.lainventada@example.com
+Para: cuentasporpagar.andina@example.com
+Asunto: Factura PLI-1915 - Papelería La Inventada
+Fecha: 03-dic-2026
+
+Buenos días:
+
+Adjuntamos la factura PLI-1915 de Papelería La Inventada (NIT 000.218.774-1), emitida el 03-dic-2026.
+Detalle:
+- 9 x Resma de papel carta @ $18.000 = $162.000
+
+Subtotal $162.000, IVA $30.780, total $192.780.
+Por favor pagar antes del vencimiento: 02-ene-2027.
+
+Cordialmente,
+Área de facturación
+Papelería La Inventada

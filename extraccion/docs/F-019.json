@@ -1,0 +1,35 @@
+{
+  "id": "F-019",
+  "tipo": "factura",
+  "formato": "ocr",
+  "caso_dificil": null,
+  "formato_fecha": "mmm. d de aaaa",
+  "formato_monto": "pesos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Mobiliario Imaginario S.A.S.",
+    "nit_proveedor": "000.352.640-8",
+    "numero_factura": "MIM-5840",
+    "fecha_emision": "2026-11-17",
+    "fecha_vencimiento": "2027-01-16",
+    "lineas": [
+      {
+        "descripcion": "Silla ergonómica",
+        "cantidad": 9,
+        "precio_unitario": 900000,
+        "subtotal": 8100000
+      },
+      {
+        "descripcion": "Archivador metálico",
+        "cantidad": 8,
+        "precio_unitario": 340000,
+        "subtotal": 2720000
+      }
+    ],
+    "subtotal": 10820000,
+    "iva": 2055800,
+    "total": 12875800,
+    "categoria": "muebles_oficina",
+    "categoria_detalle": null
+  }
+}

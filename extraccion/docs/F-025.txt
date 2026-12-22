@@ -1,0 +1,12 @@
+FACTURA      DFC-8654
+PROVEEDOR Distribuidora Ficticia de Cómputo Ltda.       NIT
+              000.907.115-2
+FECHA          VENCE
+8 de diciembre de 2026       6 de febrero de 2027
+DESCRIPCION     CANT  VR UNIT        VR TOTAL
+Audífonos inalámbricos   10  $120.000   $1.200.000
+Impresora multifuncional            8         $480.000             $3.840.000
+Cargador rápido USB-C              5        $54.000            $270.000
+              SUBTOTAL $5.310.000
+IVA           $1.008.900
+            TOTAL          $6.318.900

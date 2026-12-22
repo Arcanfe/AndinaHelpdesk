@@ -1,0 +1,24 @@
+{
+  "id": "D-005",
+  "tipo": "devolucion",
+  "formato": "tabla",
+  "caso_dificil": null,
+  "formato_fecha": "iso",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "cliente_nombre": "Carlos Ruiz",
+    "email": "carlos.ruiz@example.com",
+    "numero_pedido": "PED-0005",
+    "fecha_solicitud": "2026-12-06",
+    "productos": [
+      {
+        "producto": "Silla ergonómica",
+        "cantidad": 1
+      }
+    ],
+    "motivo": "llego_tarde",
+    "motivo_detalle": null,
+    "monto_solicitado": 1500000
+  }
+}

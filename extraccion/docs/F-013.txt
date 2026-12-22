@@ -1,0 +1,18 @@
+De: facturacion.tecnoejemplo@example.com
+Para: cuentasporpagar.andina@example.com
+Asunto: Factura TEV-3059 - Tecnología Ejemplo del Valle S.A.S.
+Fecha: 05/12/2026
+
+Buenos días:
+
+Adjuntamos la factura TEV-3059 de Tecnología Ejemplo del Valle S.A.S. (NIT 000.481.263-5), emitida el 05/12/2026.
+Detalle:
+- 9 x Audífonos in-ear @ COP 90.000,00 = COP 810.000,00
+- 6 x Televisor 50" @ COP 570.000,00 = COP 3.420.000,00
+
+Subtotal COP 4.230.000,00, IVA COP 803.700,00, total COP 5.033.700,00.
+Por favor pagar antes del vencimiento: 04/01/2027.
+
+Cordialmente,
+Área de facturación
+Tecnología Ejemplo del Valle S.A.S.

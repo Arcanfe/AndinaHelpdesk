@@ -1,0 +1,12 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Lucía Martinez
+Correo: lucia.m@example.com
+Pedido: PED-0009
+Fccha de la s0licitud: 2026-12-12
+
+Producto  Cantidad
+Audífonos in-ear  1
+Funda de celular persona1izada  1
+
+Motivo: me arrepenti de la compra
+Monto solicitado: 21O000

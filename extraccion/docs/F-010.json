@@ -1,0 +1,41 @@
+{
+  "id": "F-010",
+  "tipo": "factura",
+  "formato": "texto_corrido",
+  "caso_dificil": null,
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Transportes Ficticios del Norte S.A.S.",
+    "nit_proveedor": "000.663.029-4",
+    "numero_factura": "TFN-8837",
+    "fecha_emision": "2026-11-05",
+    "fecha_vencimiento": "2026-12-05",
+    "lineas": [
+      {
+        "descripcion": "Flete Bogotá - Cali",
+        "cantidad": 1,
+        "precio_unitario": 650000,
+        "subtotal": 650000
+      },
+      {
+        "descripcion": "Flete Bogotá - Medellín",
+        "cantidad": 1,
+        "precio_unitario": 480000,
+        "subtotal": 480000
+      },
+      {
+        "descripcion": "Seguro de carga",
+        "cantidad": 1,
+        "precio_unitario": 45000,
+        "subtotal": 45000
+      }
+    ],
+    "subtotal": 1175000,
+    "iva": 223250,
+    "total": 1398250,
+    "categoria": "transporte",
+    "categoria_detalle": null
+  }
+}

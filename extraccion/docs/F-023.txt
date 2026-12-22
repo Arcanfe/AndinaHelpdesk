@@ -1,0 +1,11 @@
+FACTURA            DFC-8404
+PROVEEDOR Distribuidora Ficticia de Cómputo Ltda.    NIT
+        000.907.115-2
+FECHA    VENCE
+2026-12-10     2027-01-09
+DESCRIPCION              CANT            VR UNIT   VR TOTAL
+Cable HDMI         1   COP 15.000,00     COP 15.000,00
+Televisor 50"    4     COP 570.000,00        COP 2.280.000,00
+            SUBTOTAL COP 2.295.000,00
+IVA                COP 436.050,00
+     TOTAL              COP 2.731.050,00

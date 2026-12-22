@@ -1,0 +1,28 @@
+{
+  "id": "D-008",
+  "tipo": "devolucion",
+  "formato": "texto_corrido",
+  "caso_dificil": null,
+  "formato_fecha": "iso",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "cliente_nombre": "Ana Gómez",
+    "email": "ana.gomez@example.com",
+    "numero_pedido": "PED-0001",
+    "fecha_solicitud": "2026-12-04",
+    "productos": [
+      {
+        "producto": "Mouse inalámbrico",
+        "cantidad": 2
+      },
+      {
+        "producto": "Teclado mecánico",
+        "cantidad": 1
+      }
+    ],
+    "motivo": "llego_tarde",
+    "motivo_detalle": null,
+    "monto_solicitado": 410000
+  }
+}

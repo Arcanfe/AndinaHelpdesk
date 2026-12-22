@@ -1,0 +1,29 @@
+{
+  "id": "F-006",
+  "tipo": "factura",
+  "formato": "texto_corrido",
+  "caso_dificil": "otro",
+  "formato_fecha": "texto_largo",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Servicios Generales Ejemplo Ltda.",
+    "nit_proveedor": "000.590.388-6",
+    "numero_factura": "SGE-2363",
+    "fecha_emision": "2026-11-24",
+    "fecha_vencimiento": "2026-12-24",
+    "lineas": [
+      {
+        "descripcion": "Fumigación de bodega",
+        "cantidad": 1,
+        "precio_unitario": 380000,
+        "subtotal": 380000
+      }
+    ],
+    "subtotal": 380000,
+    "iva": 72200,
+    "total": 452200,
+    "categoria": "otro",
+    "categoria_detalle": "Fumigación de bodega"
+  }
+}

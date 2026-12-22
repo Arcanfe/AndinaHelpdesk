@@ -1,0 +1,7 @@
+DEVOLUCION              dic. 7 de 2026
+CLIENTE  CORREO             PEDIDO
+Ana Gómez  ana.gomez.r@example.com           PED-0006
+PRODUCTO  CANT
+     Lámpara de escritorio       1
+MOTIVO        llegó con la caja rota y el producto golpeado
+      VALOR           COP 120.000,00

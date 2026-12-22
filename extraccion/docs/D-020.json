@@ -1,0 +1,32 @@
+{
+  "id": "D-020",
+  "tipo": "devolucion",
+  "formato": "ocr",
+  "caso_dificil": null,
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "cliente_nombre": "Lucía Martínez",
+    "email": "lucia.m@example.com",
+    "numero_pedido": "PED-0009",
+    "fecha_solicitud": "2026-12-15",
+    "productos": [
+      {
+        "producto": "Funda de celular personalizada",
+        "cantidad": 1
+      },
+      {
+        "producto": "Cargador rápido USB-C",
+        "cantidad": 1
+      },
+      {
+        "producto": "Audífonos in-ear",
+        "cantidad": 1
+      }
+    ],
+    "motivo": "llego_danado",
+    "motivo_detalle": null,
+    "monto_solicitado": 300000
+  }
+}

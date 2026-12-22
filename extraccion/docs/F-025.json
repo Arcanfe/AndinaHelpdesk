@@ -1,0 +1,41 @@
+{
+  "id": "F-025",
+  "tipo": "factura",
+  "formato": "columnas_desalineadas",
+  "caso_dificil": null,
+  "formato_fecha": "texto_largo",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Distribuidora Ficticia de Cómputo Ltda.",
+    "nit_proveedor": "000.907.115-2",
+    "numero_factura": "DFC-8654",
+    "fecha_emision": "2026-12-08",
+    "fecha_vencimiento": "2027-02-06",
+    "lineas": [
+      {
+        "descripcion": "Audífonos inalámbricos",
+        "cantidad": 10,
+        "precio_unitario": 120000,
+        "subtotal": 1200000
+      },
+      {
+        "descripcion": "Impresora multifuncional",
+        "cantidad": 8,
+        "precio_unitario": 480000,
+        "subtotal": 3840000
+      },
+      {
+        "descripcion": "Cargador rápido USB-C",
+        "cantidad": 5,
+        "precio_unitario": 54000,
+        "subtotal": 270000
+      }
+    ],
+    "subtotal": 5310000,
+    "iva": 1008900,
+    "total": 6318900,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

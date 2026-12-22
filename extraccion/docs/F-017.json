@@ -1,0 +1,47 @@
+{
+  "id": "F-017",
+  "tipo": "factura",
+  "formato": "ocr",
+  "caso_dificil": null,
+  "formato_fecha": "texto_largo",
+  "formato_monto": "entero",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Mobiliario Imaginario S.A.S.",
+    "nit_proveedor": "000.352.640-8",
+    "numero_factura": "MIM-4031",
+    "fecha_emision": "2026-11-06",
+    "fecha_vencimiento": "2027-01-05",
+    "lineas": [
+      {
+        "descripcion": "Lámpara de escritorio",
+        "cantidad": 2,
+        "precio_unitario": 72000,
+        "subtotal": 144000
+      },
+      {
+        "descripcion": "Silla ergonómica",
+        "cantidad": 3,
+        "precio_unitario": 900000,
+        "subtotal": 2700000
+      },
+      {
+        "descripcion": "Archivador metálico",
+        "cantidad": 8,
+        "precio_unitario": 340000,
+        "subtotal": 2720000
+      },
+      {
+        "descripcion": "Escritorio en L",
+        "cantidad": 2,
+        "precio_unitario": 690000,
+        "subtotal": 1380000
+      }
+    ],
+    "subtotal": 6944000,
+    "iva": 1319360,
+    "total": 8263360,
+    "categoria": "muebles_oficina",
+    "categoria_detalle": null
+  }
+}

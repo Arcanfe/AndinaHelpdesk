@@ -1,0 +1,16 @@
+FACTURA ELECTRÓNICA DE VENTA N.º MIM-4031
+Proveedor: Mobiliario Imaginario S.A.S.
+NIT: 000.352.640-8
+Fecha de emision: 6 de novicmbre de 2026
+Fecha de vencimiento: 5 de enero de 2027
+Clicnte: Tienda Andina (ficticia)
+
+Descripción  Cant.  Precio unitario  Subtotal
+Lampara de escritorio  2  72OO0  1440OO
+Silla ergonórnica  3  90OOOO  27000OO
+Archivador metálico  8  340000  272O0OO
+Escritorio en L  2  6900O0  1380000
+
+Subtotal: 69440O0
+IVA (19 %): 131936O
+Total a pagar: 8263360

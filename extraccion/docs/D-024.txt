@@ -1,0 +1,8 @@
+DEVOLUCION            6 de diciembre de 2026
+CLIENTE         CORREO        PEDIDO
+Ana Gómez    ana.gomez@example.com            PED-0001
+PRODUCTO            CANT
+          Mouse inalámbrico       1
+  Teclado mecánico         1
+MOTIVO      viene defectuoso y falla todo el tiempo
+      VALOR          330000

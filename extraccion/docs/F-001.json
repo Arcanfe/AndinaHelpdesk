@@ -1,0 +1,47 @@
+{
+  "id": "F-001",
+  "tipo": "factura",
+  "formato": "tabla",
+  "caso_dificil": "total_no_coincide",
+  "formato_fecha": "iso",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Papelería La Inventada",
+    "nit_proveedor": "000.218.774-1",
+    "numero_factura": "PLI-9320",
+    "fecha_emision": "2026-12-04",
+    "fecha_vencimiento": "2027-01-03",
+    "lineas": [
+      {
+        "descripcion": "Resma de papel carta",
+        "cantidad": 5,
+        "precio_unitario": 18000,
+        "subtotal": 90000
+      },
+      {
+        "descripcion": "Caja de bolígrafos x12",
+        "cantidad": 9,
+        "precio_unitario": 9500,
+        "subtotal": 85500
+      },
+      {
+        "descripcion": "Cajas de cartón medianas",
+        "cantidad": 8,
+        "precio_unitario": 3200,
+        "subtotal": 25600
+      },
+      {
+        "descripcion": "Cinta de embalaje",
+        "cantidad": 6,
+        "precio_unitario": 4500,
+        "subtotal": 27000
+      }
+    ],
+    "subtotal": 228100,
+    "iva": 43339,
+    "total": 281439,
+    "categoria": "papeleria",
+    "categoria_detalle": null
+  }
+}

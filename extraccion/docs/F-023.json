@@ -1,0 +1,35 @@
+{
+  "id": "F-023",
+  "tipo": "factura",
+  "formato": "columnas_desalineadas",
+  "caso_dificil": null,
+  "formato_fecha": "iso",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Distribuidora Ficticia de Cómputo Ltda.",
+    "nit_proveedor": "000.907.115-2",
+    "numero_factura": "DFC-8404",
+    "fecha_emision": "2026-12-10",
+    "fecha_vencimiento": "2027-01-09",
+    "lineas": [
+      {
+        "descripcion": "Cable HDMI",
+        "cantidad": 1,
+        "precio_unitario": 15000,
+        "subtotal": 15000
+      },
+      {
+        "descripcion": "Televisor 50\"",
+        "cantidad": 4,
+        "precio_unitario": 570000,
+        "subtotal": 2280000
+      }
+    ],
+    "subtotal": 2295000,
+    "iva": 436050,
+    "total": 2731050,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

@@ -1,0 +1,8 @@
+DEVOLUCION          2026-11-24
+CLIENTE  CORREO         PEDIDO
+Marta Salazar              marta.salazar@example.com  PED-0008
+PRODUCTO            CANT
+           Tableta digitalizadora    1
+   Audífonos inalámbricos         2
+MOTIVO         llegó una semana después de la fecha prometida
+             VALOR          900.000 pesos

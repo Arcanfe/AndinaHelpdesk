@@ -1,0 +1,14 @@
+FACTURA ELECTRÓNICA DE VENTA N.º DFC-3042
+Proveedor: Distribuidora Ficticia de Cómputo Ltda.
+NIT: 000.907.115-2
+Fecha de emisión: 13 de noviembre de 2026
+Fecha de vencimiento: 13 de diciembre de 2026
+Cliente: Tienda Andina (ficticia)
+
+| Descripción | Cant. | Precio unitario | Subtotal |
+|---|---|---|---|
+| Impresora multifuncional | 4 | COP 480.000,00 | COP 1.920.000,00 |
+
+Subtotal: COP 1.920.000,00
+IVA (19 %): COP 364.800,00
+Total a pagar: COP 2.284.800,00

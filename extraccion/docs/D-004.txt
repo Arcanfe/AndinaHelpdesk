@@ -1,0 +1,13 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Marta Salazar
+Correo: marta.salazar@example.com
+Pedido: PED-0008
+Fecha de la solicitud: nov. 20 de 2026
+
+| Producto | Cantidad |
+|---|---|
+| Tableta digitalizadora | 1 |
+| Audífonos inalámbricos | 2 |
+
+Motivo: llegó tarde y ya no lo necesitaba a tiempo
+Monto solicitado: 900000

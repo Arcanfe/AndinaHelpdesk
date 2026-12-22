@@ -1,0 +1,41 @@
+{
+  "id": "F-005",
+  "tipo": "factura",
+  "formato": "tabla",
+  "caso_dificil": null,
+  "formato_fecha": "mmm. d de aaaa",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Tecnología Ejemplo del Valle S.A.S.",
+    "nit_proveedor": "000.481.263-5",
+    "numero_factura": "TEV-3179",
+    "fecha_emision": "2026-11-06",
+    "fecha_vencimiento": "2026-12-06",
+    "lineas": [
+      {
+        "descripcion": "Audífonos inalámbricos",
+        "cantidad": 9,
+        "precio_unitario": 120000,
+        "subtotal": 1080000
+      },
+      {
+        "descripcion": "Cable HDMI",
+        "cantidad": 8,
+        "precio_unitario": 15000,
+        "subtotal": 120000
+      },
+      {
+        "descripcion": "Televisor 50\"",
+        "cantidad": 6,
+        "precio_unitario": 570000,
+        "subtotal": 3420000
+      }
+    ],
+    "subtotal": 4620000,
+    "iva": 877800,
+    "total": 5497800,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

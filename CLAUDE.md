@@ -31,6 +31,9 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   ⚠️ **Llama a la API y cuesta** (unos 0,06 USD los 23 casos): muestra el costo estimado y pide confirmación (`s`). Usa bases
   temporales y "hoy" fijo. Meta: 80 % del total. Los fallos quedan en `registros/conversaciones/<fecha-hora>/` (fuera de git).
   Correrla después de cambiar el prompt, las descripciones de las herramientas o el agente.
+- Documentos de prueba de la extracción (4.4): `python -m extraccion.generar_documentos`. Regenera `extraccion/docs/`
+  (50 documentos con su respuesta en JSON e `indice.json`); determinista, sin API. Están en git: después de cambiar el
+  generador, regenerarlos y subirlos (si no, falla `tests/test_documentos_extraccion.py`).
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -106,7 +109,12 @@ tests/
   test_seed_fechas.py      # Seed relativo a hoy: con la referencia no cambia; con otra fecha todo se desplaza igual y las relaciones se conservan
   test_arranque.py         # Fallar rápido: esquema viejo (tabla o columna que falta) y sin llave detienen el MCP y el agente
   test_escalado.py         # escalar_a_humano: verificado / no verificado (sin datos de la base), handoff, límite, un ticket por caso, esquema
+  test_documentos_extraccion.py # Documentos de la 4.4: deterministas, iguales a git, mezcla esperada, exactos por construcción, nada real
 pytest.ini        # testpaths = tests, pythonpath = .
+extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8). Sin API todavía
+  generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija)
+  docs/           # <id>.txt + <id>.json (respuesta correcta) e indice.json (tipo, formato, caso difícil); en git, con LF
+.gitattributes    # extraccion/docs/** con LF siempre (la prueba compara byte a byte)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
   conversaciones.py # 21 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
@@ -180,7 +188,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.3b terminadas (bitácora #54 a #60; la #60 cierra el hueco de la 4.3b). La 4.4 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.4 terminadas (bitácora #54 a #61; la #60 cierra el hueco de la 4.3b). La 4.5 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -216,7 +224,8 @@ productos no retornables) se agregaron en la etapa 3.2, primero en código y des
 
 ### Etapas de la Fase 4
 
-Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitácora #53).
+Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitácora #53). Las etapas 4.4 a 4.8 (pipeline
+de extracción) se detallan cuando el usuario inicie cada una.
 
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
@@ -225,7 +234,11 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 | 4.2 | Contadores de intentos fallidos de verificación por cliente, guardados en la base y con tiempo de espera | ✅ Terminada |
 | 4.3a | Cancelar pedidos: `cancelar_pedido` (solo `pendiente` o `pagado`, con reembolso del total si estaba pagado, en una sola transacción) y confirmación en la consola | ✅ Terminada |
 | 4.3b | Reembolso de pedidos que ya estaban cancelados y pagados (por `procesar_reembolso`: total, sin plazo ni retornables, con el límite) | ✅ Terminada |
-| 4.4 a 4.8 | Pipeline de extracción, según el plan original de la Fase 4 (se detalla al llegar) | ⏳ Pendiente |
+| 4.4 | Documentos de prueba con su respuesta correcta: unos 50, generados por un script determinista, con formatos variados y casos difíciles marcados | ✅ Terminada |
+| 4.5 | Schema y extracción con `tool_use`: campos que pueden quedar en `null` y categorías con "otro"; medir la precisión por campo y por tipo de documento | ⏳ Pendiente |
+| 4.6 | Ejemplos few-shot para los formatos que fallen en la 4.5; medir antes y después | ⏳ Pendiente |
+| 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento | ⏳ Pendiente |
+| 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos) y guardado en la tabla `facturas` | ⏳ Pendiente |
 | 4.9 | Cierre de la fase | ⏳ Pendiente |
 
 ## Decisiones tomadas
@@ -386,6 +399,21 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 - Seed (4.3a, decisión del usuario): la clienta **Sofía Rincón** (cliente 8) con PED-0011 (pagado, 450.000, con un
   producto no retornable) y PED-0012 (pagado, 950.000, supera el límite). Ningún cliente existente cambia.
 - Permisos (4.3a): `mcp__andina__cancelar_pedido` va en `ask` en `.claude/settings.json`, como `procesar_reembolso`.
+- Extracción (4.4, bitácora #61): los documentos de prueba los genera un **script determinista**
+  (`extraccion/generar_documentos.py`, `random.Random(SEMILLA)`, fechas fijas, sin "hoy"). Decide **primero los datos y
+  después los escribe**: la respuesta correcta es exacta por construcción, nunca se lee del texto. No se generan con Claude.
+- Extracción (4.4): **25 facturas** de proveedores y **25 solicitudes de devolución**, 5 de cada tipo en cada uno de los
+  **5 formatos** (`tabla`, `texto_corrido`, `correo`, `ocr`, `columnas_desalineadas`), con 5 formatos de fecha y 4 de
+  monto. La respuesta normaliza: fechas ISO y montos en pesos enteros. En `ocr`, el ruido solo toca palabras (y algún
+  `0` de un monto como `O`): la respuesta es el valor verdadero.
+- Extracción (4.4): **10 casos difíciles**, **uno por documento** y 2 por formato, marcados en `caso_dificil`:
+  `campo_faltante` (4; va en `null` y se lista en `campos_faltantes`), `total_no_coincide` (3 facturas; la respuesta trae
+  el total **impreso**: detectarlo es de la 4.7) y `otro` (3; categoría o motivo fuera de la lista, con el detalle tal como
+  está en el texto). Ningún otro campo es `null`.
+- Extracción (4.4): **nada real**. Proveedores con nombres de ejemplo, NIT con el prefijo `000.` (no existe) y correos
+  `@example.com`. Las devoluciones usan clientes, pedidos entregados y productos del seed (`scripts/seed.py`).
+- Extracción (4.4, decisión del usuario): `extraccion/docs/` **va en git**; la prueba exige que el script lo regenere
+  idéntico. `.gitattributes` fija LF para esa carpeta (con `core.autocrlf`, git los dejaría con CRLF).
 
 ## Pendientes para fases futuras
 

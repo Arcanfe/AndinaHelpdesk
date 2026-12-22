@@ -148,6 +148,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 58 | 2026-12-21 | 4 | 🏛️ | Cancelar pedidos: dos cambios en una transacción y una confirmación que no filtra datos |
 | 59 | 2026-12-21 | 4 | 🏛️ | Reembolso de pedidos ya cancelados y pagados: "pagado" según el método de pago |
 | 60 | 2026-12-21 | 4 | 🏛️ | Se cierra el hueco de la #59: la columna `pedidos.pagado` decide, no el método de pago |
+| 61 | 2026-12-22 | 4 | 🏛️ | Documentos de prueba para la extracción: datos primero, texto después |
 
 ---
 
@@ -3728,5 +3729,102 @@ No hubo escalados inesperados.
   eliminado. Cuando se anota un descarte, conviene anotar también de qué depende: si eso cambia, el descarte se revisa.
 - **Un dato del pasado no se deduce del presente.** "¿Se pagó?" no sale del estado actual ni del medio de pago: hay que
   guardarlo cuando ocurre.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 61. 🏛️ Documentos de prueba para la extracción: datos primero, texto después
+
+**Contexto:** las etapas 4.4 a 4.8 arman un pipeline de extracción. Claude va a leer documentos (facturas de proveedores
+y solicitudes de devolución) y devolver sus datos en JSON. Para saber si lo hace bien hay que medir, y para medir hace
+falta un conjunto de documentos cuya respuesta correcta se conozca **con certeza**. Esta es la etapa 4.4: solo los
+documentos. Todavía no hay extracción ni llamadas a la API.
+
+**Decisión / Cambio:**
+- **Un generador**, `extraccion/generar_documentos.py` (`python -m extraccion.generar_documentos`), escribe 50
+  documentos en `extraccion/docs/`: `<id>.txt` (el documento) y `<id>.json` (la respuesta correcta), más
+  `indice.json`.
+- **Datos primero, texto después.** Para cada documento, el script decide los datos (proveedor, líneas, montos, fechas,
+  cliente, motivo) y después los escribe en un formato. La respuesta correcta es exacta por construcción: nunca se lee
+  de vuelta del texto, así que no puede tener un error de lectura.
+- **Determinista:**
+  - una sola instancia de `random.Random(SEMILLA)`, nunca el `random` global;
+  - fechas fijas (noviembre y diciembre de 2026), sin depender de "hoy";
+  - UTF-8 con LF y JSON con un orden fijo.
+
+  Dos corridas dan los mismos bytes.
+- **Mezcla** (decisión del usuario: 25 y 25):
+  - 25 facturas y 25 devoluciones;
+  - 5 formatos (`tabla`, `texto_corrido`, `correo`, `ocr`, `columnas_desalineadas`), con 5 documentos de cada tipo
+    en cada formato;
+  - 5 formatos de fecha (`2026-12-05`, `05/12/2026`, `5 de diciembre de 2026`, `05-dic-2026` y
+    `dic. 5 de 2026`);
+  - 4 formatos de monto (`$1.250.000`, `1250000`, `COP 1.250.000,00` y `1.250.000 pesos`).
+
+  La respuesta siempre normaliza las fechas a formato ISO y los montos a pesos enteros.
+- **OCR:** el ruido (o→0, l→1, m→rn, e→c y tildes perdidas) solo toca palabras. En los montos, algún `0` se lee como
+  `O`, una confusión recuperable. Nunca toca códigos, NIT ni correos, porque ahí el dato se perdería y la respuesta
+  "verdadera" no se podría sacar del documento.
+- **10 casos difíciles**, uno por documento y 2 por formato:
+  - `campo_faltante` (4): el campo no está en el texto, ni su etiqueta ni su valor. En la respuesta va en `null` y se
+    lista en `campos_faltantes`. Ningún otro campo es `null`, para que un `null` siempre signifique "no estaba".
+  - `total_no_coincide` (3 facturas): el total impreso no es la suma de las líneas más el IVA. La respuesta trae **lo
+    que dice el documento**: extraer es copiar bien, y detectar que no cuadra es la validación de la 4.7.
+  - `otro` (3): una categoría o un motivo fuera de la lista va a `otro`, con el detalle tal como aparece en el texto.
+- **El índice** (`indice.json`) trae el tipo, el formato, el caso difícil, el formato de fecha y el de monto de cada
+  documento, para medir por grupo en la 4.5.
+- **Nada real:**
+  - los proveedores tienen nombres de ejemplo ("Papelería La Inventada", "Mobiliario Imaginario S.A.S.");
+  - los NIT empiezan por `000.`, un prefijo que no existe;
+  - todos los correos son `@example.com`;
+  - las devoluciones usan clientes, pedidos entregados y productos del seed, con cantidades y montos coherentes con ese
+    pedido (por ejemplo, PED-0009 de Lucía).
+- **En git** (decisión del usuario): `extraccion/docs/` se sube.
+  - Una prueba exige que el script lo regenere idéntico, byte a byte. Si alguien edita un documento a mano, o cambia
+    el generador sin regenerar, falla.
+  - `.gitattributes` fija LF para esa carpeta: con `core.autocrlf=true` (como en este equipo), git los dejaría con CRLF
+    al clonar y la comparación fallaría sin que nada hubiera cambiado.
+
+**Alternativas descartadas:**
+- *Generar los documentos con Claude.* La respuesta "correcta" saldría de un modelo, y no sería exacta. Además, la
+  prueba dejaría de ser determinista y costaría.
+- *Escribirlos a mano.* No escala a 50 documentos, y cambiar una regla obligaría a reescribirlos.
+- *Varios casos difíciles en un mismo documento.* Si un documento con un total mal sumado **y** un campo faltante sale
+  mal, no se sabría cuál de los dos lo causó. Con uno por documento, la precisión por grupo dice qué falla.
+- *No subirlos a git.* Se verían solo después de correr el script, y la 4.5 dependería de ese paso previo.
+
+**Qué se rompió:** solo en las pruebas, mientras se escribían.
+- **Un archivo de más en la comparación:** el fixture automático de `conftest.py` crea la base temporal en `tmp_path`,
+  así que "dos corridas, los mismos archivos" encontraba un `prueba.db` extra. Se generó en una subcarpeta.
+- **Un falso positivo:** la etiqueta "nit" aparecía dentro de "VR UNIT". La prueba de que un campo falta busca la
+  etiqueta al inicio de una palabra.
+- En el generador, el formato de fecha rotaba en ciclos de 5 y caía siempre igual en el primer documento de cada grupo,
+  justo el del caso difícil (todos en ISO). Ahora el ciclo se desplaza en cada grupo, y una prueba pide al menos 4
+  formatos de fecha entre los casos difíciles.
+
+**Pruebas (sin API, `tests/test_documentos_extraccion.py`, 18):**
+- **Determinista:** dos corridas dan los mismos bytes, el resultado es igual a lo que está en git y el generador solo
+  borra sus propios archivos.
+- **Respuestas:** cada `.txt` tiene su `.json`, y el índice coincide con ellos.
+- **Mezcla:** 25 y 25, 5 de cada tipo en cada formato, 10 casos difíciles (4, 3 y 3) con 2 por formato, y la variedad
+  de formatos de fecha y de monto.
+- **Exactas por construcción:**
+  - las líneas cuadran, y el total también, salvo en `total_no_coincide`;
+  - los campos que faltan están en `null` y ni su etiqueta ni su valor aparecen en el texto;
+  - el detalle de `otro` está en el texto;
+  - el número de factura, el de pedido y el NIT están en el texto;
+  - las fechas de la respuesta están en formato ISO, y la fecha está escrita en el formato del índice.
+- **Nada real:** los NIT empiezan por `000.`, los correos son `@example.com` y cada devolución sale de un pedido del
+  seed, con sus productos, cantidades y monto.
+- **Sin API:** el módulo no menciona `anthropic`.
+
+**Qué se aprendió:**
+- **La respuesta correcta se construye, no se lee.** Si el script genera el texto a partir de los datos, cualquier
+  diferencia entre lo que extrae Claude y la respuesta es un error de la extracción, nunca del conjunto de prueba.
+- **Un caso difícil por documento hace legible la medición.** Mezclar dificultades en un mismo documento esconde la
+  causa del error.
+- **Lo que está en git también se prueba.** Comparar los archivos subidos con lo que genera el script evita que
+  diverjan en silencio.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

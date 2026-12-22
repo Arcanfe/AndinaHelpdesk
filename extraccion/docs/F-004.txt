@@ -1,0 +1,16 @@
+FACTURA ELECTRÓNICA DE VENTA N.º TEV-1092
+Proveedor: Tecnología Ejemplo del Valle S.A.S.
+NIT: 000.481.263-5
+Fecha de emisión: 16-nov-2026
+Fecha de vencimiento: 15-ene-2027
+Cliente: Tienda Andina (ficticia)
+
+| Descripción | Cant. | Precio unitario | Subtotal |
+|---|---|---|---|
+| Parlante bluetooth | 3 | 168.000 pesos | 504.000 pesos |
+| Monitor 27" | 5 | 720.000 pesos | 3.600.000 pesos |
+| Audífonos | 10 | 210.000 pesos | 2.100.000 pesos |
+
+Subtotal: 6.204.000 pesos
+IVA (19 %): 1.178.760 pesos
+Total a pagar: 7.382.760 pesos

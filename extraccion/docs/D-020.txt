@@ -1,0 +1,13 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Lucía Martínez
+Correo: lucia.m@example.com
+Pcdido: PED-0009
+Fecha de la so1icitud: 15/12/2026
+
+Producto  Cantidad
+Funda de celular personalizada  1
+Cargador rápido USB-C  1
+Audífonos in-ear  1
+
+Motivo: llegó con la caja rota y el producto g0lpeado
+Monto solicitado: COP 300.O0O,OO

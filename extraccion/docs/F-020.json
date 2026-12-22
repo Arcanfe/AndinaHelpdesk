@@ -1,0 +1,35 @@
+{
+  "id": "F-020",
+  "tipo": "factura",
+  "formato": "ocr",
+  "caso_dificil": null,
+  "formato_fecha": "iso",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Distribuidora Ficticia de Cómputo Ltda.",
+    "nit_proveedor": "000.907.115-2",
+    "numero_factura": "DFC-6363",
+    "fecha_emision": "2026-12-06",
+    "fecha_vencimiento": "2027-01-05",
+    "lineas": [
+      {
+        "descripcion": "Televisor 50\"",
+        "cantidad": 6,
+        "precio_unitario": 570000,
+        "subtotal": 3420000
+      },
+      {
+        "descripcion": "Audífonos inalámbricos",
+        "cantidad": 10,
+        "precio_unitario": 120000,
+        "subtotal": 1200000
+      }
+    ],
+    "subtotal": 4620000,
+    "iva": 877800,
+    "total": 5497800,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

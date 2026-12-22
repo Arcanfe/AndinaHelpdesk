@@ -1,0 +1,29 @@
+{
+  "id": "F-015",
+  "tipo": "factura",
+  "formato": "correo",
+  "caso_dificil": null,
+  "formato_fecha": "dd-mmm-aaaa",
+  "formato_monto": "puntos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Papelería La Inventada",
+    "nit_proveedor": "000.218.774-1",
+    "numero_factura": "PLI-1915",
+    "fecha_emision": "2026-12-03",
+    "fecha_vencimiento": "2027-01-02",
+    "lineas": [
+      {
+        "descripcion": "Resma de papel carta",
+        "cantidad": 9,
+        "precio_unitario": 18000,
+        "subtotal": 162000
+      }
+    ],
+    "subtotal": 162000,
+    "iva": 30780,
+    "total": 192780,
+    "categoria": "papeleria",
+    "categoria_detalle": null
+  }
+}

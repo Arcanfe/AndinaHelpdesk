@@ -1,0 +1,14 @@
+FACTURA ELECTRÓNICA DE VENTA N.º MIM-2905
+Proveedor: M0biliario Imaginario S.A.S.
+NIT: 000.352.640-8
+Fecha de cmisión: 05/11/2026
+Cliente: Tienda Andina (ficticia)
+
+Descripción  Cant.  Precio unitario  Subtotal
+Lampara de escritorio  3  $72.00O  $216.O00
+Silla ergonómica  2  $90O.0O0  $1.80O.O00
+Escritorio en L  5  $69O.000  $3.450.000
+
+Subtotal: $5.466.000
+IVA (19 %): $1.038.540
+Total a pagar: $6.504.54O

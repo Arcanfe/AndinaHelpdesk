@@ -1,0 +1,29 @@
+{
+  "id": "F-007",
+  "tipo": "factura",
+  "formato": "texto_corrido",
+  "caso_dificil": null,
+  "formato_fecha": "dd-mmm-aaaa",
+  "formato_monto": "entero",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Papelería La Inventada",
+    "nit_proveedor": "000.218.774-1",
+    "numero_factura": "PLI-7247",
+    "fecha_emision": "2026-12-01",
+    "fecha_vencimiento": "2026-12-31",
+    "lineas": [
+      {
+        "descripcion": "Caja de bolígrafos x12",
+        "cantidad": 9,
+        "precio_unitario": 9500,
+        "subtotal": 85500
+      }
+    ],
+    "subtotal": 85500,
+    "iva": 16245,
+    "total": 101745,
+    "categoria": "papeleria",
+    "categoria_detalle": null
+  }
+}

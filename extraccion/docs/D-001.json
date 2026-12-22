@@ -1,0 +1,24 @@
+{
+  "id": "D-001",
+  "tipo": "devolucion",
+  "formato": "tabla",
+  "caso_dificil": "otro",
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "cliente_nombre": "Ana Gómez",
+    "email": "ana.gomez.r@example.com",
+    "numero_pedido": "PED-0006",
+    "fecha_solicitud": "2026-12-12",
+    "productos": [
+      {
+        "producto": "Lámpara de escritorio",
+        "cantidad": 1
+      }
+    ],
+    "motivo": "otro",
+    "motivo_detalle": "el color no combina con mi escritorio",
+    "monto_solicitado": 120000
+  }
+}

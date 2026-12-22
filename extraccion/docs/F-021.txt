@@ -1,0 +1,9 @@
+FACTURA       MIM-2977
+PROVEEDOR Mobiliario Imaginario S.A.S.
+FECHA    VENCE
+09-dic-2026              24-dic-2026
+DESCRIPCION          CANT     VR UNIT   VR TOTAL
+Silla ergonómica           4       $900.000        $3.600.000
+         SUBTOTAL $3.600.000
+IVA                    $684.000
+              TOTAL        $4.284.000

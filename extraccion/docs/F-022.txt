@@ -1,0 +1,13 @@
+FACTURA         MIM-8020
+PROVEEDOR Mobiliario Imaginario S.A.S.              NIT
+            000.352.640-8
+FECHA             VENCE
+dic. 8 de 2026          dic. 23 de 2026
+DESCRIPCION  CANT            VR UNIT         VR TOTAL
+Archivador metálico         5          340000      1700000
+Escritorio en L         6          690000    4140000
+Lámpara de escritorio             7     72000          504000
+Silla ergonómica           5              900000   4500000
+      SUBTOTAL 10844000
+IVA                2060360
+        TOTAL             12914360

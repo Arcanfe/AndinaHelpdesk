@@ -1,0 +1,14 @@
+FACTURA ELECTRÓNICA DE VENTA N.º DFC-6363
+Provcedor: Distribuidora Ficticia de Córnputo Ltda.
+NIT: 000.907.115-2
+Fecha de emisión: 2026-12-06
+Fecha de vencimiento: 2027-01-05
+Cliente: Tienda Andina (ficticia)
+
+Descripción  Cant.  Precio unitario  Subtotal
+Te1evisor 50"  6  $57O.000  $3.420.000
+Audífonos inalámbricos  10  $120.O00  $1.200.OOO
+
+Subtota1: $4.620.000
+IVA (19 %): $877.80O
+Total a pagar: $5.497.80O

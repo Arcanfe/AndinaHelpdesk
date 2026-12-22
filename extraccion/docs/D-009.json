@@ -1,0 +1,24 @@
+{
+  "id": "D-009",
+  "tipo": "devolucion",
+  "formato": "texto_corrido",
+  "caso_dificil": null,
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "entero",
+  "campos_faltantes": [],
+  "esperado": {
+    "cliente_nombre": "Ana Gómez",
+    "email": "ana.gomez.r@example.com",
+    "numero_pedido": "PED-0006",
+    "fecha_solicitud": "2026-12-11",
+    "productos": [
+      {
+        "producto": "Lámpara de escritorio",
+        "cantidad": 1
+      }
+    ],
+    "motivo": "no_es_lo_pedido",
+    "motivo_detalle": null,
+    "monto_solicitado": 120000
+  }
+}

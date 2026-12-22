@@ -1,0 +1,29 @@
+{
+  "id": "F-003",
+  "tipo": "factura",
+  "formato": "tabla",
+  "caso_dificil": null,
+  "formato_fecha": "texto_largo",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Distribuidora Ficticia de Cómputo Ltda.",
+    "nit_proveedor": "000.907.115-2",
+    "numero_factura": "DFC-3042",
+    "fecha_emision": "2026-11-13",
+    "fecha_vencimiento": "2026-12-13",
+    "lineas": [
+      {
+        "descripcion": "Impresora multifuncional",
+        "cantidad": 4,
+        "precio_unitario": 480000,
+        "subtotal": 1920000
+      }
+    ],
+    "subtotal": 1920000,
+    "iva": 364800,
+    "total": 2284800,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

@@ -1,0 +1,11 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Ana Gómcz
+Correo: ana.gomez.r@example.com
+Pedido: PED-0006
+Fccha de la solicitud: dic. 13 de 2026
+
+Producto  Cantidad
+Lámpara de escritorio  1
+
+M0tivo: me arrcpentí de la compra
+Monto solicitado: $120.00O

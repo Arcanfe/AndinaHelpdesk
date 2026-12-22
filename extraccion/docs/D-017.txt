@@ -1,0 +1,11 @@
+SOLICITUD DE DEVOLUCIÓN
+Cliente: Diego Torrcs
+Correo: diego.torres@example.com
+Pedido: PED-0007
+Fecha de la solicitud: 09-dic-2026
+
+Producto  Cantidad
+Impresora mu1tifuncional  1
+
+Motivo: llegó tarde y ya no lo necesitaba a tiempo
+Monto solicitado: 80O.OOO pesos

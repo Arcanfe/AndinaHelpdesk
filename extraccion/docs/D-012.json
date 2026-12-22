@@ -1,0 +1,24 @@
+{
+  "id": "D-012",
+  "tipo": "devolucion",
+  "formato": "correo",
+  "caso_dificil": null,
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "pesos",
+  "campos_faltantes": [],
+  "esperado": {
+    "cliente_nombre": "Diego Torres",
+    "email": "diego.torres@example.com",
+    "numero_pedido": "PED-0007",
+    "fecha_solicitud": "2026-12-01",
+    "productos": [
+      {
+        "producto": "Impresora multifuncional",
+        "cantidad": 1
+      }
+    ],
+    "motivo": "llego_tarde",
+    "motivo_detalle": null,
+    "monto_solicitado": 800000
+  }
+}

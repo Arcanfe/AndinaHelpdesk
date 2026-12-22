@@ -1,0 +1,35 @@
+{
+  "id": "F-018",
+  "tipo": "factura",
+  "formato": "ocr",
+  "caso_dificil": null,
+  "formato_fecha": "dd-mmm-aaaa",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Transportes Ficticios del Norte S.A.S.",
+    "nit_proveedor": "000.663.029-4",
+    "numero_factura": "TFN-7623",
+    "fecha_emision": "2026-12-03",
+    "fecha_vencimiento": "2026-12-18",
+    "lineas": [
+      {
+        "descripcion": "Cargue y descargue",
+        "cantidad": 1,
+        "precio_unitario": 120000,
+        "subtotal": 120000
+      },
+      {
+        "descripcion": "Flete Bogotá - Medellín",
+        "cantidad": 1,
+        "precio_unitario": 480000,
+        "subtotal": 480000
+      }
+    ],
+    "subtotal": 600000,
+    "iva": 114000,
+    "total": 714000,
+    "categoria": "transporte",
+    "categoria_detalle": null
+  }
+}

@@ -1,0 +1,19 @@
+De: facturacion.tecnoejemplo@example.com
+Para: cuentasporpagar.andina@example.com
+Asunto: Factura TEV-5046 - Tecnología Ejemplo del Valle S.A.S.
+Fecha: 2026-11-02
+
+Buenos días:
+
+Adjuntamos la factura TEV-5046 de Tecnología Ejemplo del Valle S.A.S. (NIT 000.481.263-5), emitida el 2026-11-02.
+Detalle:
+- 3 x Monitor 27" @ 720000 = 2160000
+- 6 x Cable HDMI @ 15000 = 90000
+- 1 x Parlante bluetooth @ 168000 = 168000
+
+Subtotal 2418000, IVA 459420, total 2877420.
+Por favor pagar antes del vencimiento: 2026-11-17.
+
+Cordialmente,
+Área de facturación
+Tecnología Ejemplo del Valle S.A.S.

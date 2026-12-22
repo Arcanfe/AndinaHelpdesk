@@ -1,0 +1,14 @@
+FACTURA ELECTRÓNICA DE VENTA N.º TEV-3214
+Proveedor: Tecnología Ejemplo del Valle S.A.S.
+NIT: 000.481.263-5
+Fecha de emisión: 05/12/2026
+Fecha de vencimiento: 03/02/2027
+Cliente: Tienda Andina (ficticia)
+
+| Descripción | Cant. | Precio unitario | Subtotal |
+|---|---|---|---|
+| Cargador rápido USB-C | 8 | 54000 | 432000 |
+
+Subtotal: 432000
+IVA (19 %): 82080
+Total a pagar: 514080

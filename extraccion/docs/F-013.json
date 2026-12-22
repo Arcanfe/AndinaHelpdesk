@@ -1,0 +1,35 @@
+{
+  "id": "F-013",
+  "tipo": "factura",
+  "formato": "correo",
+  "caso_dificil": null,
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "cop_centavos",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Tecnología Ejemplo del Valle S.A.S.",
+    "nit_proveedor": "000.481.263-5",
+    "numero_factura": "TEV-3059",
+    "fecha_emision": "2026-12-05",
+    "fecha_vencimiento": "2027-01-04",
+    "lineas": [
+      {
+        "descripcion": "Audífonos in-ear",
+        "cantidad": 9,
+        "precio_unitario": 90000,
+        "subtotal": 810000
+      },
+      {
+        "descripcion": "Televisor 50\"",
+        "cantidad": 6,
+        "precio_unitario": 570000,
+        "subtotal": 3420000
+      }
+    ],
+    "subtotal": 4230000,
+    "iva": 803700,
+    "total": 5033700,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

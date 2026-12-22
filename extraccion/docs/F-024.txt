@@ -1,0 +1,10 @@
+FACTURA  PLI-8357
+PROVEEDOR Papelería La Inventada      NIT
+              000.218.774-1
+FECHA   VENCE
+07/11/2026     07/12/2026
+DESCRIPCION   CANT      VR UNIT   VR TOTAL
+Cajas de cartón medianas  4      3.200 pesos            12.800 pesos
+      SUBTOTAL 12.800 pesos
+IVA                      2.432 pesos
+        TOTAL   15.232 pesos

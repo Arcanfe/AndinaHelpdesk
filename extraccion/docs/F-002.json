@@ -1,0 +1,29 @@
+{
+  "id": "F-002",
+  "tipo": "factura",
+  "formato": "tabla",
+  "caso_dificil": null,
+  "formato_fecha": "dd/mm/aaaa",
+  "formato_monto": "entero",
+  "campos_faltantes": [],
+  "esperado": {
+    "proveedor": "Tecnología Ejemplo del Valle S.A.S.",
+    "nit_proveedor": "000.481.263-5",
+    "numero_factura": "TEV-3214",
+    "fecha_emision": "2026-12-05",
+    "fecha_vencimiento": "2027-02-03",
+    "lineas": [
+      {
+        "descripcion": "Cargador rápido USB-C",
+        "cantidad": 8,
+        "precio_unitario": 54000,
+        "subtotal": 432000
+      }
+    ],
+    "subtotal": 432000,
+    "iva": 82080,
+    "total": 514080,
+    "categoria": "tecnologia",
+    "categoria_detalle": null
+  }
+}

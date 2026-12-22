@@ -1,0 +1,17 @@
+FACTURA ELECTRÓNICA DE VENTA N.º PLI-9320
+Proveedor: Papelería La Inventada
+NIT: 000.218.774-1
+Fecha de emisión: 2026-12-04
+Fecha de vencimiento: 2027-01-03
+Cliente: Tienda Andina (ficticia)
+
+| Descripción | Cant. | Precio unitario | Subtotal |
+|---|---|---|---|
+| Resma de papel carta | 5 | $18.000 | $90.000 |
+| Caja de bolígrafos x12 | 9 | $9.500 | $85.500 |
+| Cajas de cartón medianas | 8 | $3.200 | $25.600 |
+| Cinta de embalaje | 6 | $4.500 | $27.000 |
+
+Subtotal: $228.100
+IVA (19 %): $43.339
+Total a pagar: $281.439

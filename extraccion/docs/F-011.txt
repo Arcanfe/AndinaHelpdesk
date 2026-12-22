@@ -1,0 +1,17 @@
+De: facturas.lainventada@example.com
+Para: cuentasporpagar.andina@example.com
+Asunto: Factura PLI-4917 - Papelería La Inventada
+Fecha: dic. 1 de 2026
+
+Buenos días:
+
+Adjuntamos la factura PLI-4917 de Papelería La Inventada (NIT 000.218.774-1), emitida el dic. 1 de 2026.
+Detalle:
+- 10 x Cajas de cartón medianas @ $3.200 = $32.000
+
+Subtotal $32.000, IVA $6.080, total $138.080.
+Por favor pagar antes del vencimiento: ene. 30 de 2027.
+
+Cordialmente,
+Área de facturación
+Papelería La Inventada
