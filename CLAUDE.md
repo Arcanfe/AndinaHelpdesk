@@ -225,7 +225,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 terminada** (etapas 4.0 a 4.9; inicio en
-la bitácora #53, cierre en la #67). La Fase 5 la define y la inicia el usuario.
+la bitácora #53, cierre en la #67). **Fase 5 en curso** (etapas 5.0 a 5.7; inicio en la bitácora #68).
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -234,7 +234,8 @@ la bitácora #53, cierre en la #67). La Fase 5 la define y la inicia el usuario.
 | 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | ✅ Terminada |
 | 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | ✅ Terminada |
 | 4 | Cierre de los pendientes de la Fase 3 (fechas del seed, resources en el agente, contadores en la base, cancelaciones) y pipeline de extracción. Por etapas (ver abajo) | ✅ Terminada |
-| 5+ | Por definir por el usuario | ⏳ |
+| 5 | Investigación con subagentes: datos históricos con causas plantadas, herramientas de solo lectura en un servidor MCP aparte, coordinador con subagentes en paralelo y evaluación contra las causas plantadas. Por etapas (ver abajo) | 🔄 En curso |
+| 6+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
 
@@ -277,6 +278,22 @@ de extracción) se detallan cuando el usuario inicie cada una.
 | 4.7 | Validación de significado (el total coincide con las líneas) y reintento con el error concreto; distinguir cuándo reintentar sirve y cuándo el dato no está en el documento (3 corridas: 99,6-99,7 %; los 3 mal sumados a revisión humana, bitácora #65) | ✅ Terminada |
 | 4.8 | Message Batches API (`custom_id`, reenviar solo los fallidos, `--retomar`) y guardado en las tablas `facturas_extraidas` y `devoluciones_extraidas` (con sus líneas); revisión humana con muestra estratificada (0,0125 USD, la mitad que sin lote; 4,6 min; 47 válidos y 3 a revisión, bitácora #66) | ✅ Terminada |
 | 4.9 | Cierre de la fase (bitácora #67) | ✅ Terminada |
+
+### Etapas de la Fase 5
+
+Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitácora #68). Cada etapa se detalla cuando el
+usuario la inicie.
+
+| Etapa | Alcance | Estado |
+|-------|---------|--------|
+| 5.0 | Datos históricos con causas plantadas | ⏳ Pendiente |
+| 5.1 | Herramientas de solo lectura para investigar | ⏳ Pendiente |
+| 5.2 | Subagentes | ⏳ Pendiente |
+| 5.3 | Coordinador con subagentes en paralelo | ⏳ Pendiente |
+| 5.4 | Fuentes y contradicciones | ⏳ Pendiente |
+| 5.5 | Fallos de subagentes y cobertura parcial | ⏳ Pendiente |
+| 5.6 | Evaluación contra las causas plantadas | ⏳ Pendiente |
+| 5.7 | Cierre de la fase | ⏳ Pendiente |
 
 ## Decisiones tomadas
 
@@ -513,6 +530,12 @@ de extracción) se detallan cuando el usuario inicie cada una.
 - Extracción (4.8): `revision_humana.md` lista los documentos en `revision_humana` con sus fallas y una **muestra
   estratificada** de 1 válido por tipo × formato (10; `SEMILLA_MUESTRA = 4408`) para la tarea 5.5, **sin la respuesta
   correcta** (quien revisa compara con el documento).
+- Investigación (Fase 5, bitácora #68): los datos históricos se generan con un **script determinista**, con **dos causas
+  plantadas** (un lote defectuoso de un proveedor y una transportadora que entrega tarde) y **una trampa** (más ventas en
+  diciembre con la tasa de devolución estable: más devoluciones en números absolutos no es una causa).
+- Investigación (Fase 5): los agentes de investigación usan un **servidor MCP aparte, de solo lectura**, sin las
+  herramientas del agente de clientes (`andina`).
+- Investigación (Fase 5): **todo empieza con Haiku**; Sonnet se prueba después como **experimento medido**.
 
 ## Pendientes para fases futuras
 

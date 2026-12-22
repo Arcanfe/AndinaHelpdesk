@@ -155,6 +155,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 65 | 2026-12-22 | 4 | 🏛️ | Validación de significado y un reintento con el error concreto: qué arregla y qué va a revisión humana |
 | 66 | 2026-12-22 | 4 | 🏛️ | Message Batches API y guardado en la base: mitad de precio, diez veces más lento y sin duplicar al retomar |
 | 67 | 2026-12-22 | 4 | 💡 | Cierre de la Fase 4 |
+| 68 | 2026-12-22 | 5 | 🏛️ | Inicio de la Fase 5: etapas y tres decisiones |
 
 ---
 
@@ -4497,5 +4498,78 @@ Por tarea de la guía de *Claude Certified Architect – Foundations*. Ojo: aqu�
   - un estado que responde "¿se puede usar sin mirar?", con el motivo (#65);
   - la muestra estratificada de los válidos (1 por tipo × formato), sin la respuesta correcta para no sesgar (#66);
   - una muestra mide si la precisión se mantiene por grupo; no encuentra cada error (F-020, #66).
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 68. 🏛️ Inicio de la Fase 5: etapas y tres decisiones
+
+**Contexto:** la Fase 4 cerró (#67). Hasta ahora, cada agente del proyecto atiende **un caso a la vez**: un cliente, un
+pedido, un documento. La Fase 5 cambia la pregunta: ya no "¿qué pasa con este pedido?", sino "¿por qué se devuelve lo que
+se devuelve?", sobre muchos pedidos a la vez. Esa pregunta se reparte entre varios agentes de investigación que coordina
+uno solo.
+
+**Decisión / Cambio:** la Fase 5 arranca **solo en documentación** (`CLAUDE.md`), sin código, igual que la Fase 3 (#42) y
+la Fase 4 (#53). Las etapas son estas, y cada una se detalla cuando el usuario la inicie:
+
+| Etapa | Alcance |
+|---|---|
+| 5.0 | Datos históricos con causas plantadas |
+| 5.1 | Herramientas de solo lectura para investigar |
+| 5.2 | Subagentes |
+| 5.3 | Coordinador con subagentes en paralelo |
+| 5.4 | Fuentes y contradicciones |
+| 5.5 | Fallos de subagentes y cobertura parcial |
+| 5.6 | Evaluación contra las causas plantadas |
+| 5.7 | Cierre |
+
+El orden sigue la misma lógica que la extracción (#61): primero los datos con la **respuesta conocida**, porque todo lo
+demás se evalúa contra ella. Después las herramientas, un subagente solo, varios en paralelo, y al final lo que sale mal
+(fuentes que se contradicen, subagentes que fallan) antes de medir.
+
+**Decisión 1 — Datos generados por un script determinista, con dos causas plantadas y una trampa.**
+- Causas plantadas: un **lote defectuoso de un proveedor** y una **transportadora que entrega tarde**.
+- Trampa: **más ventas en diciembre con la tasa de devolución estable**. Hay más devoluciones en números absolutos, pero
+  no hay más devoluciones por cada pedido. Un investigador que diga "diciembre es una causa" cayó en la trampa.
+- *Alternativa descartada: datos reales.* No hay, y si los hubiera tendrían datos de clientes. Además, en datos reales no
+  se sabe con certeza cuál es la causa, así que no hay contra qué calificar.
+- *Alternativa descartada: generarlos con Claude.* No son repetibles y la "verdad" queda en lo que el modelo decidió
+  escribir, no en el código. Es la misma razón de la #61: decidir los datos primero, en código, hace la respuesta exacta
+  por construcción.
+- *Alternativa descartada: ampliar el seed actual.* Tiene pocos pedidos, pensados como casos difíciles para el agente de
+  clientes, y cambiarlo movería las pruebas y la evaluación que ya pasan (#54).
+- *Alternativa descartada: sin trampa.* La evaluación solo mediría si el investigador encuentra *algo*. Con la trampa mide
+  además si distingue un aumento del volumen de un aumento de la tasa.
+
+**Decisión 2 — Un servidor MCP aparte, de solo lectura, para los agentes de investigación.**
+- *Alternativa descartada: reusar `andina`.* Trae `procesar_reembolso`, `cancelar_pedido` y una verificación pensada para
+  un cliente que solo ve sus pedidos (#45). Un investigador no es un cliente: necesita ver muchos pedidos y no debe poder
+  mover dinero. Darle `andina` rompe el mínimo privilegio (#46).
+- *Alternativa descartada: agregar las herramientas de investigación a `andina`.* El agente de clientes las vería, y su
+  arranque exige exactamente sus 9 herramientas (#46, #55): habría que abrir una puerta en el agente que más cuidado
+  necesita.
+- *Alternativa descartada: SQL directo o Bash.* Sin límites ni forma de auditar qué consultó, y es justo la tercera puerta
+  que se cerró en la #35 y la #43.
+
+**Decisión 3 — Todo empieza con Haiku; Sonnet se prueba después como experimento medido.**
+- *Alternativa descartada: Sonnet desde el inicio.* No se sabría si hacía falta ni cuánto aporta por lo que cuesta. Con la
+  evaluación de la 5.6 como regla, el cambio de modelo se mide igual que se midieron el criterio de fechas y los ejemplos
+  (#63): un cambio a la vez, contra la misma línea base.
+- *Alternativa descartada: Opus.* El proyecto lo descartó desde la #5 por costo, y nada de esta fase lo justifica todavía.
+
+**Preguntas abiertas** (se resuelven con el usuario al llegar a cada etapa, no se asumen):
+- ¿Dónde viven los datos históricos: en otra base o en tablas nuevas de `andina.db`?
+- ¿Qué periodo cubren y cuántos pedidos tienen?
+- ¿Cómo se califica, en la 5.6, que un investigador "encontró la causa"?
+- ¿El experimento con Sonnet cambia el coordinador, los subagentes o ambos?
+
+**Concepto para aprender:**
+- **Evaluación con respuesta conocida:** plantar las causas permite calificar en código, sin modelo-juez, como en la
+  #51 y la #62.
+- **Correlación frente a causa:** más devoluciones en diciembre es volumen, no tasa. La trampa existe para medir esa
+  diferencia.
+- **Mínimo privilegio por rol:** cada agente se conecta a un servidor con solo lo que su rol necesita, no a uno que lo
+  tiene todo.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
