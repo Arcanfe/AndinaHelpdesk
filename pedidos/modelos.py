@@ -43,6 +43,7 @@ class Pedido:
     estado: EstadoPedido
     items: tuple[ItemPedido, ...] = field(default_factory=tuple)
     metodo_pago: str | None = None
+    pagado: bool = False  # Si el pago se recibió (#60). Cancelar no lo cambia: lo pagado sigue pagado.
     direccion_envio: str | None = None
     numero_guia: str | None = None  # Seguimiento de la transportadora
     fecha_entrega_estimada: date | None = None

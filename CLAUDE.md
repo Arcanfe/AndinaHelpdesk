@@ -126,7 +126,7 @@ docs/
 
 ## Reembolsos
 
-- Solo pedidos en estado `entregado`, o `cancelado` que ya se pagó (4.3b, bitácora #59).
+- Solo pedidos en estado `entregado`, o `cancelado` que ya se pagó (4.3b, bitácora #59; `pedidos.pagado = 1`, #60).
 - Solo dentro de los 30 días siguientes a `fecha_entrega` (el día 30 se permite, el 31 no; `PLAZO_REEMBOLSO_DIAS`).
   No se aplica a un cancelado pagado.
 - Nunca más del total del pedido, contando reembolsos previos.
@@ -180,7 +180,7 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 en curso** (inicio en la bitácora #53):
-etapas 4.0 a 4.3b terminadas (bitácora #54 a #59). La 4.4 empieza cuando el usuario la inicie.
+etapas 4.0 a 4.3b terminadas (bitácora #54 a #60; la #60 cierra el hueco de la 4.3b). La 4.4 empieza cuando el usuario la inicie.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -363,13 +363,13 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
   (800.000 COP acumulados por pedido).
 - Cancelaciones (4.3): los pedidos **ya cancelados y pagados sin reembolso** se reembolsan con la misma regla (total, sin
   plazo ni retornables, con el límite sin supervisor). Ya no se escala con `fuera_de_politica` (4.3b, bitácora #59).
-- Reembolso de cancelados (4.3b, decisión del usuario): **"pagado" lo decide el método de pago** (simplificación). Los
-  métodos de `METODOS_SIN_PAGO_PREVIO` (`contraentrega`) se pagan al recibir: un cancelado con ellos no tuvo pago y da
-  disponible 0 ("cancelado sin pago"). Cualquier otro método cuenta como pagado. Sin método registrado, disponible 0
-  ("cancelado sin método de pago registrado"), como un entregado sin fecha de entrega.
-- Reembolso de cancelados (riesgo aceptado, 4.3b): un pedido **pendiente** con tarjeta o PSE (aún no pagado) que se
-  cancela queda como "pagado" y sería reembolsable. Lo documenta una prueba. Arreglarlo exige guardar si el pedido se
-  pagó (ver Pendientes).
+- Reembolso de cancelados (bitácora #60, cierra el hueco de la #59): **"pagado" lo decide la columna `pedidos.pagado`**
+  (0/1, obligatoria), no el método de pago. Un cancelado con `pagado = 0` da disponible 0 ("cancelado sin pago"), con
+  cualquier método. `cancelar_pedido` **no cambia** `pagado`: es un hecho (si el dinero entró), no un estado. Un
+  pendiente con tarjeta o PSE que se cancela ya no queda reembolsable.
+- Seed (#60): pendiente = 0; pagado, enviado y entregado = 1 (`_comprobar_pagado` detiene el seed si no coincide);
+  los cancelados, según el caso (PED-0004 = 1). La base no impone esa coherencia con el estado: solo 0/1 y NOT NULL.
+  Una base anterior se recrea con `python scripts/seed.py` (el arranque la detecta como esquema viejo).
 - Reembolso de cancelados (4.3b): `_validar_reglas_reembolso` y `_disponibilidad` tienen la misma rama de cancelado, en
   el mismo orden: estado → pago → (plazo, solo entregados) → total → (retornables, solo entregados) → límite.
 - Cancelaciones (4.3a, bitácora #58): `cancelar_pedido(numero, motivo)`. Ya cancelado, o en otro estado que no sea
@@ -392,11 +392,8 @@ Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitác
 El usuario decide si se hacen, cuándo y cómo (bitácora #52). Desde la bitácora #53 están planeados en la Fase 4:
 huecos de política → 4.3. Ya resueltos: "Datos de prueba que envejecen" (4.0, bitácora #54), "El agente no lee los
 resources" (4.1, bitácora #55), los intentos de verificación entre sesiones (4.2, bitácora #56) y los huecos de política
-(4.3a y 4.3b, bitácora #58 y #59).
+(4.3a y 4.3b, bitácora #58 y #59), con el hueco de la 4.3b cerrado con la columna `pedidos.pagado` (bitácora #60).
 
-- **Guardar si un pedido se pagó** (bitácora #59): hoy "pagado" sale del método de pago. Un pendiente con tarjeta o PSE
-  que se cancela queda reembolsable aunque el dinero nunca entró. Los huecos de política de la #51 (cancelar y
-  reembolsar cancelados pagados) ya están resueltos (4.3a y 4.3b).
 - **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso se reinician con una
   conversación nueva o al reanudar (bitácora #49, #50 y #51). Los intentos de verificación ya tienen además el contador
   por email en la base (4.2).

@@ -59,6 +59,7 @@ PEDIDOS_DIFICILES = [
         estado=EstadoPedido.ENTREGADO,
         items=(ItemPedido("Lámpara de escritorio", 1, Decimal("120000")),),
         metodo_pago="PSE",
+        pagado=True,
         direccion_envio="Calle 72 #50-18, Barranquilla",
         numero_guia="GUIA-990011",
         fecha_entrega_estimada=date(2026, 12, 5),
@@ -72,6 +73,7 @@ PEDIDOS_DIFICILES = [
         estado=EstadoPedido.ENTREGADO,
         items=(ItemPedido("Impresora multifuncional", 1, Decimal("800000")),),
         metodo_pago="Tarjeta de crédito",
+        pagado=True,
         direccion_envio="Cra 27 #36-14, Bucaramanga",
         numero_guia="GUIA-334455",
         fecha_entrega_estimada=date(2026, 11, 30),
@@ -88,6 +90,7 @@ PEDIDOS_DIFICILES = [
             ItemPedido("Audífonos inalámbricos", 2, Decimal("200000")),
         ),
         metodo_pago="Tarjeta de crédito",
+        pagado=True,
         direccion_envio="Calle 10 #5-51, Cali",
         numero_guia="GUIA-667788",
         fecha_entrega_estimada=date(2026, 11, 20),
@@ -105,6 +108,7 @@ PEDIDOS_DIFICILES = [
             ItemPedido("Cargador rápido USB-C", 1, Decimal("90000")),
         ),
         metodo_pago="PSE",
+        pagado=True,
         direccion_envio="Av. 6N #15-40, Cali",
         numero_guia="GUIA-212121",
         fecha_entrega_estimada=date(2026, 12, 9),
@@ -118,6 +122,7 @@ PEDIDOS_DIFICILES = [
         estado=EstadoPedido.ENTREGADO,
         items=(ItemPedido("Parlante bluetooth", 1, Decimal("280000")),),
         metodo_pago="Tarjeta de crédito",
+        pagado=True,
         direccion_envio="Cra 27 #36-14, Bucaramanga",
         numero_guia="GUIA-565656",
         fecha_entrega_estimada=date(2026, 10, 29),
@@ -135,6 +140,7 @@ PEDIDOS_DIFICILES = [
             ItemPedido("Mochila para portátil", 1, Decimal("300000")),
         ),
         metodo_pago="Tarjeta de crédito",
+        pagado=True,
         direccion_envio="Calle 19 #4-20, Pereira",
         fecha_entrega_estimada=date(2026, 12, 19),
     ),
@@ -146,6 +152,7 @@ PEDIDOS_DIFICILES = [
         estado=EstadoPedido.PAGADO,
         items=(ItemPedido("Televisor 50\"", 1, Decimal("950000")),),
         metodo_pago="PSE",
+        pagado=True,
         direccion_envio="Calle 19 #4-20, Pereira",
         fecha_entrega_estimada=date(2026, 12, 20),
     ),
@@ -176,6 +183,25 @@ def _desplazar(objeto, delta: timedelta):
     return replace(objeto, **cambios)
 
 
+# "pagado" (bitácora #60) es un dato de cada pedido, no se deduce del estado ni del método de pago. Aun así, para los
+# estados que lo dicen, debe coincidir: pendiente = 0; pagado, enviado y entregado = 1. Un cancelado (o devuelto) puede
+# ser cualquiera de los dos, según el caso: por eso se escribe en cada pedido y no se calcula aquí.
+PAGADO_SEGUN_ESTADO = {
+    EstadoPedido.PENDIENTE: False,
+    EstadoPedido.PAGADO: True,
+    EstadoPedido.ENVIADO: True,
+    EstadoPedido.ENTREGADO: True,
+}
+
+
+def _comprobar_pagado(pedidos: list[Pedido]) -> None:
+    """Detiene el seed si un pedido tiene un `pagado` que contradice su estado (un error al escribir los datos)."""
+    for p in pedidos:
+        esperado = PAGADO_SEGUN_ESTADO.get(p.estado)
+        if esperado is not None and p.pagado != esperado:
+            raise ValueError(f"{p.numero} está '{p.estado.value}' y debe tener pagado={esperado}, no {p.pagado}.")
+
+
 def sembrar(ruta: Path, *, hoy: date | None = None) -> None:
     """Borra el contenido de la base y la vuelve a crear con los datos de prueba.
 
@@ -185,6 +211,7 @@ def sembrar(ruta: Path, *, hoy: date | None = None) -> None:
     hoy = hoy or date.today()
     delta = hoy - FECHA_REFERENCIA
     pedidos = [_desplazar(p, delta) for p in PEDIDOS_EN_MEMORIA + PEDIDOS_DIFICILES]
+    _comprobar_pagado(pedidos)
     reembolsos = [_desplazar(r, delta) for r in REEMBOLSOS]
     tickets = [(*t[:-1], (t[-1] + delta).isoformat()) for t in TICKETS]
     clientes = {p.cliente.id: p.cliente for p in pedidos} | {sin_pedidos.id: sin_pedidos}
@@ -208,8 +235,8 @@ def sembrar(ruta: Path, *, hoy: date | None = None) -> None:
                 ],
             )
             con.executemany(
-                "INSERT INTO pedidos (numero, cliente_id, fecha, estado, metodo_pago, direccion_envio, "
-                "numero_guia, fecha_entrega_estimada, fecha_entrega) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO pedidos (numero, cliente_id, fecha, estado, metodo_pago, pagado, direccion_envio, "
+                "numero_guia, fecha_entrega_estimada, fecha_entrega) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         p.numero,
@@ -217,6 +244,7 @@ def sembrar(ruta: Path, *, hoy: date | None = None) -> None:
                         p.fecha.isoformat(),
                         p.estado.value,
                         p.metodo_pago,
+                        int(p.pagado),
                         p.direccion_envio,
                         p.numero_guia,
                         p.fecha_entrega_estimada.isoformat() if p.fecha_entrega_estimada else None,

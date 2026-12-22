@@ -26,6 +26,8 @@ CREATE TABLE pedidos (
         estado IN ('pendiente', 'pagado', 'enviado', 'entregado', 'cancelado', 'devuelto')
     ),
     metodo_pago            TEXT,
+    -- 1 si el pago del pedido se recibió (bitácora #60). Es un hecho: cancelar el pedido no lo cambia.
+    pagado                 INTEGER NOT NULL CHECK (pagado IN (0, 1)),
     direccion_envio        TEXT,
     numero_guia            TEXT,
     fecha_entrega_estimada TEXT,

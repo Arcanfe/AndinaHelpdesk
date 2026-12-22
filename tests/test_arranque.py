@@ -44,6 +44,13 @@ def sin_handoff(bd) -> Path:
     return bd
 
 
+@pytest.fixture
+def sin_pagado(bd) -> Path:
+    """Base como antes de la #60: pedidos sin la columna pagado."""
+    _ejecutar(bd, "PRAGMA foreign_keys = OFF; ALTER TABLE pedidos DROP COLUMN pagado;")
+    return bd
+
+
 # --- La comparación con esquema.sql ---
 
 
@@ -61,12 +68,16 @@ def test_detecta_una_columna_que_falta(sin_handoff):
     assert diferencias_de_esquema(sin_handoff) == ["columna tickets.handoff"]
 
 
+def test_detecta_la_columna_pagado_que_falta(sin_pagado):
+    assert diferencias_de_esquema(sin_pagado) == ["columna pedidos.pagado"]
+
+
 def test_una_tabla_de_mas_no_es_esquema_viejo(bd):
     _ejecutar(bd, "CREATE TABLE extra (id INTEGER);")
     assert diferencias_de_esquema(bd) == []
 
 
-@pytest.mark.parametrize("base", ["sin_intentos", "sin_handoff"])
+@pytest.mark.parametrize("base", ["sin_intentos", "sin_handoff", "sin_pagado"])
 def test_esquema_viejo_da_el_mensaje_claro(base, request):
     ruta = request.getfixturevalue(base)
     with pytest.raises(ErrorBaseDatos, match="La base tiene el esquema viejo: corre python scripts/seed.py"):
@@ -111,8 +122,9 @@ def _arrancar_servidor(ruta: Path, clave: str) -> subprocess.CompletedProcess:
     )
 
 
-def test_el_servidor_mcp_no_arranca_con_esquema_viejo(sin_intentos):
-    proceso = _arrancar_servidor(sin_intentos, CLAVE_INTENTOS_PRUEBAS)
+@pytest.mark.parametrize("base", ["sin_intentos", "sin_pagado"])
+def test_el_servidor_mcp_no_arranca_con_esquema_viejo(base, request):
+    proceso = _arrancar_servidor(request.getfixturevalue(base), CLAVE_INTENTOS_PRUEBAS)
     assert proceso.returncode == 1
     assert MENSAJE_ESQUEMA_VIEJO in proceso.stderr
     assert proceso.stdout == ""  # stdout es el canal del protocolo: nada de mensajes ahí
@@ -125,7 +137,9 @@ def test_el_servidor_mcp_no_arranca_sin_llave(bd):
     assert "servidor andina iniciado" not in proceso.stderr
 
 
-def test_el_agente_no_arranca_con_esquema_viejo_ni_gasta(sin_intentos, monkeypatch, capsys):
+@pytest.mark.parametrize("base", ["sin_intentos", "sin_pagado"])
+def test_el_agente_no_arranca_con_esquema_viejo_ni_gasta(base, request, monkeypatch, capsys):
+    request.getfixturevalue(base)
     llamado = []
     monkeypatch.setattr(consola, "crear_opciones", lambda *a, **k: llamado.append("opciones"))
     monkeypatch.setattr(consola, "inspeccionar", lambda *a, **k: llamado.append("inspeccionar"))

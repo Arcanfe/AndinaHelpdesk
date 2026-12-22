@@ -50,6 +50,7 @@ class RepositorioPedidosSQL:
                 estado=EstadoPedido(f["estado"]),
                 items=tuple(items[f["numero"]]),
                 metodo_pago=f["metodo_pago"],
+                pagado=bool(f["pagado"]),
                 direccion_envio=f["direccion_envio"],
                 numero_guia=f["numero_guia"],
                 fecha_entrega_estimada=(

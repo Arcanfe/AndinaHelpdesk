@@ -40,6 +40,7 @@ def _datos_de_ejemplo() -> list[Pedido]:
                 ItemPedido("Mouse inalámbrico", 2, Decimal("80000")),
             ),
             metodo_pago="Tarjeta de crédito",
+            pagado=True,
             direccion_envio="Cra 10 #20-30, Bogotá",
             numero_guia="GUIA-778899",
             fecha_entrega_estimada=date(2026, 12, 2),
@@ -52,6 +53,7 @@ def _datos_de_ejemplo() -> list[Pedido]:
             estado=EstadoPedido.ENVIADO,
             items=(ItemPedido("Monitor 27\"", 1, Decimal("1200000")),),
             metodo_pago="PSE",
+            pagado=True,
             direccion_envio="Calle 50 #45-12, Medellín",
             numero_guia="GUIA-112233",
             fecha_entrega_estimada=date(2026, 12, 6),  # Ya vencida: caso típico de reclamo
@@ -63,6 +65,7 @@ def _datos_de_ejemplo() -> list[Pedido]:
             estado=EstadoPedido.PENDIENTE,
             items=(ItemPedido("Cable HDMI", 3, Decimal("25000")),),
             metodo_pago="Contraentrega",
+            pagado=False,
             direccion_envio="Cra 10 #20-30, Bogotá",
         ),
         Pedido(
@@ -72,6 +75,7 @@ def _datos_de_ejemplo() -> list[Pedido]:
             estado=EstadoPedido.CANCELADO,
             items=(ItemPedido("Audífonos", 1, Decimal("350000")),),
             metodo_pago="Tarjeta de crédito",
+            pagado=True,
             direccion_envio="Av. 6N #15-40, Cali",
         ),
         Pedido(
@@ -81,6 +85,7 @@ def _datos_de_ejemplo() -> list[Pedido]:
             estado=EstadoPedido.ENTREGADO,
             items=(ItemPedido("Silla ergonómica", 1, Decimal("1500000")),),
             metodo_pago="Tarjeta de crédito",
+            pagado=True,
             direccion_envio="Calle 50 #45-12, Medellín",
             numero_guia="GUIA-445566",
             fecha_entrega_estimada=date(2026, 11, 25),

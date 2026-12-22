@@ -9,8 +9,8 @@ Datos sembrados que se usan:
 - PED-0008: entregado, total 900.000, con 500.000 ya reembolsados.
 - PED-0009: entregado, total 300.000; solo el cargador (90.000) es retornable.
 - PED-0010: entregado el 2026-10-30: 47 días antes de HOY_PRUEBAS, fuera de plazo.
-- PED-0004: cancelado, tarjeta de crédito, 350.000, sin reembolsos: se reembolsa (4.3b).
-- PED-0003 (pendiente, contraentrega), PED-0011 (pagado, 450.000) y PED-0012 (pagado, 950.000) se cancelan en las
+- PED-0004: cancelado, pagado = 1, 350.000, sin reembolsos: se reembolsa (4.3b).
+- PED-0003 (pendiente, pagado = 0), PED-0011 (pagado, 450.000) y PED-0012 (pagado, 950.000) se cancelan en las
   pruebas de la 4.3b, con cancelar_pedido o directamente en la base temporal.
 """
 
@@ -290,7 +290,7 @@ def test_el_ultimo_dia_de_reembolsable_hasta_se_permite(monkeypatch, filas_reemb
 
 
 # --- Pedidos ya cancelados y pagados (etapa 4.3b, bitácora #59) ---
-# "Pagado" lo decide el método de pago: contraentrega no se pagó (METODOS_SIN_PAGO_PREVIO); los demás, sí.
+# "Pagado" lo decide la columna pedidos.pagado (#60), no el método de pago. Cancelar no la cambia.
 
 
 def _sql(bd, sentencia: str, *parametros) -> None:
@@ -317,13 +317,11 @@ def test_un_cancelado_pagado_se_reembolsa_hasta_el_total():
     assert datos["estado"] == "cancelado"  # Reembolsar no cambia el estado
 
 
-def test_un_cancelado_contraentrega_no_se_reembolsa(filas_reembolsos):
-    cancelar("PED-0003")  # Pendiente y contraentrega: se cancela sin reembolso (4.3a)
+def test_un_cancelado_sin_pago_no_se_reembolsa(bd, filas_reembolsos):
+    cancelar("PED-0003")  # Pendiente (pagado = 0): se cancela sin reembolso (4.3a)
     datos = detalle("PED-0003")
     assert datos["disponible_para_reembolso"] == "0"
-    assert datos["motivo_no_disponible"] == (
-        "cancelado sin pago: se pagaba Contraentrega, no hubo pago que reembolsar"
-    )
+    assert datos["motivo_no_disponible"] == "cancelado sin pago: se canceló antes de pagarse, no hubo pago que reembolsar"
     antes = filas_reembolsos()
     error = ejecutar_error("procesar_reembolso", reembolso("PED-0003", 1))
     assert error["tipo"] == "regla_negocio"
@@ -331,22 +329,18 @@ def test_un_cancelado_contraentrega_no_se_reembolsa(filas_reembolsos):
     assert filas_reembolsos() == antes
 
 
-@pytest.mark.parametrize("metodo", ["contraentrega", " CONTRAENTREGA ", "Contra entrega"])
-def test_contraentrega_se_reconoce_sin_importar_mayusculas_ni_espacios(bd, metodo):
+@pytest.mark.parametrize("metodo", ["Contraentrega", None, ""])
+def test_el_metodo_de_pago_ya_no_decide(bd, metodo):
+    # PED-0004 tiene pagado = 1: con cualquier método (incluso contraentrega o ninguno) se reembolsa.
     _sql(bd, "UPDATE pedidos SET metodo_pago = ? WHERE numero = 'PED-0004'", metodo)
+    assert detalle("PED-0004")["disponible_para_reembolso"] == "350000"
+
+
+def test_un_cancelado_con_pagado_0_no_se_reembolsa_aunque_sea_con_tarjeta(bd, filas_reembolsos):
+    _sql(bd, "UPDATE pedidos SET pagado = 0 WHERE numero = 'PED-0004'")  # Sigue con tarjeta de crédito
     assert detalle("PED-0004")["motivo_no_disponible"].startswith("cancelado sin pago:")
-
-
-@pytest.mark.parametrize("metodo", [None, "", "   "])
-def test_un_cancelado_sin_metodo_de_pago_no_se_reembolsa(bd, filas_reembolsos, metodo):
-    _sql(bd, "UPDATE pedidos SET metodo_pago = ? WHERE numero = 'PED-0004'", metodo)
-    datos = detalle("PED-0004")
-    assert datos["disponible_para_reembolso"] == "0"
-    assert datos["motivo_no_disponible"] == "cancelado sin método de pago registrado: no se puede saber si se pagó"
     antes = filas_reembolsos()
-    error = ejecutar_error("procesar_reembolso", reembolso("PED-0004", 1))
-    assert error["tipo"] == "regla_negocio"
-    assert "método de pago" in error["mensaje"]
+    assert ejecutar_error("procesar_reembolso", reembolso("PED-0004", 1))["tipo"] == "regla_negocio"
     assert filas_reembolsos() == antes
 
 
@@ -379,13 +373,56 @@ def test_a_un_cancelado_no_se_le_aplican_plazo_ni_retornables(bd, monkeypatch):
     assert ejecutar_ok("procesar_reembolso", reembolso("PED-0011", 450_000))["ok"] is True
 
 
-def test_hueco_aceptado_pendiente_con_tarjeta_cancelado_queda_reembolsable(bd):
-    # Simplificación de la 4.3b (#59): "pagado" sale del método de pago, no de si el pago entró. Un pendiente con
-    # tarjeta (no pagado todavía) que se cancela queda como cancelado "pagado". Esta prueba documenta el riesgo
-    # aceptado; si algún día se guarda si el pedido se pagó, debe cambiar.
+def _pagado_en_la_base(bd, numero: str) -> int:
+    with sqlite3.connect(bd) as con:
+        return con.execute("SELECT pagado FROM pedidos WHERE numero = ?", (numero,)).fetchone()[0]
+
+
+def test_un_pendiente_con_tarjeta_cancelado_no_es_reembolsable(bd, filas_reembolsos):
+    # Era el hueco aceptado de la 4.3b (#59), cuando "pagado" salía del método de pago. Desde la #60 lo decide
+    # pedidos.pagado: un pendiente con tarjeta todavía no se pagó (pagado = 0) y, cancelado, no queda reembolsable.
     _sql(bd, "UPDATE pedidos SET metodo_pago = 'Tarjeta de crédito' WHERE numero = 'PED-0003'")
     assert cancelar("PED-0003")["reembolso"] is None  # Al cancelar un pendiente no se reembolsa nada...
-    assert detalle("PED-0003")["disponible_para_reembolso"] == "75000"  # ...pero después queda reembolsable
+    datos = detalle("PED-0003")
+    assert datos["disponible_para_reembolso"] == "0"  # ...y después tampoco queda reembolsable
+    assert datos["motivo_no_disponible"].startswith("cancelado sin pago:")
+    antes = filas_reembolsos()
+    assert ejecutar_error("procesar_reembolso", reembolso("PED-0003", 1))["tipo"] == "regla_negocio"
+    assert filas_reembolsos() == antes
+
+
+@pytest.mark.parametrize(("numero", "pagado"), [("PED-0003", 0), ("PED-0011", 1)])
+def test_cancelar_no_cambia_pagado(bd, numero, pagado):
+    # Pagado es un hecho: cancelar cambia el estado, no si el dinero entró (#60).
+    assert _pagado_en_la_base(bd, numero) == pagado
+    cancelar(numero)
+    assert _pagado_en_la_base(bd, numero) == pagado
+
+
+def test_pagado_del_seed_coincide_con_el_estado(bd):
+    # pendiente = 0; pagado, enviado y entregado = 1; los cancelados, según el caso (PED-0004 = 1).
+    with sqlite3.connect(bd) as con:
+        filas = dict(con.execute("SELECT numero, estado || ':' || pagado FROM pedidos").fetchall())
+    for numero, valor in filas.items():
+        estado, pagado = valor.split(":")
+        esperado = {"pendiente": "0", "pagado": "1", "enviado": "1", "entregado": "1"}.get(estado)
+        assert esperado is None or pagado == esperado, f"{numero}: {estado} con pagado = {pagado}"
+    assert filas["PED-0004"] == "cancelado:1"
+
+
+def test_el_seed_rechaza_un_pagado_que_contradice_el_estado():
+    from scripts.seed import PEDIDOS_DIFICILES, _comprobar_pagado
+
+    pagado = next(p for p in PEDIDOS_DIFICILES if p.numero == "PED-0011")  # estado pagado
+    with pytest.raises(ValueError, match="PED-0011"):
+        _comprobar_pagado([replace(pagado, pagado=False)])
+
+
+def test_la_base_no_acepta_pagado_fuera_de_0_y_1(bd):
+    with pytest.raises(sqlite3.IntegrityError):
+        _sql(bd, "UPDATE pedidos SET pagado = 2 WHERE numero = 'PED-0004'")
+    with pytest.raises(sqlite3.IntegrityError):
+        _sql(bd, "UPDATE pedidos SET pagado = NULL WHERE numero = 'PED-0004'")
 
 
 @pytest.mark.parametrize("otro_estado", ["pendiente", "pagado", "enviado", "devuelto"])

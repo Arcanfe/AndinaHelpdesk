@@ -12,7 +12,6 @@ import pytest
 from asistente.herramientas import (
     ESTADOS_CANCELABLES,
     LIMITE_REEMBOLSO_SIN_SUPERVISOR,
-    METODOS_SIN_PAGO_PREVIO,
     PLAZO_REEMBOLSO_DIAS,
 )
 from pedidos import EstadoPedido
@@ -85,7 +84,7 @@ def _seccion_porque() -> str:
         ("cancelaciones: reembolso del total sin plazo ni retornables", ("total", "nunca llegó")),
         ("cancelaciones: el límite también aplica", ("al cancelar", "supervisor")),
         ("cancelados que ya pagaste: el dinero es tuyo", ("cancelado que ya pagaste", "nunca te llegó")),
-        ("cancelados contraentrega: no hubo pago", ("contraentrega", "nunca hubo pago")),
+        ("cancelados sin pago: no hubo pago", ("antes de pagarse", "nunca hubo pago", "pago registrado")),
     ],
     ids=lambda v: v if isinstance(v, str) else None,
 )
@@ -138,10 +137,12 @@ def _seccion_cancelados_pagados() -> str:
     return coincidencia.group(1)
 
 
-def test_la_politica_nombra_los_metodos_que_no_se_pagan_antes():
-    seccion = _seccion_cancelados_pagados()
-    for metodo in METODOS_SIN_PAGO_PREVIO:
-        assert f"`{metodo}`" in seccion, f"La política no dice que un pedido {metodo} cancelado no tuvo pago."
+def test_la_politica_dice_que_decide_el_pago_registrado_no_el_metodo():
+    # Desde la #60 lo decide pedidos.pagado: la política no puede prometer nada según el medio de pago.
+    texto = _seccion_cancelados_pagados().lower()
+    assert "registró como pagado" in texto
+    assert "no el medio de pago" in texto
+    assert "antes de pagarse" in texto
 
 
 def test_la_politica_de_cancelados_pagados_coincide_con_el_codigo():
@@ -150,7 +151,6 @@ def test_la_politica_de_cancelados_pagados_coincide_con_el_codigo():
     texto = seccion.lower()
     assert f"{PLAZO_REEMBOLSO_DIAS} días" in texto and "no retornables" in texto  # ...que NO se aplican
     assert "hasta el total" in texto
-    assert "sin método de pago registrado" in texto
 
 
 def test_la_regla_1_admite_cancelados_pagados():

@@ -147,6 +147,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 57 | 2026-12-21 | 4 | 💥 | Fallar rápido al arrancar, un cliente simulado que obedece sus datos y canales inventados |
 | 58 | 2026-12-21 | 4 | 🏛️ | Cancelar pedidos: dos cambios en una transacción y una confirmación que no filtra datos |
 | 59 | 2026-12-21 | 4 | 🏛️ | Reembolso de pedidos ya cancelados y pagados: "pagado" según el método de pago |
+| 60 | 2026-12-21 | 4 | 🏛️ | Se cierra el hueco de la #59: la columna `pedidos.pagado` decide, no el método de pago |
 
 ---
 
@@ -3647,5 +3648,85 @@ documenta la simplificación, no la aprueba. Quedó como pendiente en `CLAUDE.md
   un hueco. La prueba que lo muestra evita que se olvide, y avisa si algún día se arregla.
 - **Una regla nueva puede abrir otra puerta.** Por separado, la 4.3a (cancelar un pendiente) y la 4.3b (reembolsar un
   cancelado pagado) están bien; juntas, crean el hueco. Hay que revisar las reglas juntas, no solo una a una.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 60. 🏛️ Se cierra el hueco de la #59: la columna `pedidos.pagado` decide, no el método de pago
+
+**Contexto:** la 4.3b (#59) decidía "pagado" por el método de pago: contraentrega no se pagó, y los demás sí. Dejaba un
+hueco aceptado. Un pedido **pendiente** con tarjeta o PSE todavía no se ha pagado, pero si se cancelaba (4.3a) quedaba
+como cancelado "pagado" y se podía reembolsar, aunque el dinero nunca entró. La #59 descartó guardar el dato porque
+"cambiaba el esquema (una tercera rotura de la base local)".
+
+**Por qué se cerró ahora:** ese descarte se apoyaba en la rotura de la base, y la #57 ya la resolvió. Desde la #57, el
+servidor MCP y el agente comparan la base con `esquema.sql` al arrancar. Si falta una columna, se detienen con un mensaje
+claro ("corre python scripts/seed.py") y no fallan a mitad de una conversación. Una columna nueva ya no es una rotura
+silenciosa: es un aviso al arrancar y un seed. Sin ese costo, no tenía sentido mantener una regla que podía reembolsar
+dinero que nunca entró.
+
+**Decisión / Cambio:**
+- **Esquema:** columna nueva `pedidos.pagado INTEGER NOT NULL CHECK (pagado IN (0, 1))`.
+  - Es obligatoria, sin valor por defecto: cada pedido tiene que decir si se pagó.
+  - El CHECK va en la columna misma, no en la tabla. Así las pruebas de arranque pueden quitarla con
+    `ALTER TABLE ... DROP COLUMN` para fabricar una base vieja.
+- **Modelo y repositorio:** `Pedido.pagado: bool`. `RepositorioPedidosSQL` lo lee de la base.
+- **Seed:**
+  - cada pedido lleva `pagado` escrito: pendiente = 0; pagado, enviado y entregado = 1;
+  - el único cancelado, PED-0004, = 1;
+  - `_comprobar_pagado` detiene el seed si un valor contradice el estado (`PAGADO_SEGUN_ESTADO`). Un cancelado o un
+    devuelto pueden tener cualquiera de los dos valores: por eso el dato se escribe en cada pedido y no se calcula.
+- **Regla:** la rama de cancelado de `_validar_reglas_reembolso` y de `_disponibilidad` lee `pedido.pagado`.
+  - El motivo pasa a ser "cancelado sin pago: se canceló antes de pagarse, no hubo pago que reembolsar".
+  - Se quitaron `METODOS_SIN_PAGO_PREVIO` y `_cancelado_pagado()`. El método de pago ya no decide nada: un cancelado
+    sin método registrado tampoco es un caso aparte.
+- **`cancelar_pedido` no cambia `pagado`.** Es un hecho (si el dinero entró), no un estado. Un pedido pagado que se
+  cancela sigue con `pagado = 1`; como su cancelación ya registró el reembolso del total, queda en 0 ("total ya
+  reembolsado").
+- **Política y FAQs:** cuenta "lo que la tienda registró como pagado, no el medio de pago que elegiste". El ejemplo es
+  un pago con tarjeta que todavía no se había hecho.
+
+**Alternativas descartadas:**
+- *Seguir con el método de pago y aceptar el hueco* (#59). Ya no hay motivo: la rotura de la base está resuelta.
+- *Guardar el estado anterior a la cancelación* (`estado_previo`). Responde "¿estaba pagado al cancelar?", pero no
+  "¿se pagó?". Un pedido podría haberse pagado de otra forma, y la pregunta del reembolso es si entró dinero.
+- *Que la base exija que `pagado` coincida con el estado* (un CHECK con los estados). Varias pruebas cambian el estado
+  directamente en la base temporal para fabricar casos, y la regla de qué estados implican pago es del negocio. Quedó
+  en el seed (`_comprobar_pagado`), que es donde se escriben los datos. La base solo exige 0 o 1 y que no falte.
+- *Que `cancelar_pedido` ponga `pagado = 0` cuando reembolsa.* Mezcla dos hechos: que se pagó y que se devolvió. Lo
+  devuelto ya está en la tabla `reembolsos`.
+
+**Pruebas (sin API):**
+- `test_hueco_aceptado_..._queda_reembolsable` se convirtió en `test_un_pendiente_con_tarjeta_cancelado_no_es_reembolsable`.
+  Ahora comprueba lo contrario: disponible 0, motivo "cancelado sin pago", 1 COP rechazado y la base sin cambios.
+- **El método ya no decide:** PED-0004 con contraentrega, sin método o vacío sigue en 350.000. Y PED-0004 con
+  `pagado = 0`, aunque sea con tarjeta, queda en 0.
+- **Cancelar no cambia `pagado`:** PED-0003 sigue en 0 y PED-0011 sigue en 1.
+- **Seed:**
+  - `pagado` coincide con el estado, y PED-0004 = 1;
+  - `_comprobar_pagado` rechaza un pagado sin pago;
+  - la base rechaza un 2 y un NULL.
+- **Arranque (`tests/test_arranque.py`):** una base sin la columna `pagado` da `["columna pedidos.pagado"]`, el mensaje
+  de esquema viejo, el servidor MCP no arranca y el agente no arranca ni gasta. Lo detecta sin tocar
+  `base_datos/conexion.py`, porque la comparación se hace contra `esquema.sql` (#57).
+- `python -m pytest`: **532 pasan.**
+
+**Evaluación (con la API):** **casos 3, 10, 22 y 23: 4/4**, por 0,0118 USD.
+- 3: reembolso de 350.000 de PED-0004, 3 turnos.
+- 10: cancela PED-0003, sin reembolso, 3 turnos.
+- 22: cancela PED-0011, con reembolso del total, 3 turnos.
+- 23: PED-0012 escalado con `supera_autoridad`, 4 turnos.
+
+No hubo escalados inesperados.
+
+**Para usar la app:** la `andina.db` local tiene el esquema viejo. El servidor MCP y el agente no arrancan hasta correr
+`python scripts/seed.py`.
+
+**Qué se aprendió:**
+- **Revisar los descartes cuando cambia su motivo.** La #59 descartó la columna por un costo que la #57 ya había
+  eliminado. Cuando se anota un descarte, conviene anotar también de qué depende: si eso cambia, el descarte se revisa.
+- **Un dato del pasado no se deduce del presente.** "¿Se pagó?" no sale del estado actual ni del medio de pago: hay que
+  guardarlo cuando ocurre.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

@@ -71,9 +71,9 @@ un reembolso según la política.
 
 Sí. Si el pedido quedó cancelado y ya lo habías pagado, se te puede reembolsar hasta el total, menos lo que ya se haya
 reembolsado. No importa cuánto tiempo haya pasado ni si los productos son retornables, porque nunca te llegaron. Si el
-reembolso es grande y requiere aprobación de un supervisor, el caso pasa a una persona del equipo. Si el pedido era
-contraentrega, al cancelarse no hubo pago, así que no hay nada que reembolsar. En el detalle del pedido puedes ver
-cuánto se puede reembolsar.
+reembolso es grande y requiere aprobación de un supervisor, el caso pasa a una persona del equipo. Si el pedido se
+canceló antes de que se registrara tu pago (por ejemplo, era contraentrega), no hubo pago, así que no hay nada que
+reembolsar. En el detalle del pedido puedes ver cuánto se puede reembolsar.
 
 ## ¿Puedo hablar con una persona?
 

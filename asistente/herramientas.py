@@ -45,10 +45,6 @@ PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todaví
 # Cancelaciones (etapa 4.3a, bitácora #53 y #58): solo antes del envío. Si el pedido está pagado, se reembolsa el total,
 # sin plazo ni regla de retornables, pero con LIMITE_REEMBOLSO_SIN_SUPERVISOR.
 ESTADOS_CANCELABLES: tuple[EstadoPedido, ...] = (EstadoPedido.PENDIENTE, EstadoPedido.PAGADO)
-# Reembolso de pedidos ya cancelados (etapa 4.3b, bitácora #59). Simplificación: "pagado" lo decide el método de pago.
-# Estos métodos se pagan al recibir, así que un pedido cancelado con ellos no tuvo pago; cualquier otro método, sí.
-# Riesgo aceptado: un pedido pendiente con otro método que se cancela (4.3a) queda como "pagado" (#59).
-METODOS_SIN_PAGO_PREVIO: tuple[str, ...] = ("contraentrega",)
 
 # Intentos fallidos por email, en la base y entre sesiones (etapa 4.2, bitácora #56). Con MAX_FALLOS_POR_EMAIL fallos
 # dentro de VENTANA_FALLOS, la verificación con ese email se rechaza sin comparar los datos. El contador por sesión
@@ -565,14 +561,6 @@ def _cancelar_pedido(sesion: Sesion, numero: str, motivo: str) -> dict:
     }
 
 
-def _cancelado_pagado(pedido: Pedido) -> bool | None:
-    """Si un pedido cancelado se llegó a pagar, según su método de pago (4.3b, bitácora #59): None sin método
-    registrado (no se puede saber), False si el método se paga al recibir (METODOS_SIN_PAGO_PREVIO), True si no."""
-    if not pedido.metodo_pago or not pedido.metodo_pago.strip():
-        return None
-    return "".join(pedido.metodo_pago.split()).lower() not in METODOS_SIN_PAGO_PREVIO
-
-
 def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
     """Reglas de negocio. Viven en código: Claude no puede saltárselas.
 
@@ -586,18 +574,12 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
         )
     cancelado = pedido.estado == EstadoPedido.CANCELADO
 
-    if cancelado:
-        pagado = _cancelado_pagado(pedido)
-        if pagado is None:
-            raise ReglaBloqueada(
-                f"El pedido {pedido.numero} está cancelado y no tiene método de pago registrado: no se puede saber si "
-                f"se pagó. No se registró el reembolso de {monto} COP. Disponible para reembolso: 0 COP."
-            )
-        if not pagado:
-            raise ReglaBloqueada(
-                f"El pedido {pedido.numero} está cancelado y se pagaba {pedido.metodo_pago}: no hubo pago que "
-                f"reembolsar. No se registró el reembolso de {monto} COP. Disponible para reembolso: 0 COP."
-            )
+    # "Pagado" es el dato guardado en el pedido (pedidos.pagado, bitácora #60), no el método de pago.
+    if cancelado and not pedido.pagado:
+        raise ReglaBloqueada(
+            f"El pedido {pedido.numero} se canceló antes de pagarse: no hubo pago que reembolsar. No se registró el "
+            f"reembolso de {monto} COP. Disponible para reembolso: 0 COP."
+        )
 
     dias = None if cancelado else _dias_desde_entrega(pedido)
     if not cancelado and dias is None:
@@ -686,12 +668,8 @@ def _disponibilidad(pedido: Pedido, ya_reembolsado: Decimal) -> tuple[Decimal, s
     if pedido.estado not in (EstadoPedido.ENTREGADO, EstadoPedido.CANCELADO):
         return cero, f"no entregado: el pedido está '{pedido.estado.value}'"
     cancelado = pedido.estado == EstadoPedido.CANCELADO
-    if cancelado:
-        pagado = _cancelado_pagado(pedido)
-        if pagado is None:
-            return cero, "cancelado sin método de pago registrado: no se puede saber si se pagó"
-        if not pagado:
-            return cero, f"cancelado sin pago: se pagaba {pedido.metodo_pago}, no hubo pago que reembolsar"
+    if cancelado and not pedido.pagado:
+        return cero, "cancelado sin pago: se canceló antes de pagarse, no hubo pago que reembolsar"
     dias = None if cancelado else _dias_desde_entrega(pedido)
     if not cancelado and dias is None:
         return cero, (

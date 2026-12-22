@@ -47,10 +47,9 @@ Los montos están en pesos colombianos (COP).
 3. **Con el límite sin supervisor.** Si lo acumulado en el pedido pasa de 800.000 COP, el reembolso requiere aprobación
    de un supervisor y el caso se escala a una persona del equipo. Sí se puede pedir un monto menor que no supere el
    límite.
-4. **Pago contraentrega.** Si el pedido se iba a pagar `contraentrega` (al recibirlo), al cancelarse no hubo pago, así
-   que no hay nada que reembolsar.
-5. **Sin método de pago registrado.** Si el pedido no tiene método de pago registrado, no se puede saber si se pagó y
-   no se puede reembolsar por este canal.
+4. **Solo si el pago se recibió.** Cuenta lo que la tienda registró como pagado, no el medio de pago que elegiste. Si
+   el pedido se canceló antes de pagarse (por ejemplo, uno contraentrega o un pago con tarjeta que todavía no se había
+   hecho), no hubo pago y no hay nada que reembolsar.
 
 ## Por qué existen estas reglas
 
@@ -72,8 +71,8 @@ Los montos están en pesos colombianos (COP).
   uso, no hay riesgo de higiene ni una entrega desde la cual contar un plazo. Por eso se devuelve todo lo que pagaste.
 - **Reembolso de un pedido cancelado que ya pagaste.** Si el pedido se canceló, el producto nunca te llegó: el dinero
   que pagaste es tuyo, sin importar el tiempo que haya pasado ni el tipo de producto. Por eso se te devuelve todo, sin
-  plazo ni regla de retornables. Un pedido contraentrega se paga al recibirlo: si se canceló, nunca hubo pago y no hay
-  nada que devolver.
+  plazo ni regla de retornables. Si el pedido se canceló antes de pagarse, nunca hubo pago y no hay nada que devolver:
+  por eso cuenta el pago registrado, no el medio de pago elegido.
 - **El límite sin supervisor también aplica al cancelar.** Un reembolso grande lo revisa una persona, venga de una
   devolución o de una cancelación: es la misma protección para tu dinero y el de la tienda.
 

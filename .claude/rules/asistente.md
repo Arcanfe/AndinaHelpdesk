@@ -82,8 +82,8 @@ paths:
 - Las 5 reglas de negocio están en la sección "Reembolsos" de `CLAUDE.md`. Se implementan en
   `_validar_reglas_reembolso` (`asistente/herramientas.py`) y se validan en ese mismo orden: entregado, plazo, total,
   retornables, supervisor. Todas lanzan `ReglaBloqueada` con el motivo y, cuando aplica, cuánto queda disponible.
-- Un pedido `cancelado` también se reembolsa si se pagó (4.3b, bitácora #59): "pagado" lo decide `_cancelado_pagado()`
-  con el método de pago (`METODOS_SIN_PAGO_PREVIO`; sin método, no se puede saber y se bloquea). A un cancelado no se
+- Un pedido `cancelado` también se reembolsa si se pagó (4.3b, bitácora #59): "pagado" lo decide `pedido.pagado`
+  (columna `pedidos.pagado`, #60), nunca el método de pago. Ninguna herramienta cambia `pagado`. A un cancelado no se
   le aplican el plazo ni los retornables; sí el total y el límite. La rama de cancelado va en el mismo lugar en
   `_validar_reglas_reembolso` y en `_disponibilidad`, con motivos equivalentes.
 - El límite de 800.000 COP es la constante `LIMITE_REEMBOLSO_SIN_SUPERVISOR`; el plazo es `PLAZO_REEMBOLSO_DIAS`.
