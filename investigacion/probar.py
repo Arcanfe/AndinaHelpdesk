@@ -1,6 +1,6 @@
 """Corre UN subagente solo, con un encargo de prueba (etapa 5.2, bitácora #72). Usa la API: cuesta.
 
-Uso: python -m investigacion.probar {datos|tickets|sintesis|redaccion} [--hallazgos CARPETA ...] [--si]
+Uso: python -m investigacion.probar {datos|tickets|sintesis|revision|redaccion} [--hallazgos CARPETA ...] [--si]
 
 El subagente corre como agente principal, con las opciones armadas desde su misma definición (decisión del usuario):
 sin coordinador. Antes de gastar, comprueba sin costo que vea exactamente sus herramientas. Recoge los fuente_id que
@@ -46,6 +46,7 @@ class Corrida:
     turnos: int | None = None  # num_turns del SDK: NO es lo que limita max_turns (cuenta ~1 por herramienta, #74)
     uso: dict[str, Any] | None = None
     fin: str | None = None  # subtype del ResultMessage (success, error_max_turns, error_max_budget_usd, …)
+    sesion: str | None = None  # session_id: el coordinador la reanuda para el reintento (5.3)
 
 
 def _textos_resultado(bloque: ToolResultBlock) -> list[str]:
@@ -81,6 +82,7 @@ def procesar(mensaje: Any, corrida: Corrida) -> None:
     elif isinstance(mensaje, ResultMessage):
         corrida.costo_usd, corrida.turnos, corrida.uso, corrida.fin = (mensaje.total_cost_usd, mensaje.num_turns,
                                                                        mensaje.usage, mensaje.subtype)
+        corrida.sesion = mensaje.session_id or corrida.sesion
         if mensaje.result:
             corrida.texto_final = mensaje.result
 
@@ -92,9 +94,12 @@ def recoger(mensajes: Iterable[Any]) -> Corrida:
     return corrida
 
 
-async def correr(nombre: str, encargo: str) -> Corrida:
+async def correr(nombre: str, encargo: str, *, tope_usd: float = TOPE_COSTO_USD,
+                 reanudar: str | None = None) -> Corrida:
+    """Corre el subagente con `encargo` como mensaje. `reanudar`: session_id de una corrida anterior, para seguir la
+    misma conversación (el reintento del coordinador, 5.3)."""
     corrida = Corrida()
-    async with ClaudeSDKClient(options=opciones(nombre)) as cliente:
+    async with ClaudeSDKClient(options=opciones(nombre, tope_usd=tope_usd, reanudar=reanudar)) as cliente:
         await cliente.query(encargo)
         async for mensaje in cliente.receive_response():
             procesar(mensaje, corrida)
@@ -119,8 +124,8 @@ def _leer_salida(carpeta: Path) -> tuple[str, Any, dict[str, str]]:
 
 
 def hallazgos_para(subagente: str, carpetas: list[Path] | None) -> tuple[dict | None, dict[str, str] | None]:
-    """Hallazgos que recibe síntesis o redacción, y las fuentes completas de sus fuente_id."""
-    if subagente == "sintesis":
+    """Hallazgos que recibe síntesis, revisión o redacción, y las fuentes completas de sus fuente_id."""
+    if subagente in ("sintesis", "revision"):
         leidas = [_leer_salida(c) for c in carpetas or [_ultima_valida("datos"), _ultima_valida("tickets")]]
         return {n: s for n, s, _ in leidas}, {i: f for _, _, fuentes in leidas for i, f in fuentes.items()}
     if subagente == "redaccion":

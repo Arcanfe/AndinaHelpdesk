@@ -13,7 +13,7 @@ from typing import Any
 
 from mcp_investigacion.consultas import PREFIJOS_FUENTE
 
-from .subagentes import PREFIJO, SUBAGENTES
+from .subagentes import INVESTIGADORES, PREFIJO, SUBAGENTES
 
 _FUENTE_ID = re.compile(r"^[A-Z]{2}-[0-9a-f]{8}$")
 _HERRAMIENTA_DE_PREFIJO = {v: k for k, v in PREFIJOS_FUENTE.items()}
@@ -247,6 +247,32 @@ def validar_sintesis(datos: Any, fuentes_recibidas: set[str]) -> dict:
     return datos
 
 
+MAX_VERIFICACIONES = 2  # Segunda vuelta del coordinador (5.3): la revisión pide de 0 a 2
+
+
+def validar_revision(datos: Any) -> dict:
+    """Salida de revisión (5.3): {"verificaciones": [{"subagente", "motivo", "encargo"}]}, de 0 a 2, cada una a un
+    investigador que existe y con motivo y encargo no vacíos."""
+    fallas: list[str] = []
+    if _claves(datos, "salida", ("verificaciones",), fallas):
+        verificaciones = datos["verificaciones"]
+        if not isinstance(verificaciones, list):
+            fallas.append("verificaciones: debe ser una lista")
+        else:
+            if len(verificaciones) > MAX_VERIFICACIONES:
+                fallas.append(f"verificaciones: como máximo {MAX_VERIFICACIONES} (llegaron {len(verificaciones)})")
+            for i, v in enumerate(verificaciones):
+                aqui = f"verificaciones[{i}]"
+                if not _claves(v, aqui, ("subagente", "motivo", "encargo"), fallas):
+                    continue
+                if v["subagente"] not in INVESTIGADORES:
+                    fallas.append(f"{aqui}.subagente: debe ser {' o '.join(INVESTIGADORES)} (llegó {v['subagente']!r})")
+                _texto(v["motivo"], f"{aqui}.motivo", fallas)
+                _texto(v["encargo"], f"{aqui}.encargo", fallas)
+    _lanzar_si_hay("revision", fallas)
+    return datos
+
+
 def validar_informe(texto: Any) -> str:
     """Salida de redacción: Markdown no vacío con al menos un título."""
     fallas = []
@@ -266,4 +292,6 @@ def validar(subagente: str, texto: str, *, fuentes_vistas: set[str] | None = Non
     datos = extraer_json(subagente, texto)
     if subagente == "sintesis":
         return validar_sintesis(datos, fuentes_de(hallazgos_recibidos or {}))
+    if subagente == "revision":
+        return validar_revision(datos)
     return validar_investigador(subagente, datos, fuentes_vistas)

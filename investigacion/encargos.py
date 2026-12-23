@@ -6,6 +6,8 @@ que reciben. Lo arma el código, siempre con las mismas secciones, para que nunc
 
 Desde la #77, todo encargo trae la fecha del análisis (la fecha de corte de los datos, leída de la base) y la sección
 de fuentes de síntesis y redacción trae solo los fuente_id citados en lo que reciben.
+Desde la 5.3 (#81): `enfoque` (dos encargos enfocados para datos), `verificacion` (lo que pide la revisión para la
+segunda vuelta) y el encargo de `revision`.
 """
 
 import json
@@ -13,10 +15,9 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .salidas import fuentes_de, fuentes_de_sintesis
-from .subagentes import SUBAGENTES
+from .subagentes import INVESTIGADORES, SUBAGENTES
 
-INVESTIGADORES = ("datos", "tickets")
-RECEPTORES = ("sintesis", "redaccion")  # Reciben hallazgos en vez de investigar
+RECEPTORES = ("sintesis", "revision", "redaccion")  # Reciben hallazgos en vez de investigar
 
 # origen (#73): "medido" sale de contar con una herramienta (conteo obligatorio; base obligatoria si hay tasa);
 # "declarado" es lo que dice un texto (un informe, un ticket), con conteo y base en null si el texto no los da.
@@ -53,17 +54,29 @@ FORMATO_SINTESIS = {
     }],
 }
 
+FORMATO_REVISION = {
+    "verificaciones": [{
+        "subagente": "datos o tickets",
+        "motivo": "Qué afirmación o número de los hallazgos te hace dudar, con su fuente_id.",
+        "encargo": "Qué medir, con qué filtros o grupo, frente a qué comparación y en qué período.",
+    }],
+}
+
 _INSTRUCCION_FORMATO = {
     "datos": "Responde SOLO con un JSON con esta forma (los valores son un ejemplo):",
     "tickets": "Responde SOLO con un JSON con esta forma (los valores son un ejemplo):",
     "sintesis": "Responde SOLO con un JSON con esta forma (los valores son un ejemplo):",
+    "revision": ("Responde SOLO con un JSON con esta forma (los valores son un ejemplo). `verificaciones` lleva de "
+                 "cero a dos elementos; vacía si nada merece otra medición:"),
     "redaccion": (
         "Responde SOLO con el informe en Markdown: un título (`# …`) y las secciones respuesta corta, causas, "
         "contradicciones entre fuentes y lo que no se pudo comprobar. Cada afirmación con su `fuente_id` entre "
         "corchetes, y al final una sección de fuentes con la consulta completa de cada id (de \"Fuentes citadas\")."
     ),
 }
-_FORMATO = {"datos": FORMATO_INVESTIGADOR, "tickets": FORMATO_INVESTIGADOR, "sintesis": FORMATO_SINTESIS}
+_FORMATO = {"datos": FORMATO_INVESTIGADOR, "tickets": FORMATO_INVESTIGADOR, "sintesis": FORMATO_SINTESIS,
+            "revision": FORMATO_REVISION}
+_CON_ORIGEN = ("datos", "tickets", "sintesis")  # Los formatos con números (la regla de origen)
 
 _REGLA_ORIGEN = (
     "Un número que declara un texto (un informe, un ticket) va con `origen: \"declarado\"` y, si el texto no da el "
@@ -75,6 +88,41 @@ SECCIONES = ("## Pregunta", "## Período", "## Fecha del análisis", "## En qué
 SECCION_HALLAZGOS = "## Hallazgos que recibes"
 SECCION_FUENTES = "## Fuentes citadas"  # fuente_id → consulta completa, para síntesis y redacción (#74)
 SECCION_PRACTICAS = "## Cómo investigar"
+SECCION_ENFOQUE = "## Enfoque"
+SECCION_VERIFICACION = "## Verificación pedida"
+
+# Encargos enfocados de datos para la primera vuelta del coordinador (5.3, #81): uno pregunta qué grupo explica la
+# subida y el otro mira las entregas. Generales, sin nombrar proveedores, transportadoras, regiones ni meses.
+ENFOQUES: dict[str, dict[str, str]] = {
+    "datos": {
+        "que_cambio": (
+            "Encuentra qué proveedor, producto o grupo explica la subida de la tasa de devolución. Compáralo con un "
+            "control parecido (la misma categoría de otro proveedor, por ejemplo) y mide el total sin ese grupo, con "
+            "`excluir`, para ver cuánto de la subida explica."
+        ),
+        "entregas": (
+            "Encuentra dónde suben las entregas tarde (qué transportadora, qué región, la combinación de las dos y "
+            "desde cuándo). Después mide si las devoluciones por \"llegó tarde\" suben DENTRO de ese grupo frente a "
+            "antes y frente al resto, no en el total de la tienda, donde se diluyen."
+        ),
+    },
+}
+EN_QUE_FIJARSE_ENFOQUE: dict[str, tuple[str, ...]] = {
+    "que_cambio": (
+        "Si subió la tasa de devolución o solo la cantidad, mes por mes.",
+        "Qué proveedor o producto cambió, desde cuándo y por qué motivo de devolución, frente a un control parecido.",
+        "Cuánto queda de la subida al excluir ese grupo.",
+        "Si los informes de calidad de los proveedores coinciden con lo que muestran las devoluciones.",
+    ),
+    "entregas": (
+        "En qué transportadora y región suben las entregas tarde, y desde cuándo.",
+        "Si las devoluciones por llegó tarde suben dentro de ese grupo, frente a antes y frente al resto.",
+    ),
+}
+EN_QUE_FIJARSE_VERIFICACION = (
+    "Lo que pide la verificación, con números medidos (conteo, base y tasa) y sus fuentes.",
+    "Si el resultado confirma o contradice el hallazgo que la motivó, y por qué.",
+)
 
 # Prácticas generales de cada investigador (#73): van en todo encargo suyo, no dependen de la pregunta. Sin nombrar
 # proveedores, transportadoras ni regiones (lo revisa una prueba).
@@ -112,8 +160,11 @@ class Encargo:
     hasta: str
     en_que_fijarse: tuple[str, ...]
     hoy: str  # Fecha del análisis (#77): la de corte de los datos, leída de metadatos (consultas.fecha_de_corte)
-    hallazgos: dict | None = field(default=None)  # Síntesis: {investigador: salida}; redacción: la salida de síntesis
-    fuentes: dict | None = field(default=None)  # fuente_id → consulta completa de lo citado (síntesis y redacción)
+    # Síntesis y revisión: {investigador o paso: salida}; redacción: la salida de síntesis
+    hallazgos: dict | None = field(default=None)
+    fuentes: dict | None = field(default=None)  # fuente_id → consulta completa de lo citado (receptores)
+    enfoque: str | None = field(default=None)  # 5.3: "que_cambio" o "entregas" (solo datos)
+    verificacion: str | None = field(default=None)  # 5.3: lo que pide la revisión (solo investigadores, vuelta dos)
 
 
 def _validar(e: Encargo) -> None:
@@ -141,6 +192,12 @@ def _validar(e: Encargo) -> None:
         raise ValueError(f"{e.subagente} investiga por su cuenta: su encargo no lleva hallazgos de otros.")
     if e.subagente in INVESTIGADORES and e.fuentes:
         raise ValueError(f"{e.subagente} cita los fuente_id que le devuelven sus herramientas: no recibe fuentes.")
+    if e.enfoque is not None and e.enfoque not in ENFOQUES.get(e.subagente, {}):
+        validos = ", ".join(ENFOQUES.get(e.subagente, {})) or "ninguno"
+        raise ValueError(f"Enfoque '{e.enfoque}' no existe para {e.subagente} (válidos: {validos}).")
+    if e.verificacion is not None and (e.subagente not in INVESTIGADORES or not e.verificacion.strip()):
+        raise ValueError(f"La verificación es para un investigador ({', '.join(INVESTIGADORES)}) y no puede ir "
+                         f"vacía; llegó para {e.subagente}.")
 
 
 def citadas(subagente: str, hallazgos: dict | None) -> set[str]:
@@ -148,7 +205,7 @@ def citadas(subagente: str, hallazgos: dict | None) -> set[str]:
     redacción, los de las causas y contradicciones de la síntesis. Desde la #79, también los de no_cubierto."""
     if not hallazgos:
         return set()
-    if subagente == "sintesis":
+    if subagente in ("sintesis", "revision"):
         return fuentes_de(hallazgos)
     if subagente == "redaccion":
         return fuentes_de_sintesis(hallazgos)
@@ -174,12 +231,18 @@ def armar_encargo(e: Encargo) -> str:
         f"compares las fechas con la fecha real del sistema. Para esta investigación, hoy es {e.hoy}.",
         f"{SECCIONES[3]}\n" + "\n".join(f"- {p.strip()}" for p in e.en_que_fijarse),
     ]
+    if e.enfoque:
+        partes.append(f"{SECCION_ENFOQUE}\n{ENFOQUES[e.subagente][e.enfoque]}")
+    if e.verificacion:
+        partes.append(f"{SECCION_VERIFICACION}\nEsta es una segunda medición que pidió la revisión de los hallazgos. "
+                      f"Concéntrate en esto:\n\n{e.verificacion.strip()}")
     if e.subagente in PRACTICAS:
         partes.append(f"{SECCION_PRACTICAS}\n" + "\n".join(f"- {p}" for p in PRACTICAS[e.subagente]))
     formato = _INSTRUCCION_FORMATO[e.subagente]
     if e.subagente in _FORMATO:
         formato += "\n\n```json\n" + json.dumps(_FORMATO[e.subagente], ensure_ascii=False, indent=2) + "\n```"
-        formato += "\n\n" + _REGLA_ORIGEN
+        if e.subagente in _CON_ORIGEN:
+            formato += "\n\n" + _REGLA_ORIGEN
     partes.append(f"{SECCIONES[4]}\n{formato}")
     if e.hallazgos:
         partes.append(f"{SECCION_HALLAZGOS}\n```json\n{json.dumps(e.hallazgos, ensure_ascii=False, indent=2)}\n```")
@@ -209,6 +272,11 @@ EN_QUE_FIJARSE_PRUEBA: dict[str, tuple[str, ...]] = {
         "Qué causas sostienen los hallazgos, con sus números y desde cuándo.",
         "Si alguna fuente contradice a otra.",
         "Qué quedó sin cubrir.",
+    ),
+    "revision": (
+        "Afirmaciones de que algo no se puede medir o no explica la pregunta.",
+        "Efectos medidos en todo el universo y no en el grupo donde algo cambia.",
+        "Números que no cuadran entre hallazgos.",
     ),
     "redaccion": (
         "Que quien lea el informe entienda la respuesta en el primer párrafo.",

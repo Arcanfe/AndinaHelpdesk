@@ -168,6 +168,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 78 | 2026-12-23 | 5 | 🧪 | Síntesis otra vez: los dos ajustes funcionan; una salida válida pero falsa y una evidencia presentada como causa |
 | 79 | 2026-12-23 | 5 | 🧪 | Primer informe: números sin fuente por no_cubierto, citas válidas pero incorrectas y errores que llegan más firmes |
 | 80 | 2026-12-23 | 5 | 💡 | La cadena completa (datos, tickets, síntesis, redacción) y el cierre de la 5.2 |
+| 81 | 2026-12-23 | 5 | 🏛️ | El coordinador: flujo en código y un modelo que solo decide la segunda vuelta |
 
 ---
 
@@ -5901,5 +5902,107 @@ equivoca:
 - **5.6 (evaluación):** varias corridas por encargo contra `causas_esperadas.json` (causas que sobran o faltan,
   contradicciones que no lo son, ventanas y muestras chicas) y Sonnet como experimento medido.
 - **Pendiente sin decidir:** el tope de 30 llamadas de datos (#74). La cadena usó 10.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 81. 🏛️ El coordinador: flujo en código y un modelo que solo decide la segunda vuelta
+
+**Contexto:** etapa 5.3. La 5.2 dejó cuatro subagentes que se corrían uno por uno a mano (`probar`). La cadena completa
+(#80) mostró que la causa B se pierde porque nadie revisa el "no explica" entre etapas (#76, #77, #79). Hacía falta un
+coordinador que corra los subagentes, los revise y decida si medir otra vez.
+
+**La decisión: ¿quién decide el flujo?** Tres opciones:
+
+- **A. El coordinador es un agente.** Un modelo principal con los subagentes en `agents=` y la herramienta `Agent`:
+  decide a quién llamar, con qué encargo, cuántas veces y cuándo terminar. Es lo que muestra la documentación del SDK.
+  - Contras: no se puede probar sin API (el flujo es una conversación), los límites (vueltas, costo, a quién se llama)
+    son instrucciones que el modelo puede no seguir, y dos corridas pueden tomar caminos distintos. La #76 mostró que
+    Haiku, con libertad, a veces se queda con la primera historia que le cierra.
+- **B. Todo en código.** Las dos vueltas fijas, y la segunda con reglas: "si un hallazgo dice 'no explica', mide ese
+  motivo en el grupo X".
+  - Contras: las reglas tendrían que adivinar qué falla, y lo que falla **varía** entre corridas (#76, #80: B se midió
+    bien una de tres veces). Una regla escrita para el error de hoy no ve el de mañana, y para escribirla habría que
+    nombrar la causa, lo que convierte la evaluación en trampa.
+- **C. Híbrido (elegida).** El **flujo** va en código: qué corre, en qué orden, en paralelo, con qué validación,
+  reintento, topes y registro. Un modelo **solo decide la segunda vuelta**: el subagente nuevo **`revision`** lee los
+  hallazgos y pide de 0 a 2 verificaciones concretas.
+  - Por qué: lo que se puede fijar se fija en código, se prueba sin API y no depende de que el modelo obedezca. El
+    juicio ("este 'no explica' se midió en toda la tienda") lo hace un modelo, porque cambia en cada corrida. Y la
+    salida del modelo pasa por la misma puerta que las demás: validada en código (como máximo 2, a un investigador que
+    existe, con un encargo no vacío). El modelo propone; el código dispone.
+
+**El flujo** (`investigacion/coordinador.py`, `investigar(pregunta, periodo, *, correr=…)`):
+
+1. **Primera vuelta en paralelo** (`asyncio.gather`), con dos encargos enfocados para datos y uno para tickets:
+   - `datos·que_cambio`: qué proveedor, producto o grupo explica la subida, con un control parecido y el total sin ese
+     grupo (`excluir`);
+   - `datos·entregas`: dónde suben las entregas tarde y si "llegó tarde" sube **dentro de ese grupo** frente a antes, no
+     en el total. Es el error de la #76 y la #80, dicho como encargo y no como regla del prompt;
+   - `tickets`, con su encargo de siempre.
+   - Dos encargos chicos en vez de uno grande: en la #76 el agente elegía qué medir y cuándo parar, y con dos causas
+     abiertas a veces cerraba con la primera. Un encargo por pregunta deja menos que elegir.
+2. **Validación y un reintento.** Cada salida se valida con `salidas.py`. Si no es válida, **un reintento en la misma
+   conversación** (decisión del usuario): se reanuda la sesión del subagente (`resume` con su `session_id`) y se le
+   mandan las fallas concretas, como el `tool_result` con `is_error` de la 4.7. Conserva los resultados de sus
+   herramientas, así que los `fuente_id` que ya vio siguen valiendo y no tiene que volver a consultar. Si vuelve a
+   fallar, se sigue sin ese paso y se anota en la **cobertura** ("tickets: salida inválida tras 2 intentos…").
+3. **Revisión.** El subagente `revision` (Haiku, sin herramientas) recibe los hallazgos por paso y las fuentes citadas
+   (para ver qué filtros tenía cada consulta). Busca tres cosas: afirmaciones de "no se puede medir" o "no explica",
+   efectos medidos en todo el universo y no en el grupo, y números que no cuadran entre hallazgos. Devuelve
+   `{"verificaciones": [{"subagente", "motivo", "encargo"}]}`, de 0 a 2.
+4. **Segunda vuelta en paralelo** con esas verificaciones. El encargo trae la sección "Verificación pedida" con el
+   motivo y el texto de la revisión. Sus hallazgos se agregan a los de la primera, marcados con `vuelta: 2`. Nunca hay
+   una tercera (`MAX_VUELTAS = 2`).
+5. **Síntesis** con los hallazgos de las dos vueltas (una línea nueva en su prompt: si una verificación contradice un
+   hallazgo de la primera vuelta, es una contradicción con las dos fuentes) y después **redacción**.
+
+**Límites en código:**
+- **Tope de 1 USD por investigación.** Antes de cada fase, lo que queda se reparte entre las corridas en paralelo como
+  `max_budget_usd` de cada una (nunca más de 0,50). Así, tres corridas en paralelo no pueden gastar cada una el tope
+  completo. Si el costo ya llegó al tope, se detiene y lo dice en la cobertura ("se alcanzó el tope de 1 USD antes de la
+  revisión"). Sin presupuesto, tampoco se reintenta. El CLI corta **después** de la llamada que pasa el tope, así que el
+  total puede superar 1 USD por lo que cueste esa última llamada.
+- **Máximo de vueltas: 2.**
+
+**Registro:** `registros/investigacion/<fecha-hora>-coordinador/`, con una carpeta por paso (`01-datos-que_cambio/`,
+`03-tickets-reintento/`, …: encargo, respuesta, salida, costo y fuentes, el mismo formato que `probar`), `informe.md` y
+`resumen.json` (pasos con vuelta, intentos, costo y fallas; las verificaciones pedidas y por qué; el costo total y la
+cobertura).
+
+**Hallazgos por paso.** Síntesis y revisión reciben un diccionario por paso, no por investigador: `{"datos·que_cambio":
+{"subagente": "datos", "vuelta": 1, "enfoque": "que_cambio", "hallazgos": […], "no_cubierto": […]}, …}`. Ya hay dos
+salidas de datos en la primera vuelta, y la segunda agrega más. `fuentes_de()` recorre los valores, así que la
+validación de las citas no cambió.
+
+**Compatibilidad:** `enfoque` y `verificacion` son campos opcionales del `Encargo`; sin ellos, los encargos de `probar`
+salen iguales. `probar.correr` y `subagentes.opciones` aceptan `tope_usd` y `reanudar` con los valores de siempre por
+defecto, y `probar revision` corre la revisión sola.
+
+**Pruebas sin API** (`tests/test_coordinador.py`, 27): `correr` se inyecta con subagentes falsos.
+- **Paralelo:** cada falso de la primera vuelta espera a que hayan arrancado los tres; en serie, el primero se quedaría
+  esperando y la prueba falla.
+- **Reintento:** reanuda la sesión con las fallas en el texto y suma los dos costos; si vuelve a fallar, el paso no
+  llega a síntesis y va a la cobertura; sin sesión no hay reintento; acepta las fuentes de la primera corrida.
+- **Revisión:** más de 2, un subagente que no existe, un encargo vacío o claves de más se rechazan; una revisión
+  inválida dos veces deja sin segunda vuelta, y se anota.
+- **Segunda vuelta:** recibe el texto exacto de la revisión; sus hallazgos llegan a síntesis con `vuelta: 2`; sin
+  verificaciones no hay segunda vuelta; nunca hay una tercera.
+- **Tope:** con 0,4 USD por corrida se detiene antes de la revisión; el tope por corrida reparte lo que queda.
+- **Registro:** `resumen.json` y las carpetas de cada paso, en orden.
+- Suite completa: **1023 pasan**. El comando, sin gastar (respondiendo "n"), comprueba las herramientas de los 5
+  subagentes y muestra el plan.
+
+**Lo que no se hizo:** no se tocaron las herramientas MCP ni las sumas del modelo (totales de rango en la herramienta y
+comprobar que cada número esté en el resultado de su `fuente_id`): son de la 5.4. Tampoco se reintenta más de una vez
+ni se trata la cobertura parcial más allá de anotarla (5.5). **Falta la primera corrida real** del coordinador: se anota
+aquí cuando se corra (¿la revisión pidió medir "llegó tarde" dentro del grupo?, ¿la segunda vuelta lo encontró?).
+
+**Lo aprendido:**
+- **Separar lo que se puede fijar de lo que hay que juzgar.** El flujo, los topes y la validación no necesitan un modelo;
+  decidir qué medir otra vez, sí. Ponerlos en el mismo lugar (A o B) obliga a confiar en el modelo para todo o a
+  escribir reglas para lo que no se puede prever.
+- **Un modelo que decide, con su salida validada como cualquier otra.** La revisión no puede pedir tres vueltas, ni
+  llamar a redacción, ni gastar más: puede pedir hasta dos mediciones a quien tiene herramientas.
+- **En paralelo, el tope se reparte.** Un tope por corrida no limita la suma si se lanzan varias a la vez.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

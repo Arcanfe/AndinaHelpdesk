@@ -61,11 +61,17 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   está en `.mcp.json` como `andina_investigacion` (mismo `ANDINA_PYTHON` que `andina`) y sus 5 herramientas están en
   `allow`. Abre `analitica.db` **en solo lectura**; si falta o tiene el esquema viejo, no arranca (correr
   `python scripts/generar_analitica.py`). `ANDINA_RUTA_ANALITICA` (opcional) cambia la base; la usan las pruebas.
-- Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|redaccion}
+- Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|revision|redaccion}
   [--hallazgos CARPETA ...] [--si]`. ⚠️ **Llama a la API y cuesta** (datos ~0,013 USD, tickets ~0,02 USD con Haiku; tope
   0,50 USD por corrida): comprueba sin costo que vea exactamente sus herramientas, muestra el encargo y pide
   confirmación (`s`). Guarda encargo, respuesta, salida validada y costo en `registros/investigacion/<fecha-hora>-<subagente>/`
-  (fuera de git). Síntesis usa las últimas salidas válidas de datos y tickets; redacción, la última síntesis. No corre con `pytest`.
+  (fuera de git). Síntesis (y revisión) usa las últimas salidas válidas de datos y tickets; redacción, la última síntesis. No corre con `pytest`.
+- Investigación con el coordinador (5.3): `python -m investigacion.coordinador [--si] [--pregunta TEXTO] [--desde AAAA-MM-DD]
+  [--hasta AAAA-MM-DD]`. ⚠️ **Llama a la API y cuesta** (tope de **1 USD** por investigación, en código): comprueba sin costo
+  las herramientas de los 5 subagentes, muestra el plan (dos vueltas como máximo) y pide confirmación (`s`). Primera
+  vuelta en paralelo (datos con dos enfoques y tickets), revisión, segunda vuelta con sus verificaciones, síntesis y
+  redacción. Guarda cada paso, `resumen.json` e `informe.md` en `registros/investigacion/<fecha-hora>-coordinador/`
+  (fuera de git). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -138,9 +144,12 @@ mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre
                   # validación en código, fuente citable con `fuente_id` (#74), `excluir` (segmentos) y `cobertura` (corte) en cada
                   # resultado (#71), conectar_lectura() y comprobar_base() (fallar rápido)
   servidor.py     # Publica las 5 herramientas por stdio (sin resources); errores con isError, como andina
-investigacion/    # Subagentes de investigación (5.2, bitácora #72); el coordinador es de la 5.3
-  subagentes.py   # Las 4 definiciones (datos, tickets, sintesis, redaccion), Haiku: definicion() → AgentDefinition;
-                  # opciones() para correr uno solo; comprobar_herramientas()
+investigacion/    # Subagentes de investigación (5.2, bitácora #72) y su coordinador (5.3, #81)
+  subagentes.py   # Las 5 definiciones (datos, tickets, sintesis, revision, redaccion), Haiku: definicion() → AgentDefinition;
+                  # opciones() para correr uno solo (con tope y reanudar); comprobar_herramientas()
+  coordinador.py  # 5.3: investigar(pregunta, periodo, *, correr=): primera vuelta en paralelo, validación y un reintento en
+                  # la misma conversación, revisión, segunda vuelta, síntesis y redacción; topes de costo y de vueltas;
+                  # python -m investigacion.coordinador. Usa la API
   encargos.py     # Encargo y armar_encargo(): pregunta, período, fecha del análisis (#77), en qué fijarse, prácticas
                   # (datos #73, tickets #75), formato, hallazgos y solo las fuentes citadas (#77); encargos de prueba
   salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas)
@@ -185,7 +194,10 @@ tests/
                            # ninguna), mínimo privilegio, prompts sin pistas, encargo completo, validación de salidas
                            # (origen medido/declarado y los números inválidos de las corridas reales, #73); citas por
                            # fuente_id y el tope de turnos en el comando del CLI (#74); fecha del análisis
-                           # desde metadatos y solo las fuentes citadas (#77); no_cubierto con fuentes (#79)
+                           # desde metadatos y solo las fuentes citadas (#77); no_cubierto con fuentes (#79); enfoque,
+                           # verificación y revisión (#81)
+  test_coordinador.py      # 5.3 sin API, con subagentes falsos: paralelo, reintento en la misma conversación, revisión
+                           # (0 a 2, subagente que existe), segunda vuelta con el encargo de la revisión, topes y registro
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -340,7 +352,7 @@ usuario la inicie.
 | 5.0 | Datos históricos con causas plantadas: `analitica.db` aparte y `analitica/causas_esperadas.json` (2.935 pedidos; A: defectuoso 1,8 % → 21,3 %; B: llegó tarde 0,7 % → 12,7 %; diciembre sin A ni B: 5,4 %, bitácora #69) | ✅ Terminada |
 | 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70). Tras la prueba con un agente: `excluir`, `cobertura` y tickets sin "0 días" (#71) | ✅ Terminada |
 | 5.2 | Subagentes: `investigacion/` con datos, tickets, síntesis y redacción (Haiku), encargo armado en código, salida validada en código y `probar` para correr uno solo; datos y tickets corridos una vez (0,026 USD, bitácora #72). Ajustes #73 a #79 (números declarados, `fuente_id`, `contar_tickets`, fecha del análisis, `no_cubierto` con fuentes); cadena completa datos → tickets → síntesis → redacción, válida, 0,036 USD; cierre en la #80 | ✅ Terminada |
-| 5.3 | Coordinador con subagentes en paralelo | ⏳ Pendiente |
+| 5.3 | Coordinador con subagentes en paralelo: diseño híbrido (flujo en código; un modelo, `revision`, decide la segunda vuelta), dos encargos enfocados de datos + tickets en paralelo, un reintento en la misma conversación, tope de 1 USD y 2 vueltas (bitácora #81). Falta la primera corrida real | 🔄 En curso |
 | 5.4 | Fuentes y contradicciones | ⏳ Pendiente |
 | 5.5 | Fallos de subagentes y cobertura parcial | ⏳ Pendiente |
 | 5.6 | Evaluación contra las causas plantadas | ⏳ Pendiente |
@@ -690,6 +702,21 @@ usuario la inicie.
   puede ir vacía. Sus `fuente_id` se validan como los de un hallazgo (deben existir en la corrida o en lo recibido) y
   entran en las "Fuentes citadas" de la etapa siguiente. Comprobar que el número esté en el resultado citado es de la
   5.4; la revisión del coordinador entre etapas, de la 5.3.
+- Coordinador (5.3, bitácora #81, decisión del usuario): diseño **híbrido (C)**. El flujo va en código
+  (`investigacion/coordinador.py`) y un modelo, el subagente **`revision`** (Haiku, sin herramientas), solo decide la
+  segunda vuelta: de **0 a 2** verificaciones `{subagente, motivo, encargo}`, cada una a datos o tickets, validadas en
+  código. Descartados: A (un agente que decide todo el flujo) y B (todo en código, con reglas fijas para la segunda vuelta).
+- Coordinador (5.3): la primera vuelta corre **en paralelo** (`asyncio.gather`): datos con dos **enfoques**
+  (`que_cambio`: qué grupo explica la subida, con control y `excluir`; `entregas`: dónde suben las entregas tarde y si
+  "llegó tarde" sube dentro de ese grupo) y tickets. La segunda vuelta también corre en paralelo; nunca hay una tercera
+  (`MAX_VUELTAS = 2`).
+- Coordinador (5.3, decisión del usuario): una salida inválida tiene **un reintento en la misma conversación**
+  (`resume` con su `session_id`) con las fallas concretas, como en la 4.7. Valen las fuentes vistas en las dos corridas.
+  Si vuelve a fallar, se sigue sin ella y queda en la **cobertura**.
+- Coordinador (5.3): **tope de 1 USD por investigación** (`TOPE_INVESTIGACION_USD`). Antes de cada fase se reparte lo que
+  queda entre las corridas en paralelo (`max_budget_usd` de cada una, nunca más de 0,50); si ya se alcanzó, se detiene y
+  lo dice en la cobertura. Los hallazgos que reciben revisión y síntesis van **por paso** (`datos·que_cambio`, …), con
+  `vuelta` (1 o 2) y el enfoque o el motivo de la verificación.
 - Subagentes (#74): **`max_turns` cuenta llamadas al modelo** (medido: con 3, el CLI cortó tras 3 llamadas y 10
   herramientas pedidas en paralelo), no herramientas. `num_turns` del resultado cuenta otra cosa (≈ herramientas + 1):
   no se compara con el tope. `probar` cuenta las llamadas al modelo (`message_id` distintos). Datos usa unas 8 de 30.

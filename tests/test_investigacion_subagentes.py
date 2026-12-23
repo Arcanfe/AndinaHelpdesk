@@ -28,6 +28,7 @@ ESPERADAS = {
     "datos": {P + "tasa_devoluciones", P + "entregas_tarde", P + "informes_calidad"},
     "tickets": {P + "buscar_tickets", P + "contar_tickets"},
     "sintesis": set(),
+    "revision": set(),  # 5.3 (#81)
     "redaccion": set(),
 }
 INTEGRADAS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Task", "Skill",
@@ -41,7 +42,7 @@ def _llave(monkeypatch):
 
 # ---- Definiciones: exactamente sus herramientas ----
 
-def test_son_los_cuatro_subagentes():
+def test_son_los_cinco_subagentes():
     assert set(sub.SUBAGENTES) == set(ESPERADAS) == set(sub.definiciones())
 
 
@@ -168,6 +169,8 @@ def test_el_encargo_incluye_todos_los_campos(nombre):
         assert '"no_cubierto"' in texto and '"fuentes"' in texto and '"conteo"' in texto
     elif nombre == "sintesis":
         assert '"causas"' in texto and '"contradicciones"' in texto and '"no_cubierto"' in texto
+    elif nombre == "revision":
+        assert '"verificaciones"' in texto and '"subagente"' in texto and '"encargo"' in texto
     else:
         assert "Markdown" in texto
 
@@ -534,3 +537,62 @@ def test_el_formato_pide_no_cubierto_con_fuentes(nombre):
     formato = enc._FORMATO[nombre]["no_cubierto"][0]
     assert set(formato) == {"texto", "fuentes"}
     assert "`fuentes`" in sub.SUBAGENTES[nombre].prompt
+
+
+# ---- Enfoque y verificación del coordinador (5.3, #81) ----
+
+@pytest.mark.parametrize("enfoque", list(enc.ENFOQUES["datos"]))
+def test_el_encargo_con_enfoque_trae_su_seccion_y_no_da_pistas(enfoque):
+    e = enc.Encargo(**{**_prueba("datos").__dict__, "enfoque": enfoque,
+                       "en_que_fijarse": enc.EN_QUE_FIJARSE_ENFOQUE[enfoque]})
+    texto = enc.armar_encargo(e)
+    assert enc.SECCION_ENFOQUE in texto and enc.ENFOQUES["datos"][enfoque] in texto
+    sin_pistas = enc.ENFOQUES["datos"][enfoque] + " ".join(enc.EN_QUE_FIJARSE_ENFOQUE[enfoque])
+    assert not any(p in sin_pistas for p in PISTAS) and not any(ch.isdigit() for ch in sin_pistas)
+
+
+def test_el_encargo_con_verificacion_trae_el_texto_exacto():
+    pedido = "Mide las devoluciones por llegó tarde dentro del grupo, por mes."
+    texto = enc.armar_encargo(enc.Encargo(**{**_prueba("tickets").__dict__, "verificacion": pedido}))
+    assert enc.SECCION_VERIFICACION in texto and pedido in texto and enc.SECCION_ENFOQUE not in texto
+
+
+@pytest.mark.parametrize(("subagente", "cambios", "en_error"), [
+    ("datos", {"enfoque": "otro"}, "no existe para datos"),
+    ("tickets", {"enfoque": "que_cambio"}, "no existe para tickets"),
+    ("datos", {"verificacion": "  "}, "no puede ir vacía"),
+    ("sintesis", {"verificacion": "x"}, "para un investigador"),
+    ("revision", {"verificacion": "x"}, "para un investigador"),
+])
+def test_enfoque_y_verificacion_invalidos(subagente, cambios, en_error):
+    base = _prueba(subagente, HALLAZGOS if subagente in enc.RECEPTORES else None)
+    with pytest.raises(ValueError, match=en_error):
+        enc.armar_encargo(enc.Encargo(**{**base.__dict__, **cambios}))
+
+
+def test_sin_enfoque_ni_verificacion_el_encargo_de_probar_no_cambia():
+    texto = enc.armar_encargo(_prueba("datos"))
+    assert enc.SECCION_ENFOQUE not in texto and enc.SECCION_VERIFICACION not in texto
+
+
+def test_revision_recibe_las_fuentes_citadas_y_su_formato():
+    fuentes = {F_TASA: FUENTE_TASA, F_INFORME: "informes_calidad()", F_TICKETS: "buscar_tickets()",
+               fuente_id("tasa_devoluciones(agrupar_por='region')"): "otra()"}
+    texto = enc.armar_encargo(_prueba("revision", RECIBIDOS, fuentes))
+    assert '"verificaciones"' in texto and "cero a dos" in texto and enc._REGLA_ORIGEN not in texto
+    seccion = texto.split(enc.SECCION_FUENTES)[1]
+    assert F_TASA in seccion and F_TICKETS in seccion and fuente_id("tasa_devoluciones(agrupar_por='region')") not in seccion
+
+
+def test_revision_y_las_opciones_de_reintento():
+    assert sub.SUBAGENTES["revision"].herramientas == () and sub.prohibidas("revision") == ["mcp__*"]
+    o = sub.opciones("datos", tope_usd=0.2, reanudar="sesion-1")
+    assert o.max_budget_usd == 0.2 and o.resume == "sesion-1"
+    assert sub.opciones("datos").resume is None and sub.opciones("datos").max_budget_usd == sub.TOPE_COSTO_USD
+
+
+def test_el_prompt_de_revision_pide_lo_que_busca():
+    prompt = sub.SUBAGENTES["revision"].prompt
+    for clave in ("no se puede medir", "no explica", "todo el universo", "no cuadran", "como máximo dos"):
+        assert clave in prompt, clave
+    assert "vuelta" in sub.SUBAGENTES["sintesis"].prompt

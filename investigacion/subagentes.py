@@ -1,4 +1,4 @@
-"""Los cuatro subagentes de investigación (etapa 5.2, bitácora #72): una sola fuente para la 5.2 y la 5.3.
+"""Los subagentes de investigación (etapa 5.2, bitácora #72; `revision` desde la 5.3, #81): una sola fuente.
 
 Cada subagente tiene su prompt, sus herramientas y su modelo (Haiku). `definicion()` da el `AgentDefinition` que el
 coordinador de la 5.3 pasará a `agents=`; `opciones()` arma, desde la MISMA definición, las opciones para correrlo solo
@@ -28,6 +28,7 @@ HERRAMIENTAS_SERVIDOR: tuple[str, ...] = tuple(PREFIJO + n for n in NOMBRES)
 # Carpeta de trabajo: vacía y fuera del proyecto, para que no encuentre CLAUDE.md, .claude/ ni los datos.
 CARPETA_TRABAJO = Path(tempfile.gettempdir()) / "andina-investigacion"
 TOPE_COSTO_USD = 0.50  # max_budget_usd por corrida de probar: si se pasa, el SDK la corta
+INVESTIGADORES = ("datos", "tickets")  # Los que tienen herramientas; a ellos se piden las verificaciones (5.3)
 
 
 def _mcp(*nombres: str) -> tuple[str, ...]:
@@ -127,7 +128,39 @@ SUBAGENTES: dict[str, Subagente] = {
                 "- Señala las contradicciones: cuando una fuente dice lo contrario de otra, nombra las dos y di cuál "
                 "tiene más respaldo y por qué.\n"
                 "- En `no_cubierto` junta lo que los investigadores no cubrieron y lo que la pregunta pide y nadie "
-                "investigó; si mencionas un número, cita en `fuentes` el `fuente_id` con que llegó.\n\n"
+                "investigó; si mencionas un número, cita en `fuentes` el `fuente_id` con que llegó.\n"
+                # 5.3 (#81): la segunda vuelta verifica algo de la primera
+                "- Los hallazgos con `vuelta` dos son verificaciones pedidas sobre los de la primera vuelta: si "
+                "contradicen un hallazgo de la primera, señálalo como contradicción, con las fuentes de los dos.\n\n"
+                f"{_SOLO_JSON}"
+            ),
+            herramientas=(),
+            max_turnos=3,
+        ),
+        Subagente(
+            nombre="revision",
+            descripcion=(
+                "Revisa los hallazgos de la primera vuelta y pide hasta dos verificaciones concretas a los "
+                "investigadores. Sin herramientas. Devuelve JSON."
+            ),
+            prompt=(
+                "Eres quien revisa los hallazgos de una investigación antes de cruzarlos. No tienes herramientas: "
+                "lees los hallazgos y las consultas que trae el encargo y decides si algo merece una segunda "
+                "medición.\n\n"
+                f"{_CONTEXTO}\n\n"
+                "Busca:\n"
+                "- Afirmaciones de que algo \"no se puede medir\" o \"no explica\" lo que se pregunta: ¿se midió "
+                "en el grupo donde ocurre, o se dio por imposible sin intentarlo con filtros combinados?\n"
+                "- Efectos medidos en todo el universo y no en el grupo donde algo cambia: mira en las fuentes "
+                "citadas qué filtros tenía cada consulta.\n"
+                "- Números que no cuadran entre hallazgos (el mismo grupo y período con conteos o bases distintos).\n\n"
+                "Reglas:\n"
+                "- Pide como máximo dos verificaciones, solo las que puedan cambiar la conclusión. Si nada lo "
+                "amerita, devuelve la lista vacía.\n"
+                "- Cada verificación va a `datos` (tasas de devolución, entregas tarde, informes de calidad) o a "
+                "`tickets` (conteos y textos de tickets), con un encargo concreto: qué medir, con qué filtros o "
+                "grupo, frente a qué comparación y en qué período.\n"
+                "- No investigues ni concluyas tú: solo pides mediciones.\n\n"
                 f"{_SOLO_JSON}"
             ),
             herramientas=(),
@@ -188,15 +221,19 @@ def definiciones() -> dict[str, AgentDefinition]:
     return {nombre: definicion(nombre) for nombre in SUBAGENTES}
 
 
-def opciones(nombre: str, api_key: str | None = None) -> ClaudeAgentOptions:
-    """Opciones para correr el subagente SOLO, como agente principal, desde su misma definición (probar)."""
+def opciones(nombre: str, api_key: str | None = None, *, tope_usd: float = TOPE_COSTO_USD,
+             reanudar: str | None = None) -> ClaudeAgentOptions:
+    """Opciones para correr el subagente SOLO, como agente principal, desde su misma definición (probar y el
+    coordinador). `tope_usd`: max_budget_usd de la corrida; `reanudar`: session_id para seguir la misma conversación
+    (el reintento de una salida inválida, 5.3)."""
     s, d = _subagente(nombre), definicion(nombre)
     CARPETA_TRABAJO.mkdir(exist_ok=True)
     return ClaudeAgentOptions(
         system_prompt={"type": "custom", "prompt": d.prompt},
         model=d.model,
         max_turns=d.maxTurns,
-        max_budget_usd=TOPE_COSTO_USD,
+        max_budget_usd=tope_usd,
+        resume=reanudar,
         # Solo andina_investigacion, y solo si usa herramientas; ignora .mcp.json, los MCP del usuario y conectores.
         mcp_servers={SERVIDOR: servidor_mcp(SERVIDOR)} if s.herramientas else {},
         strict_mcp_config=True,
