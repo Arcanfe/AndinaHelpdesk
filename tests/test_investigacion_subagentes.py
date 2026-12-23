@@ -18,7 +18,7 @@ from investigacion import subagentes as sub
 from investigacion.probar import recoger
 from investigacion.salidas import (ErrorSalidaSubagente, extraer_json, fuentes_de, validar, validar_informe,
                                    validar_investigador, validar_sintesis)
-from mcp_investigacion.consultas import NOMBRES
+from mcp_investigacion.consultas import NOMBRES, fuente_id
 from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
 from scripts import generar_analitica as g
 
@@ -164,7 +164,7 @@ def test_el_encargo_incluye_todos_los_campos(nombre):
 
 
 def test_los_hallazgos_van_completos_en_el_encargo():
-    hallazgos = {"datos": {"hallazgos": [{"afirmacion": "x", "numeros": [], "fuentes": ["tasa_devoluciones(a=1)"]}],
+    hallazgos = {"datos": {"hallazgos": [{"afirmacion": "x", "numeros": [], "fuentes": ["TD-00000000"]}],
                            "no_cubierto": ["y"]}}
     texto = enc.armar_encargo(enc.encargo_de_prueba("sintesis", hallazgos))
     assert json.dumps(hallazgos, ensure_ascii=False, indent=2) in texto
@@ -211,9 +211,11 @@ def test_los_encargos_de_prueba_no_dan_pistas(nombre):
 
 # ---- Validación de las salidas ----
 
-F_TASA = "tasa_devoluciones(agrupar_por='mes')"
-F_INFORME = "informes_calidad(proveedor='Proveedor X')"
-F_TICKETS = "buscar_tickets(limite=20, texto='retraso')"
+# Se cita el fuente_id (#74), no la fuente completa
+FUENTE_TASA = "tasa_devoluciones(agrupar_por='mes')"
+F_TASA = fuente_id(FUENTE_TASA)
+F_INFORME = fuente_id("informes_calidad(proveedor='Proveedor X')")
+F_TICKETS = fuente_id("buscar_tickets(limite=20, texto='retraso')")
 NUM = {"descripcion": "devoluciones sobre líneas", "origen": "medido", "conteo": 83, "base": 389, "tasa": 0.2134}
 DECLARADO = {"descripcion": "falla declarada en el informe", "origen": "declarado", "conteo": None, "base": None,
              "tasa": 0.003}
@@ -314,9 +316,14 @@ _BORRAR = object()
     (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [F_TASA]), {F_TASA}, "necesita citar la fuente que lo declara"),
     (_con(DATOS_OK, ["hallazgos", 0, "numeros", 1], {**DECLARADO, "conteo": 1, "base": 500}), None, "no cuadra"),
     (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "base"], 0), None, "entero > 0"),
-    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [F_TICKETS]), None, "no es una fuente de"),
-    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], ["SELECT * FROM pedidos"]), None, "no es una fuente de"),
-    (DATOS_OK, {F_TASA}, "no la devolvió ninguna herramienta"),
+    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [F_TICKETS]), None, "es de buscar_tickets, no de"),
+    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], ["SELECT * FROM pedidos"]), None, "no es un fuente_id"),
+    (DATOS_OK, {F_TASA}, "no lo devolvió ninguna herramienta"),
+    # #74: la fuente completa ya no se cita (se desordenaba al copiarla); tampoco un id con otra forma
+    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [FUENTE_TASA]), None, "no es un fuente_id"),
+    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], ["XX-1a2b3c4d"]), None, "no es un fuente_id"),
+    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [F_TASA.lower()]), None, "no es un fuente_id"),
+    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [F_TASA + "0"]), None, "no es un fuente_id"),
     (_con(DATOS_OK, ["extra"], 1), None, "claves que no van: extra"),
     (_con(DATOS_OK, ["hallazgos"], {}), None, "debe ser una lista"),
     ([], None, "debe ser un objeto"),
@@ -337,8 +344,8 @@ def test_tickets_no_puede_citar_herramientas_de_datos():
 @pytest.mark.parametrize(("salida", "en_falla"), [
     (_con(SINTESIS_OK, ["contradicciones"], _BORRAR), "faltan contradicciones"),
     (_con(SINTESIS_OK, ["contradicciones", 0, "fuentes"], [F_INFORME]), "al menos 2"),
-    (_con(SINTESIS_OK, ["causas", 0, "fuentes"], ["tasa_devoluciones(agrupar_por='region')"]),
-     "no la devolvió ninguna herramienta"),
+    (_con(SINTESIS_OK, ["causas", 0, "fuentes"], [fuente_id("tasa_devoluciones(agrupar_por='region')")]),
+     "no lo devolvió ninguna herramienta"),
     (_con(SINTESIS_OK, ["causas", 0, "periodo"], ""), "texto no vacío"),
     (_con(SINTESIS_OK, ["causas", 0, "numeros"], []), "al menos un número"),
 ])
@@ -365,17 +372,49 @@ def test_texto_que_no_es_json_da_error_estructurado(texto):
 # ---- Lo que se recoge del stream (sin CLI) ----
 
 def test_recoger_junta_fuentes_llamadas_texto_y_costo():
-    resultado = json.dumps({"fuente": F_TASA, "total": {}})
+    resultado = json.dumps({"fuente_id": F_TASA, "fuente": FUENTE_TASA, "total": {}})
     mensajes = [
-        AssistantMessage(content=[ToolUseBlock(id="1", name=P + "tasa_devoluciones", input={})], model="m"),
+        # Dos herramientas en paralelo en UNA llamada al modelo: el CLI manda un mensaje por bloque, con el mismo id
+        AssistantMessage(content=[ToolUseBlock(id="1", name=P + "tasa_devoluciones", input={})], model="m",
+                         message_id="msg_1"),
+        AssistantMessage(content=[ToolUseBlock(id="2", name=P + "informes_calidad", input={})], model="m",
+                         message_id="msg_1"),
         UserMessage(content=[ToolResultBlock(tool_use_id="1", content=[{"type": "text", "text": resultado}])]),
-        AssistantMessage(content=[ToolUseBlock(id="2", name=P + "informes_calidad", input={})], model="m"),
         UserMessage(content=[ToolResultBlock(tool_use_id="2", content='{"error": {}}', is_error=True)]),
-        AssistantMessage(content=[TextBlock(text="{}")], model="m"),
+        AssistantMessage(content=[TextBlock(text="{}")], model="m", message_id="msg_2"),
         ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=3,
                       session_id="s", total_cost_usd=0.012, result="{\"final\": 1}"),
     ]
     c = recoger(mensajes)
-    assert c.fuentes_vistas == {F_TASA}
+    assert c.fuentes_vistas == {F_TASA: FUENTE_TASA}
+    assert c.mensajes_modelo == ["msg_1", "msg_2"]  # 2 llamadas al modelo, aunque num_turns diga 3 (#74)
     assert c.llamadas == [P + "tasa_devoluciones", P + "informes_calidad"] and c.errores_herramienta == 1
     assert (c.texto_final, c.costo_usd, c.turnos, c.fin) == ('{"final": 1}', 0.012, 3, "success")
+
+
+# ---- Tope de turnos (#74) ----
+
+@pytest.mark.parametrize("nombre", list(ESPERADAS))
+def test_el_tope_de_turnos_llega_al_cli(nombre):
+    """max_turns limita las llamadas al MODELO (medido en la #74: con 3, cortó tras 3 llamadas y 10 herramientas)."""
+    from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
+    transporte = SubprocessCLITransport(prompt="x", options=sub.opciones(nombre))
+    transporte._cli_path = "claude"  # Solo para armar el comando: no se ejecuta
+    comando = transporte._build_command()
+    assert f"--max-turns={sub.SUBAGENTES[nombre].max_turnos}" in comando
+    assert f"--max-budget-usd={sub.TOPE_COSTO_USD}" in comando
+
+
+def test_el_encargo_de_sintesis_y_redaccion_trae_las_fuentes_completas():
+    fuentes = {F_TASA: FUENTE_TASA}
+    texto = enc.armar_encargo(enc.encargo_de_prueba("redaccion", SINTESIS_OK, fuentes))
+    assert enc.SECCION_FUENTES in texto and f"- {F_TASA}: `{FUENTE_TASA}`" in texto
+    with pytest.raises(ValueError, match="no recibe fuentes"):
+        enc.armar_encargo(enc.encargo_de_prueba("datos", None, fuentes))
+
+
+@pytest.mark.parametrize("nombre", ["datos", "tickets", "sintesis"])
+def test_el_formato_pide_fuente_id(nombre):
+    texto = enc.armar_encargo(enc.encargo_de_prueba(nombre, HALLAZGOS if nombre in enc.RECEPTORES else None))
+    assert "fuente_id" in texto
+    assert "fuente_id" in sub.SUBAGENTES[nombre].prompt

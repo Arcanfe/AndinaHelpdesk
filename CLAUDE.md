@@ -134,7 +134,7 @@ mcp_server/
 mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre analitica.db, aparte de andina
   __main__.py     # Entrada: python -m mcp_investigacion
   consultas.py    # DEFINICIONES y ejecutar(): tasa_devoluciones, entregas_tarde, buscar_tickets, informes_calidad;
-                  # validación en código, fuente citable, `excluir` (segmentos) y `cobertura` (corte) en cada
+                  # validación en código, fuente citable con `fuente_id` (#74), `excluir` (segmentos) y `cobertura` (corte) en cada
                   # resultado (#71), conectar_lectura() y comprobar_base() (fallar rápido)
   servidor.py     # Publica las 4 herramientas por stdio (sin resources); errores con isError, como andina
 investigacion/    # Subagentes de investigación (5.2, bitácora #72); el coordinador es de la 5.3
@@ -143,7 +143,8 @@ investigacion/    # Subagentes de investigación (5.2, bitácora #72); el coordi
   encargos.py     # Encargo y armar_encargo(): pregunta, período, en qué fijarse, prácticas (datos, #73), formato y
                   # hallazgos; encargos de prueba
   salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas)
-  probar.py       # python -m investigacion.probar: corre un subagente solo, recoge fuentes y costo del stream. Usa la API
+  probar.py       # python -m investigacion.probar: corre un subagente solo; recoge del stream los fuente_id, las llamadas
+                  # al modelo (lo que limita max_turns, #74) y el costo. Usa la API
 tests/
   conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos/_repo_tickets; vigila andina.db
   test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
@@ -175,10 +176,12 @@ tests/
                            # días de retraso de los tickets iguales a los del pedido (#71) y metadatos
   test_mcp_investigacion.py # 5.1 sin API: mismos números que causas_esperadas.json, solo lectura, límite de tickets,
                            # validacion, fuente, descripciones sin pistas, stdio (las 4, nada de andina), arranque y permisos;
-                           # excluir (diciembre y cada mes sin A ni B = JSON, combinación, validación) y cobertura (#71)
+                           # excluir (diciembre y cada mes sin A ni B = JSON, combinación, validación) y cobertura (#71);
+                           # fuente_id estable, igual en cualquier orden de los parámetros (#74)
   test_investigacion_subagentes.py # 5.2 sin API: cada subagente con exactamente sus herramientas (síntesis y redacción
                            # ninguna), mínimo privilegio, prompts sin pistas, encargo completo, validación de salidas
-                           # (origen medido/declarado y los números inválidos de las corridas reales, #73)
+                           # (origen medido/declarado y los números inválidos de las corridas reales, #73); citas por
+                           # fuente_id y el tope de turnos en el comando del CLI (#74)
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -619,6 +622,10 @@ usuario la inicie.
   vacíos, con los valores por defecto y los nombres como están en la base), por ejemplo
   `tasa_devoluciones(agrupar_por='mes', filtros={'categoria': 'audifonos'})`. Mismos parámetros, misma fuente: se puede
   citar y repetir.
+- Investigación (#74): cada resultado trae también **`fuente_id`**: prefijo de la herramienta (`TD`, `ET`, `BT`, `IC`) y 8
+  hex del SHA-256 de la fuente normalizada (`TD-b6085f4f`). La misma consulta da siempre el mismo id, en cualquier orden
+  de los parámetros. Los subagentes **citan el id** (copiar la fuente completa la desordenaba); la fuente sigue en el
+  resultado para el informe.
 - Investigación (5.1): mismos errores que la 2.3 (#31): se **reusan** `ErrorHerramienta`, `ErrorTransitorio` y
   `ErrorInterno` de `asistente/herramientas.py`, con su `a_json()`. Una lista vacía (un lote sin informes) no es error.
 - Investigación (5.1): las descripciones dicen para qué sirve cada herramienta, qué devuelve y cómo leerlo, **sin cifras
@@ -646,8 +653,9 @@ usuario la inicie.
   que lo que trae el encargo**. Los prompts no traen cifras, nombres de las causas ni la regla de la trampa.
 - Subagentes (5.2): la salida se **valida en código** (`investigacion/salidas.py`), porque `output_format` no está
   documentado para subagentes. Investigadores: `hallazgos` [`afirmacion`, `numeros` (`origen`, `conteo`, `base`, `tasa`),
-  `fuentes`] y `no_cubierto`; la tasa debe cuadrar con conteo/base (±0,0005) y cada fuente debe ser de una herramienta del
-  subagente y haber salido de verdad en esa corrida. Síntesis: `causas`, `contradicciones` (2 fuentes o más) y `no_cubierto`, con
+  `fuentes`] y `no_cubierto`; la tasa debe cuadrar con conteo/base (±0,0005) y cada fuente es un **`fuente_id`** (#74) de
+  una herramienta del subagente, devuelto de verdad en esa corrida. Síntesis y redacción reciben en el encargo la sección
+  "Fuentes citadas" (id → consulta completa). Síntesis: `causas`, `contradicciones` (2 fuentes o más) y `no_cubierto`, con
   fuentes solo de los hallazgos recibidos. Redacción: Markdown con título. Lo inválido da `salida_invalida` con las fallas,
   sin reintento (5.5).
 - Subagentes (#73): cada número lleva **`origen`**. `medido` (contado con una herramienta): `conteo` obligatorio y `base`
@@ -657,6 +665,9 @@ usuario la inicie.
 - Subagentes (#73): todo encargo de **datos** trae la sección fija **"Cómo investigar"** (`PRACTICAS`): medir el motivo
   dentro del grupo donde sube, comparar con un grupo parecido, buscar desde cuándo cambia y combinar filtros antes de
   declarar algo no cubierto. Generales, sin nombres. Datos tiene **30 turnos** (antes 20).
+- Subagentes (#74): **`max_turns` cuenta llamadas al modelo** (medido: con 3, el CLI cortó tras 3 llamadas y 10
+  herramientas pedidas en paralelo), no herramientas. `num_turns` del resultado cuenta otra cosa (≈ herramientas + 1):
+  no se compara con el tope. `probar` cuenta las llamadas al modelo (`message_id` distintos). Datos usa unas 8 de 30.
 
 ## Pendientes para fases futuras
 

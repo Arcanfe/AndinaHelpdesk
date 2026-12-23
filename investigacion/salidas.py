@@ -3,14 +3,19 @@
 El SDK documenta la salida estructurada (`output_format`) para la consulta principal, no para un subagente: lo que
 recibe el coordinador es el texto final del subagente. Por eso se valida aquí, como en la extracción (4.7): forma,
 tipos, que cada tasa cuadre con su conteo y su base, y que cada fuente sea de una herramienta del subagente y la haya
-devuelto de verdad en esa corrida. Si falla, ErrorSalidaSubagente con todas las fallas, en JSON estructurado.
+devuelto de verdad en esa corrida. Desde la #74 se cita el `fuente_id` (TD-1a2b3c4d), no la fuente completa. Si falla, ErrorSalidaSubagente con todas las fallas, en JSON estructurado.
 """
 
 import json
 import re
 from typing import Any
 
+from mcp_investigacion.consultas import PREFIJOS_FUENTE
+
 from .subagentes import PREFIJO, SUBAGENTES
+
+_FUENTE_ID = re.compile(r"^[A-Z]{2}-[0-9a-f]{8}$")
+_HERRAMIENTA_DE_PREFIJO = {v: k for k, v in PREFIJOS_FUENTE.items()}
 
 # Redondear a 3 decimales se acepta; más no. Con ±0,001 pasó "1 de 500 = 0,003" (1/500 = 0,002), un conteo inventado
 # desde el "0,3 %" de un texto (primera corrida de datos, bitácora #72).
@@ -127,19 +132,30 @@ def _numeros(valor: Any, donde: str, fallas: list[str]) -> list[str]:
 def _declarados_con_fuente(origenes: list[str], fuentes: Any, donde: str, fallas: list[str]) -> None:
     if "declarado" not in origenes or not isinstance(fuentes, list):
         return
-    if not any(isinstance(f, str) and f.split("(", 1)[0] in DECLARANTES for f in fuentes):
+    if not any(isinstance(f, str) and herramienta_de(f) in DECLARANTES for f in fuentes):
         fallas.append(f"{donde}: un número declarado necesita citar la fuente que lo declara "
                       f"({' o '.join(DECLARANTES)})")
 
 
+def herramienta_de(fuente_id: str) -> str | None:
+    """La herramienta de un fuente_id por su prefijo (TD → tasa_devoluciones), o None si no tiene la forma."""
+    if not _FUENTE_ID.match(fuente_id):
+        return None
+    return _HERRAMIENTA_DE_PREFIJO.get(fuente_id[:2])
+
+
 def _fuentes(valor: Any, donde: str, fallas: list[str], *, permitidas: tuple[str, ...] | None,
              vistas: set[str] | None, minimo: int = 1) -> None:
+    """Cada cita es un fuente_id (#74): con forma válida, de una herramienta permitida y devuelto en la corrida."""
     for i, f in enumerate(_lista_textos(valor, donde, fallas, minimo)):
-        herramienta = f.split("(", 1)[0]
-        if permitidas is not None and (herramienta not in permitidas or not f.endswith(")")):
-            fallas.append(f"{donde}[{i}]: '{f}' no es una fuente de {', '.join(permitidas)}")
+        herramienta = herramienta_de(f)
+        if herramienta is None:
+            fallas.append(f"{donde}[{i}]: '{f}' no es un fuente_id (se cita el `fuente_id` del resultado, como "
+                          "TD-1a2b3c4d, no la fuente completa)")
+        elif permitidas is not None and herramienta not in permitidas:
+            fallas.append(f"{donde}[{i}]: '{f}' es de {herramienta}, no de {', '.join(permitidas)}")
         elif vistas is not None and f not in vistas:
-            fallas.append(f"{donde}[{i}]: la fuente '{f}' no la devolvió ninguna herramienta")
+            fallas.append(f"{donde}[{i}]: el fuente_id '{f}' no lo devolvió ninguna herramienta")
 
 
 def _lanzar_si_hay(subagente: str, fallas: list[str]) -> None:

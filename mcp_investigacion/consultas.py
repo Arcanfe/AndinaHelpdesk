@@ -10,6 +10,7 @@ Los errores tienen el mismo formato que los de andina (2.3, bitácora #31): se r
 No depende de MCP: servidor.py solo lo publica.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -146,7 +147,7 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Las fechas filtran por la fecha del pedido. El motivo (como filtro o como agrupación) solo separa las "
             "devoluciones: las líneas siguen siendo todas las del grupo, así que la tasa por motivo es la parte de "
             "las líneas que se devolvió por ese motivo. Devuelve, por grupo y en total, líneas, devoluciones y tasa "
-            "(siempre los conteos junto a la tasa), `fuente` para citar el resultado y `cobertura` (periodo de los "
+            "(siempre los conteos junto a la tasa), `fuente_id` para citar el resultado (con `fuente`, la consulta completa) y `cobertura` (periodo de los "
             "pedidos y fecha de corte de los datos)."
         ),
         "input_schema": {
@@ -168,7 +169,7 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Mide cuántos pedidos llegaron después de la fecha de entrega estimada, agrupados por mes, transportadora "
             "o región. Sirve para ver si un retraso es de una transportadora, de una región o de ambas a la vez. La "
             "unidad es el pedido; las fechas filtran por la fecha del pedido. Devuelve, por grupo y en total, pedidos, "
-            "pedidos_tarde, tasa_tarde y dias_retraso_promedio (solo de los que llegaron tarde), `fuente` y "
+            "pedidos_tarde, tasa_tarde y dias_retraso_promedio (solo de los que llegaron tarde), `fuente_id`, `fuente` y "
             "`cobertura`."
         ),
         "input_schema": {
@@ -192,7 +193,7 @@ DEFINICIONES: list[dict[str, Any]] = [
             "busca contenido en el ticket, sin distinguir mayúsculas ni tildes; las fechas filtran por la fecha del "
             "ticket. Devuelve `total` (todos los que cumplen), `devueltos` (como máximo `limite`) y los tickets con "
             "id, fecha, categoría, pedido, región y transportadora del pedido, y texto, ordenados por fecha; y "
-            "`fuente` y `cobertura`. Si `total` es mayor que `devueltos`, solo se está viendo una parte."
+            "`fuente_id`, `fuente` y `cobertura`. Si `total` es mayor que `devueltos`, solo se está viendo una parte."
         ),
         "input_schema": {
             "type": "object",
@@ -213,7 +214,7 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Lista los informes de control de calidad que enviaron los proveedores, por proveedor y lote. Son lo que "
             "el proveedor declara sobre su lote, no lo que pasó con los clientes: sirven para contrastarlos con las "
             "devoluciones. Devuelve `total` y los informes con id, fecha, proveedor, producto, lote, resultado "
-            "(aprobado o rechazado) y texto; `fuente` y `cobertura`. Sin parámetros, devuelve todos."
+            "(aprobado o rechazado) y texto; `fuente_id`, `fuente` y `cobertura`. Sin parámetros, devuelve todos."
         ),
         "input_schema": {
             "type": "object",
@@ -339,6 +340,26 @@ def _cobertura(con: sqlite3.Connection) -> dict:
     }
 
 
+# Prefijo del fuente_id por herramienta (#74): se lee qué herramienta es sin abrir la fuente completa.
+PREFIJOS_FUENTE = {"tasa_devoluciones": "TD", "entregas_tarde": "ET", "buscar_tickets": "BT", "informes_calidad": "IC"}
+
+
+def fuente_id(fuente: str) -> str:
+    """Id corto y estable de una fuente (#74): prefijo de la herramienta + 8 hex del SHA-256 de la fuente normalizada.
+
+    La fuente ya está normalizada (_fuente: parámetros ordenados, valores como en la base), así que la misma consulta
+    da siempre el mismo id, en cualquier orden en que se pidan los parámetros. Es lo que citan los subagentes: copiar
+    `TD-1a2b3c4d` no se puede desordenar; copiar la fuente completa sí (#74).
+    """
+    herramienta = fuente.split("(", 1)[0]
+    return f"{PREFIJOS_FUENTE[herramienta]}-{hashlib.sha256(fuente.encode('utf-8')).hexdigest()[:8]}"
+
+
+def _cita(nombre: str, parametros: dict) -> dict:
+    fuente = _fuente(nombre, parametros)
+    return {"fuente_id": fuente_id(fuente), "fuente": fuente}
+
+
 def _fuente(nombre: str, parametros: dict) -> str:
     """Identificador citable: la herramienta y sus parámetros normalizados, ordenados y sin los vacíos."""
     partes = [f"{k}={v!r}" for k, v in sorted(parametros.items()) if v not in (None, {}, "", [])]
@@ -390,7 +411,7 @@ def tasa_devoluciones(con: sqlite3.Connection, agrupar_por: str, filtros: dict |
             "GROUP BY grupo ORDER BY grupo", params_cuenta + params).fetchall()
         grupos = [{"grupo": g, "lineas": n, "devoluciones": k, "tasa": _tasa(k, n)} for g, n, k in filas]
     return {
-        "fuente": _fuente("tasa_devoluciones", {"agrupar_por": agrupar_por, "filtros": filtros, "excluir": excluir,
+        **_cita("tasa_devoluciones", {"agrupar_por": agrupar_por, "filtros": filtros, "excluir": excluir,
                                                 "desde": desde, "hasta": hasta}),
         "unidad": "línea de pedido; tasa = devoluciones / líneas",
         "grupos": grupos,
@@ -424,7 +445,7 @@ def entregas_tarde(con: sqlite3.Connection, agrupar_por: str, filtros: dict | No
                         "GROUP BY grupo ORDER BY grupo", params).fetchall()
     total = con.execute(f"SELECT {medidas} FROM pedidos p {_where(condiciones)}", params).fetchone()
     return {
-        "fuente": _fuente("entregas_tarde", {"agrupar_por": agrupar_por, "filtros": filtros, "excluir": excluir,
+        **_cita("entregas_tarde", {"agrupar_por": agrupar_por, "filtros": filtros, "excluir": excluir,
                                              "desde": desde, "hasta": hasta}),
         "unidad": "pedido; tarde = llegó después de la fecha estimada",
         "grupos": [{"grupo": f[0], **fila(*f[1:])} for f in filas],
@@ -457,7 +478,7 @@ def buscar_tickets(con: sqlite3.Connection, texto: str | None = None, categoria:
         buscado = _normalizar(texto)
         filas = [f for f in filas if buscado in _normalizar(f["texto"])]
     return {
-        "fuente": _fuente("buscar_tickets", {"texto": texto, "categoria": categoria, "desde": desde, "hasta": hasta,
+        **_cita("buscar_tickets", {"texto": texto, "categoria": categoria, "desde": desde, "hasta": hasta,
                                              "limite": limite}),
         "total": len(filas),
         "devueltos": min(len(filas), limite),
@@ -485,7 +506,7 @@ def informes_calidad(con: sqlite3.Connection, proveedor: str | None = None, lote
         JOIN productos pr ON pr.id = ic.producto_id
         {_where(condiciones)} ORDER BY ic.fecha, ic.id""", params).fetchall()
     return {
-        "fuente": _fuente("informes_calidad", {"proveedor": proveedor, "lote": lote}),
+        **_cita("informes_calidad", {"proveedor": proveedor, "lote": lote}),
         "total": len(filas),
         "informes": [dict(f) for f in filas],
         "cobertura": _cobertura(con),

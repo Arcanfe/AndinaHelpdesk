@@ -125,6 +125,7 @@ def test_contradiccion_con_informes_calidad(base):
     assert {i["resultado"] for i in r["informes"]} == {"aprobado"}
     vacio = _llamar(base, "informes_calidad", lote="NO-EXISTE")
     vacio.pop("cobertura")
+    assert vacio.pop("fuente_id") == consultas.fuente_id("informes_calidad(lote='NO-EXISTE')")
     assert vacio == {"fuente": "informes_calidad(lote='NO-EXISTE')", "total": 0, "informes": []}
     assert _llamar(base, "informes_calidad")["total"] == len(g.INFORMES)
 
@@ -410,3 +411,39 @@ def test_settings_permite_las_4_y_nada_mas():
               for lista, reglas in permisos.items()}
     assert reglas["allow"] == set(consultas.NOMBRES)
     assert not reglas.get("ask") and not reglas.get("deny")
+
+
+# ---- fuente_id: citas cortas y estables (#74) ----
+
+TODAS = [("tasa_devoluciones", {"agrupar_por": "mes"}), ("entregas_tarde", {"agrupar_por": "region"}),
+         ("buscar_tickets", {"texto": "retraso"}), ("informes_calidad", {})]
+
+
+def test_cada_resultado_trae_un_fuente_id_corto_y_derivado_de_la_fuente(base):
+    for nombre, entrada in TODAS:
+        r = _llamar(base, nombre, **entrada)
+        assert r["fuente_id"] == consultas.fuente_id(r["fuente"])
+        assert r["fuente_id"].startswith(consultas.PREFIJOS_FUENTE[nombre] + "-") and len(r["fuente_id"]) == 11
+    assert set(consultas.PREFIJOS_FUENTE) == set(consultas.NOMBRES)
+    assert len(set(consultas.PREFIJOS_FUENTE.values())) == len(consultas.NOMBRES)
+
+
+def test_la_misma_consulta_da_el_mismo_id_en_cualquier_orden(base):
+    """#74: el agente copió fuentes con las claves en otro orden. El id sale de la fuente normalizada."""
+    uno = _llamar(base, "tasa_devoluciones", agrupar_por="motivo", desde="2026-10-01",
+                  filtros={"region": "Sierra Clara", "transportadora": g.TRANSPORTADORA_B},
+                  excluir=[{"proveedor": PROVEEDOR_A}])
+    dos = _llamar(base, "tasa_devoluciones", excluir=[{"proveedor": PROVEEDOR_A.lower()}],
+                  filtros={"transportadora": g.TRANSPORTADORA_B.upper(), "region": "sierra clara"},
+                  desde="2026-10-01", agrupar_por="motivo")
+    assert uno["fuente_id"] == dos["fuente_id"] and uno["fuente"] == dos["fuente"]
+    otro = _llamar(base, "tasa_devoluciones", agrupar_por="motivo", desde="2026-10-02",
+                   filtros={"region": "Sierra Clara", "transportadora": g.TRANSPORTADORA_B},
+                   excluir=[{"proveedor": PROVEEDOR_A}])
+    assert otro["fuente_id"] != uno["fuente_id"]
+
+
+def test_el_fuente_id_no_cambia_entre_versiones():
+    """Estable: un id guardado en una corrida sigue sirviendo. Si cambia el cálculo, cambian todas las citas."""
+    assert consultas.fuente_id("tasa_devoluciones(agrupar_por='mes')") == \
+        "TD-" + __import__("hashlib").sha256(b"tasa_devoluciones(agrupar_por='mes')").hexdigest()[:8]

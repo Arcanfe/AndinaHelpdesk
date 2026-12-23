@@ -3,8 +3,9 @@
 Uso: python -m investigacion.probar {datos|tickets|sintesis|redaccion} [--hallazgos CARPETA ...] [--si]
 
 El subagente corre como agente principal, con las opciones armadas desde su misma definición (decisión del usuario):
-sin coordinador. Antes de gastar, comprueba sin costo que vea exactamente sus herramientas. Recoge las fuentes que
-devolvieron las herramientas para validar que las citadas existan. Guarda todo en registros/investigacion/ (fuera de
+sin coordinador. Antes de gastar, comprueba sin costo que vea exactamente sus herramientas. Recoge los fuente_id que
+devolvieron las herramientas (con su fuente completa) para validar que los citados existan (#74), y cuenta las llamadas
+al modelo, que es lo que limita max_turns (#74). Guarda todo en registros/investigacion/ (fuera de
 git). Síntesis toma los hallazgos de las últimas corridas válidas de datos y tickets (o de --hallazgos); redacción,
 la última síntesis válida.
 """
@@ -35,11 +36,14 @@ REGISTROS = RAIZ / "registros" / "investigacion"
 @dataclass
 class Corrida:
     texto_final: str = ""
-    fuentes_vistas: set[str] = field(default_factory=set)
+    fuentes_vistas: dict[str, str] = field(default_factory=dict)  # fuente_id → fuente completa
     llamadas: list[str] = field(default_factory=list)  # Herramientas llamadas, en orden
+    # Llamadas al modelo: message_id distintos (#74). Es lo que limita max_turns. Una llamada puede pedir varias
+    # herramientas en paralelo, y el CLI parte cada respuesta en un AssistantMessage por bloque, con el mismo id.
+    mensajes_modelo: list[str] = field(default_factory=list)
     errores_herramienta: int = 0
     costo_usd: float | None = None
-    turnos: int | None = None
+    turnos: int | None = None  # num_turns del SDK: NO es lo que limita max_turns (cuenta ~1 por herramienta, #74)
     uso: dict[str, Any] | None = None
     fin: str | None = None  # subtype del ResultMessage (success, error_max_turns, error_max_budget_usd, …)
 
@@ -53,6 +57,8 @@ def _textos_resultado(bloque: ToolResultBlock) -> list[str]:
 def procesar(mensaje: Any, corrida: Corrida) -> None:
     """Acumula lo que importa de un mensaje del stream. Puro: lo prueban sin CLI."""
     if isinstance(mensaje, AssistantMessage):
+        if mensaje.message_id and mensaje.message_id not in corrida.mensajes_modelo:
+            corrida.mensajes_modelo.append(mensaje.message_id)
         for bloque in mensaje.content:
             if isinstance(bloque, ToolUseBlock):
                 corrida.llamadas.append(bloque.name)
@@ -70,8 +76,8 @@ def procesar(mensaje: Any, corrida: Corrida) -> None:
                     datos = json.loads(texto)
                 except ValueError:
                     continue
-                if isinstance(datos, dict) and isinstance(datos.get("fuente"), str):
-                    corrida.fuentes_vistas.add(datos["fuente"])
+                if isinstance(datos, dict) and isinstance(datos.get("fuente_id"), str):
+                    corrida.fuentes_vistas[datos["fuente_id"]] = datos.get("fuente", "")
     elif isinstance(mensaje, ResultMessage):
         corrida.costo_usd, corrida.turnos, corrida.uso, corrida.fin = (mensaje.total_cost_usd, mensaje.num_turns,
                                                                        mensaje.usage, mensaje.subtype)
@@ -106,24 +112,27 @@ def _ultima_valida(subagente: str) -> Path:
                      f"python -m investigacion.probar {subagente}")
 
 
-def _leer_salida(carpeta: Path) -> tuple[str, Any]:
+def _leer_salida(carpeta: Path) -> tuple[str, Any, dict[str, str]]:
     resumen = json.loads((carpeta / "resumen.json").read_text(encoding="utf-8"))
-    return resumen["subagente"], json.loads((carpeta / "salida.json").read_text(encoding="utf-8"))
+    return (resumen["subagente"], json.loads((carpeta / "salida.json").read_text(encoding="utf-8")),
+            resumen.get("fuentes", {}))
 
 
-def hallazgos_para(subagente: str, carpetas: list[Path] | None) -> dict | None:
+def hallazgos_para(subagente: str, carpetas: list[Path] | None) -> tuple[dict | None, dict[str, str] | None]:
+    """Hallazgos que recibe síntesis o redacción, y las fuentes completas de sus fuente_id."""
     if subagente == "sintesis":
-        carpetas = carpetas or [_ultima_valida("datos"), _ultima_valida("tickets")]
-        return dict(_leer_salida(c) for c in carpetas)
+        leidas = [_leer_salida(c) for c in carpetas or [_ultima_valida("datos"), _ultima_valida("tickets")]]
+        return {n: s for n, s, _ in leidas}, {i: f for _, _, fuentes in leidas for i, f in fuentes.items()}
     if subagente == "redaccion":
-        return _leer_salida((carpetas or [_ultima_valida("sintesis")])[0])[1]
-    return None
+        _, salida, fuentes = _leer_salida((carpetas or [_ultima_valida("sintesis")])[0])
+        return salida, fuentes
+    return None, None
 
 
 # ---- Principal ----
 
 def _guardar(carpeta: Path, nombre: str, encargo: str, corrida: Corrida, salida: Any, error: str | None,
-             hallazgos: dict | None) -> None:
+             fuentes: dict[str, str]) -> None:
     carpeta.mkdir(parents=True)
     (carpeta / "encargo.md").write_text(encargo, encoding="utf-8")
     (carpeta / "respuesta.txt").write_text(corrida.texto_final, encoding="utf-8")
@@ -133,9 +142,11 @@ def _guardar(carpeta: Path, nombre: str, encargo: str, corrida: Corrida, salida:
         if nombre == "redaccion":  # Para que _ultima_valida la encuentre como las demás
             (carpeta / "salida.json").write_text(json.dumps(salida, ensure_ascii=False), encoding="utf-8")
     resumen = {"subagente": nombre, "valida": salida is not None, "error": json.loads(error) if error else None,
-               "costo_usd": corrida.costo_usd, "turnos": corrida.turnos, "fin": corrida.fin, "uso": corrida.uso,
-               "llamadas": corrida.llamadas, "errores_herramienta": corrida.errores_herramienta,
-               "fuentes_vistas": sorted(corrida.fuentes_vistas)}
+               "costo_usd": corrida.costo_usd, "llamadas_modelo": len(corrida.mensajes_modelo),
+               "max_turnos": SUBAGENTES[nombre].max_turnos, "num_turns_sdk": corrida.turnos, "fin": corrida.fin,
+               "uso": corrida.uso, "llamadas": corrida.llamadas, "errores_herramienta": corrida.errores_herramienta,
+               # Investigadores: los que devolvieron sus herramientas; síntesis y redacción: los que recibieron
+               "fuentes": dict(sorted(fuentes.items()))}
     (carpeta / "resumen.json").write_text(json.dumps(resumen, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -154,8 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         except ErrorArranqueInvestigacion as e:
             print(e, file=sys.stderr)
             return 1
-    hallazgos = hallazgos_para(nombre, args.hallazgos)
-    encargo = armar_encargo(encargo_de_prueba(nombre, hallazgos))
+    hallazgos, fuentes_recibidas = hallazgos_para(nombre, args.hallazgos)
+    encargo = armar_encargo(encargo_de_prueba(nombre, hallazgos, fuentes_recibidas))
 
     print(f"Comprobando sin costo las herramientas de {nombre}…")
     herramientas, servidores = asyncio.run(inspeccionar(opciones(nombre)))
@@ -165,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Ve exactamente sus herramientas: {', '.join(herramientas) or 'ninguna'}.\n")
     print(encargo)
     if not args.si:
-        respuesta = input(f"Esto llama a la API ({SUBAGENTES[nombre].max_turnos} turnos como máximo, tope "
+        respuesta = input(f"Esto llama a la API ({SUBAGENTES[nombre].max_turnos} llamadas al modelo como máximo, tope "
                           f"{TOPE_COSTO_USD} USD). ¿Correr {nombre}? (s/n) ").strip().lower()
         if respuesta != "s":
             print("No se corrió.")
@@ -174,17 +185,18 @@ def main(argv: list[str] | None = None) -> int:
     corrida = asyncio.run(correr(nombre, encargo))
     salida, error = None, None
     try:
-        salida = validar(nombre, corrida.texto_final, fuentes_vistas=corrida.fuentes_vistas,
+        salida = validar(nombre, corrida.texto_final, fuentes_vistas=set(corrida.fuentes_vistas),
                          hallazgos_recibidos=hallazgos)
     except ErrorSalidaSubagente as e:
         error = e.a_json()
     carpeta = REGISTROS / f"{datetime.now():%Y-%m-%d_%H%M%S}-{nombre}"
-    _guardar(carpeta, nombre, encargo, corrida, salida, error, hallazgos)
+    _guardar(carpeta, nombre, encargo, corrida, salida, error,
+             corrida.fuentes_vistas if SUBAGENTES[nombre].herramientas else (fuentes_recibidas or {}))
 
     print(corrida.texto_final if nombre == "redaccion" or salida is None
           else json.dumps(salida, ensure_ascii=False, indent=2))
-    print(f"\nFin: {corrida.fin} · turnos: {corrida.turnos} · llamadas: {len(corrida.llamadas)} · "
-          f"costo: {corrida.costo_usd} USD")
+    print(f"\nFin: {corrida.fin} · llamadas al modelo: {len(corrida.mensajes_modelo)} de "
+          f"{SUBAGENTES[nombre].max_turnos} · herramientas: {len(corrida.llamadas)} · costo: {corrida.costo_usd} USD")
     print("Salida válida." if salida is not None else f"Salida inválida: {error}")
     print(f"Guardado en {carpeta.relative_to(RAIZ)}")
     return 0 if salida is not None else 2

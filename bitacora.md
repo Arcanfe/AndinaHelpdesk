@@ -161,6 +161,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 71 | 2026-12-23 | 5 | 🧪 | "Lo que no pude comprobar": el informe del agente como lista de límites de las herramientas |
 | 72 | 2026-12-23 | 5 | 🏛️ | Cuatro subagentes con su encargo y su salida validada en código; datos y tickets, uno por uno |
 | 73 | 2026-12-23 | 5 | 🧪 | Números declarados, prácticas en el encargo y 30 turnos: cuatro corridas de datos comparadas |
+| 74 | 2026-12-23 | 5 | 💥 | Fuentes reordenadas al copiarlas y un tope de turnos que sí se cumplía: fuente_id y llamadas al modelo |
 
 ---
 
@@ -5280,5 +5281,101 @@ todavía falta medir cómo cuenta el SDK los turnos (#72: tickets reportó 17 co
   juicio se mide en varias corridas, no en una.
 - **Clasificar el error dice dónde arreglarlo:** el formato se arregla en el código y se prueba; la configuración, con
   un número que se mide; el agente, con el encargo o el modelo, y se mide en series de corridas (como en la #64).
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 74. 💥 Fuentes reordenadas al copiarlas y un tope de turnos que sí se cumplía: fuente_id y llamadas al modelo
+
+**Contexto:** la corrida 5 de datos (07:39, del usuario) salió inválida con 2 fallas: "la fuente … no la devolvió
+ninguna herramienta". Además reportó 38 turnos con un tope de 30, después de que la #72 viera 17 con un tope de 15.
+
+**Lo que se rompió (1): las fuentes, reordenadas al copiarlas.** Las dos fuentes rechazadas **sí** las había devuelto
+una herramienta, pero el agente las copió con las claves en otro orden:
+
+```
+devuelta: entregas_tarde(…, filtros={'region': 'Sierra Clara', 'transportadora': 'Transportes Ceiba Ficticia'}, …)
+citada:   entregas_tarde(…, filtros={'transportadora': 'Transportes Ceiba Ficticia', 'region': 'Sierra Clara'}, …)
+```
+
+En la otra, `excluir` quedó después de `filtros`. El validador hizo bien su trabajo: comparaba texto exacto, y el texto
+no era el devuelto. Lo frágil era **la unidad de la cita**: pedirle a un modelo que copie letra por letra una cadena
+larga con estructura (diccionarios, listas, tildes) invita a "arreglarla". Es un error de **formato**, como el de los
+números declarados (#73): el formato pedía algo difícil de cumplir.
+
+**Decisión: `fuente_id`.** Cada resultado de `andina_investigacion` trae, junto a `fuente`, un **`fuente_id` corto y
+estable**: el prefijo de la herramienta (`TD`, `ET`, `BT`, `IC`) y los 8 primeros hex del SHA-256 de la fuente
+normalizada (`TD-b6085f4f`). Como la fuente ya está normalizada (parámetros ordenados, nombres como en la base), la
+misma consulta da siempre el mismo id, aunque se pida con los filtros en otro orden o en minúsculas (lo revisa una
+prueba). Los subagentes **citan el id**; el validador exige la forma, que el prefijo sea de una herramienta del
+subagente y que el id esté entre los **devueltos en esa corrida**. La fuente completa sigue en el resultado: `probar`
+guarda el mapa id → fuente, y síntesis y redacción lo reciben en una sección "Fuentes citadas" del encargo, para que el
+informe muestre la consulta completa de cada id.
+
+**Alternativas descartadas:**
+- **Comparar fuentes normalizadas** (volver a ordenar lo citado antes de comparar): arregla este desorden, no el
+  siguiente (una comilla distinta, una tilde perdida, un espacio). El id no tiene nada que desordenar.
+- **Un número de orden en la corrida** (`fuente 1`, `fuente 2`…): corto, pero cambia entre corridas. El id derivado de
+  la consulta es el mismo en todas, y sirve para comparar fuentes entre corridas y entre subagentes (5.4).
+- **Más dígitos del hash:** con 8 hex (unos 4.000 millones de valores) y decenas de consultas por corrida, un choque es
+  despreciable. Más largo es más fácil de copiar mal.
+
+**Lo que se rompió (2): el tope de turnos, que no estaba roto.** `opciones()` pasa `max_turns` y el SDK lo convierte en
+`--max-turns=30` en el comando del CLI (comprobado; ahora lo revisa una prueba). La documentación del SDK dice que un
+turno es "un mensaje del usuario y la respuesta del asistente". Lo medí con dos corridas cortas:
+
+| Experimento | Llamadas al modelo (`message_id` distintos) | Herramientas llamadas | `num_turns` | Fin |
+|---|---|---|---|---|
+| `max_turns=3` (`ClaudeSDKClient` y `query()`) | 3 | 10 y 9 | 4 | `error_max_turns` |
+| `max_turns=30` | 7 (3, 5, 3, 4, 5, 5 y 0 herramientas en cada una) | 25 | 26 | `success` |
+
+**`max_turns` cuenta llamadas al modelo**, y en cada una el modelo pide varias herramientas **en paralelo**. El CLI
+manda un mensaje por bloque, todos con el mismo `message_id`. **`num_turns` del resultado cuenta otra cosa**: en una
+corrida que termina bien, las herramientas + 1. `probar` comparaba `num_turns` con el tope: eran unidades distintas. El
+tope se cumplía; la medición estaba mal. Es un error de **configuración**, nuestro: no del SDK.
+
+**Correcciones a lo que dije antes:** los "19 de 20" (#72), "17 con un tope de 15" (#72), "29 de 30" (#73) y "38 de 30"
+(corrida 5) eran `num_turns`, no llamadas al modelo. Ninguna corrida estuvo cerca del tope: la de hoy usó **8 de 30**.
+La subida de 20 a 30 de la #73 se decidió con esa lectura equivocada. No la cambio sin que el usuario lo decida: 30 da
+mucho margen, y bajarlo a 15 o 20 seguiría alcanzando.
+
+**Cambio:** `probar` cuenta las **llamadas al modelo** (`message_id` distintos en el stream) y las muestra frente al
+tope ("8 de 30"); guarda `llamadas_modelo` y `max_turnos`, y conserva `num_turns_sdk` con su nombre, para que no se
+confunda. Pruebas: el tope y el presupuesto llegan al comando del CLI para los cuatro subagentes, y el conteo de
+llamadas al modelo junta los mensajes con el mismo id.
+
+**La corrida 6** (válida; 8 llamadas al modelo, 29 herramientas, 18 fuentes citadas por id; 0,0134 USD). Contenido,
+comparado con las anteriores:
+
+| | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Válida (regla de su momento) | sí | no (número) | sí | sí | no (fuentes) | **sí** |
+| ¿Control? | no | no | no | a medias | otro control* | a medias |
+| ¿Inicio de A acotado? | por mes | por mes | sí | sí | sí | sí (15-31 oct 5/63; 1-7 nov 7/21) |
+| ¿B desde que cambia? | no | no | por mes | desde oct | por mes | desde oct (109/145) |
+| ¿B en devoluciones, dentro del grupo? | no | no | todos los motivos | sí | sí (26 de 49) | **sí, por mes: 5 %, 11 %, 13,5 %** |
+| ¿Trampa? | sin A | sin A | sin A | sin A ni B | sin A | sin A |
+| Costo (USD) | 0,0092 | 0,0113 | 0,0149 | 0,0120 | 0,0185 | 0,0134 |
+
+\* La 5 no comparó con otro proveedor de audífonos, pero mostró que la subida de Acústica es igual con las 3
+transportadoras y en las 5 regiones: descartó que A sea un efecto de B. Es un control útil, distinto del del JSON.
+
+- **Lo que mejoró en la 6:** midió "llegó tarde" dentro de Ceiba × Sierra Clara **mes por mes** (octubre 3/59, noviembre
+  5/45, diciembre 17/126; el JSON da 25/197 = 12,7 % desde el 15 de octubre) y lo comparó con Ceiba fuera de Sierra
+  Clara (6/1.527 = 0,4 %). Con eso, la causa B en las devoluciones queda bien encontrada.
+- **Lo que sigue igual:** el control con Audio Ficticio Global otra vez con todos sus productos y motivos (6,0-9,7 %), no
+  sus audífonos por defectuoso. B acotada a octubre, no al 15.
+- **Un `no_cubierto` falso:** "no se pudo medir el inicio exacto del retraso de Ceiba en Sierra Clara por día; solo por
+  mes". Con `desde`/`hasta` se puede, y la misma corrida lo hizo con A. Es de **agente**, como en la #73: la práctica de
+  combinar filtros antes de declarar algo no cubierto todavía no se cumple siempre.
+
+**Concepto para aprender:**
+- **Citar por id, no por texto.** Cuando un modelo tiene que repetir algo exacto, conviene darle algo corto, sin
+  estructura y que no se pueda "mejorar". El texto completo queda para las personas, junto al id.
+- **Antes de decir que un límite no se cumple, medir qué cuenta.** `max_turns` y `num_turns` suenan a lo mismo y cuentan
+  cosas distintas. Una corrida corta con el tope en 3 lo mostró en minutos, y por menos de medio centavo.
+- **Un error de medición se arrastra a las decisiones.** El tope de 30 de la #73 se decidió con `num_turns`. Al corregir
+  la medición, revisar también lo que se decidió con ella.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

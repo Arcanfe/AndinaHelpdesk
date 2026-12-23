@@ -25,7 +25,7 @@ FORMATO_INVESTIGADOR = {
     "hallazgos": [{
         "afirmacion": "Qué encontraste, en una frase, con el grupo y el período.",
         "numeros": [_NUMERO, _DECLARADO],
-        "fuentes": ["la `fuente` del resultado de la herramienta, copiada tal como llega"],
+        "fuentes": ["TD-1a2b3c4d (el `fuente_id` del resultado de la herramienta, copiado tal como llega)"],
     }],
     "no_cubierto": ["Lo que el encargo pide y no pudiste comprobar, con el motivo."],
 }
@@ -34,11 +34,11 @@ FORMATO_SINTESIS = {
         "causa": "La causa, en una frase.",
         "periodo": "Desde cuándo (y hasta cuándo, si terminó).",
         "numeros": [_NUMERO],
-        "fuentes": ["fuentes de los hallazgos que la sostienen, copiadas tal como llegan"],
+        "fuentes": ["los `fuente_id` de los hallazgos que la sostienen, copiados tal como llegan"],
     }],
     "contradicciones": [{
         "descripcion": "Qué dice cada fuente y cuál tiene más respaldo, y por qué.",
-        "fuentes": ["la fuente de un lado", "la fuente del otro"],
+        "fuentes": ["el fuente_id de un lado", "el fuente_id del otro"],
     }],
     "no_cubierto": ["Lo que no se cubrió o no se pudo comprobar."],
 }
@@ -49,7 +49,8 @@ _INSTRUCCION_FORMATO = {
     "sintesis": "Responde SOLO con un JSON con esta forma (los valores son un ejemplo):",
     "redaccion": (
         "Responde SOLO con el informe en Markdown: un título (`# …`) y las secciones respuesta corta, causas, "
-        "contradicciones entre fuentes y lo que no se pudo comprobar. Cada afirmación con su fuente."
+        "contradicciones entre fuentes y lo que no se pudo comprobar. Cada afirmación con su `fuente_id` entre "
+        "corchetes, y al final una sección de fuentes con la consulta completa de cada id (de \"Fuentes citadas\")."
     ),
 }
 _FORMATO = {"datos": FORMATO_INVESTIGADOR, "tickets": FORMATO_INVESTIGADOR, "sintesis": FORMATO_SINTESIS}
@@ -62,6 +63,7 @@ _REGLA_ORIGEN = (
 
 SECCIONES = ("## Pregunta", "## Período", "## En qué fijarte", "## Formato de salida")
 SECCION_HALLAZGOS = "## Hallazgos que recibes"
+SECCION_FUENTES = "## Fuentes citadas"  # fuente_id → consulta completa, para síntesis y redacción (#74)
 SECCION_PRACTICAS = "## Cómo investigar"
 
 # Prácticas generales de cada investigador (#73): van en todo encargo suyo, no dependen de la pregunta. Sin nombrar
@@ -90,6 +92,7 @@ class Encargo:
     hasta: str
     en_que_fijarse: tuple[str, ...]
     hallazgos: dict | None = field(default=None)  # Síntesis: {investigador: salida}; redacción: la salida de síntesis
+    fuentes: dict | None = field(default=None)  # fuente_id → consulta completa de lo citado (síntesis y redacción)
 
 
 def _validar(e: Encargo) -> None:
@@ -109,6 +112,8 @@ def _validar(e: Encargo) -> None:
         raise ValueError(f"{e.subagente} trabaja con hallazgos: el encargo debe traerlos.")
     if e.subagente in INVESTIGADORES and e.hallazgos:
         raise ValueError(f"{e.subagente} investiga por su cuenta: su encargo no lleva hallazgos de otros.")
+    if e.subagente in INVESTIGADORES and e.fuentes:
+        raise ValueError(f"{e.subagente} cita los fuente_id que le devuelven sus herramientas: no recibe fuentes.")
 
 
 def armar_encargo(e: Encargo) -> str:
@@ -130,6 +135,8 @@ def armar_encargo(e: Encargo) -> str:
     partes.append(f"{SECCIONES[3]}\n{formato}")
     if e.hallazgos:
         partes.append(f"{SECCION_HALLAZGOS}\n```json\n{json.dumps(e.hallazgos, ensure_ascii=False, indent=2)}\n```")
+    if e.fuentes:
+        partes.append(f"{SECCION_FUENTES}\n" + "\n".join(f"- {i}: `{f}`" for i, f in sorted(e.fuentes.items())))
     return "\n\n".join(partes) + "\n"
 
 
@@ -162,6 +169,6 @@ EN_QUE_FIJARSE_PRUEBA: dict[str, tuple[str, ...]] = {
 }
 
 
-def encargo_de_prueba(subagente: str, hallazgos: dict | None = None) -> Encargo:
+def encargo_de_prueba(subagente: str, hallazgos: dict | None = None, fuentes: dict | None = None) -> Encargo:
     return Encargo(subagente=subagente, pregunta=PREGUNTA_PRUEBA, desde=PERIODO_PRUEBA[0], hasta=PERIODO_PRUEBA[1],
-                   en_que_fijarse=EN_QUE_FIJARSE_PRUEBA[subagente], hallazgos=hallazgos)
+                   en_que_fijarse=EN_QUE_FIJARSE_PRUEBA[subagente], hallazgos=hallazgos, fuentes=fuentes)
