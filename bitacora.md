@@ -167,6 +167,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 77 | 2026-12-23 | 5 | 🧪 | Síntesis: A bien sostenida, B perdida aguas arriba; fecha del análisis y solo las fuentes citadas |
 | 78 | 2026-12-23 | 5 | 🧪 | Síntesis otra vez: los dos ajustes funcionan; una salida válida pero falsa y una evidencia presentada como causa |
 | 79 | 2026-12-23 | 5 | 🧪 | Primer informe: números sin fuente por no_cubierto, citas válidas pero incorrectas y errores que llegan más firmes |
+| 80 | 2026-12-23 | 5 | 💡 | La cadena completa (datos, tickets, síntesis, redacción) y el cierre de la 5.2 |
 
 ---
 
@@ -5777,5 +5778,128 @@ textos de tickets.
   y el número está en el resultado (5.4).
 - **Una cadena de subagentes amplifica.** Cada etapa resume, y resumir quita las salvedades. Por eso la revisión va
   entre etapas, no solo al final.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 80. 💡 La cadena completa (datos, tickets, síntesis, redacción) y el cierre de la 5.2
+
+**Contexto:** después de los ajustes de la #75 a la #79, la cadena se corrió entera, en orden y con el formato nuevo,
+cada etapa con la salida de la anterior:
+
+| Etapa | Corrida | Válida | Llamadas al modelo | Herramientas | Fuentes | Costo |
+|---|---|---|---|---|---|---|
+| datos | 090714 | sí | 10 de 30 | 32 | 32 vistas | 0,0139 USD |
+| tickets | 090848 | sí | 6 de 15 | 18 | 18 vistas | 0,0063 USD |
+| síntesis | 091013 | sí | 1 de 3 | — | 34 recibidas | 0,0088 USD |
+| redacción | 091354 | sí | 1 de 3 | — | 31 recibidas | 0,0072 USD |
+| **Total** | | | | | | **0,0362 USD** |
+
+Las cuatro salidas pasaron la validación en código, y el informe tiene título, respuesta corta, dos causas, tres
+contradicciones, lo que no se pudo comprobar y la lista de fuentes.
+
+**Lo que funcionó:**
+
+- **`no_cubierto` con fuentes (#79).** Ningún número del informe quedó con "[sin fuente_id en los hallazgos recibidos]"
+  (en la 085142 fueron cuatro). Los números que viajaron por `no_cubierto` llegaron con su id: "otros audífonos 10,0 %
+  (24 de 240)" con `TD-06c9712d`, el lote con `TD-adb68bba` e `IC-58ba8567`.
+- **Ventanas sin solapamiento.** Datos acotó el inicio con dos ventanas separadas: del 15 al 31 de octubre, 5 de 63
+  (7,9 %), y del 1 al 10 de noviembre, 11 de 29 (37,9 %). Desapareció el error del lote de la #78 y la #79: ni la
+  síntesis ni el informe dicen "menos probable"; el período de la causa es "desde el 1 de noviembre", como el JSON, y el
+  lote queda como "no confirmado" porque las devoluciones no traen el lote, que es lo correcto.
+- **`excluir` para "la tienda sin Acústica".** `TD-bf1331a2` excluye un segmento con proveedor **y** fecha
+  (`{'proveedor': Acústica, 'desde': '2026-11-01'}`): la tienda sin Acústica desde noviembre da 6,4 % y 6,3 %, en línea
+  con julio a octubre. Es la trampa de diciembre resuelta con la herramienta de la #71, usada como se diseñó (quitar
+  solo la combinación). La respuesta corta del informe lo dice en la segunda frase.
+- **La redacción detectó afirmaciones sin respaldo.** Sin herramientas, solo con lo recibido:
+  - "Ceiba estable": "el hallazgo dice que la tasa de Ceiba 'queda estable', pero el encargo no trae la tasa de Ceiba de
+    julio a octubre para compararla. Esa estabilidad no se pudo comprobar con los números recibidos". Datos solo
+    reportó noviembre y diciembre.
+  - "Nivel normal de octubre": "esa cifra [7,9 %, 5 de 63] es total y no solo por defecto, así que el 'nivel normal' de
+    octubre se apoya en la tasa de julio a octubre, no en un dato de octubre por motivo defectuoso".
+  - Es lo contrario de la #79, donde cada etapa quitaba salvedades. Aquí la última etapa **agregó** dos, con el número
+    exacto que faltaba.
+
+**Lo que queda:**
+
+**(a) La causa B, otra vez medida en toda la tienda.** Datos encontró la mitad de B (Ceiba en Sierra Clara entrega
+tarde: 55,8 % de julio a diciembre; Sierra Clara de 9,7 % a 41,8 %), pero midió "llegó tarde" en **toda la tienda**
+(`TD-b43aa043`: 49 de 4.711, 1,0 %) y la tasa total de Ceiba sin Acústica (`TD-76f25e77`), no el motivo dentro de
+Ceiba × Sierra Clara (0,7 % → 12,7 % en el JSON). Es el mismo error que la 080715 (#76), con la misma práctica en el
+encargo. La síntesis la hizo "causa 2" con la salvedad en el título ("no explica la subida de devoluciones"), y el
+informe la repite en la respuesta corta: "los retrasos… son un problema aparte y no explican la subida".
+
+- En tres corridas de datos con el encargo actual (080100, 080715, 090714), B se midió dentro del grupo **una vez**.
+  Se ataca en la **5.3** con la **segunda vuelta del coordinador**: un "no explica" con la tasa de toda la tienda se
+  vuelve un encargo concreto para el grupo donde sube la entrega tarde.
+
+**(b) El modelo suma mal.** Las herramientas devuelven los meses; los totales de un rango los suma el modelo, y se
+equivoca:
+
+- El mismo `TD-d248798d` (tienda por mes) dio **172/2558** en la 080715 y **168/2558** en la 090714 para julio a
+  octubre. Lo correcto es 39 + 40 + 47 + 46 = **172** (el JSON). La síntesis lo convirtió en "6,6 %" y el informe lo
+  usa como referencia de la trampa.
+- Acústica por defectuoso de julio a octubre dio **7 de 414**, cuando lo esperado es **8 de 442** (el JSON). Falló el
+  conteo y la base.
+- La validación no lo ve: 168/2558 = 0,0657 y 7/414 = 0,0169 cuadran con sus tasas. Comprueba que la tasa salga de
+  conteo/base, no que conteo y base salgan de la consulta.
+- Se ataca en la **5.4**, de dos maneras. Primero, **totales del rango calculados por la herramienta**: un `total` en
+  cada resultado agrupado, para que el modelo no tenga que sumar. Segundo, **una verificación en código** de que cada
+  conteo y base citados salgan del resultado de su `fuente_id`, como un grupo o como el total. Es la misma comprobación
+  que pide el punto (2) de la #79: hay que guardar los resultados, no solo las fuentes.
+
+**(c) Se presentan como causas o contradicciones cosas que no lo son.**
+
+- La "causa 2" es una causa que, según la misma síntesis, no explica lo que se pregunta. Se parece a la de la #78 ("no
+  es la logística").
+- La tercera contradicción ("la tienda sin Acústica queda plana" frente a "los audífonos sin Acústica suben a 10,0 %,
+  24 de 240") reconoce en la misma frase que "no son aritméticamente incompatibles, porque son alcances distintos". Una
+  contradicción que no contradice.
+- La segunda (tickets de devolución sin salto frente a la tasa que sube) sí es una tensión entre fuentes, y la resuelve
+  bien, como en la #77.
+- No se corrige con una regla. Se **mide en la 5.6**, contra `causas_esperadas.json`, que dice cuántas causas hay y
+  cuál es la contradicción esperada (el informe de calidad), en varias corridas.
+
+**Clasificación:**
+- Formato y configuración (verificados en la cadena): `no_cubierto` con fuentes, fecha del análisis, solo las fuentes
+  citadas, `fuente_id`, números declarados.
+- Agente (variación, 5.3): la causa B medida fuera del grupo.
+- Agente con validación insuficiente (5.4): sumas de rangos mal hechas que pasan porque la tasa cuadra.
+- Agente, juicio (5.6): causas y contradicciones que no lo son.
+
+### Cierre de la etapa 5.2
+
+**Qué se construyó** (#72 a #80):
+- **Cuatro subagentes con Haiku** (`investigacion/subagentes.py`): datos, tickets, síntesis y redacción, cada uno con
+  exactamente sus herramientas (síntesis y redacción, ninguna) y mínimo privilegio. Una sola definición sirve para
+  `probar` y servirá para el coordinador.
+- **Encargo armado en código** (`encargos.py`): pregunta, período, fecha del análisis (leída de la base), en qué
+  fijarse, prácticas de datos y de tickets, formato, hallazgos y solo las fuentes citadas.
+- **Salida validada en código** (`salidas.py`): forma, números con origen medido o declarado, tasas que cuadran, citas
+  por `fuente_id` que existen en la corrida o en lo recibido, también en `no_cubierto`.
+- **Herramienta nueva para tickets**: `contar_tickets`, con el dato que faltaba en la base (`tickets.producto_id`).
+- **`probar`**, para correr cada subagente solo, con la comprobación de herramientas sin costo, el tope de costo y las
+  llamadas al modelo medidas como las cuenta el CLI.
+
+**Qué se aprendió:**
+- **El formato se arregla con código; el razonamiento, no.** Lo que falló siempre igual se arregló con un campo o una
+  comprobación: fuentes reordenadas → `fuente_id`; números inventados → origen y tolerancia; números sin fuente →
+  `no_cubierto` con fuentes; fecha del sistema → fecha del análisis. Lo que falla **a veces** (la causa B, el lote, las
+  sumas) no se arregló con reglas: la práctica ya estaba en el encargo.
+- **Una salida válida puede ser falsa** (#78). La validación garantiza la forma y que las citas existan; no que el número
+  esté en la consulta ni que la conclusión se siga de los números.
+- **Una cadena propaga y a veces amplifica** (#77, #79), pero también puede corregir: en esta corrida, la redacción
+  marcó dos afirmaciones sin respaldo.
+- **Medir antes de cambiar**: el tope de turnos "que no se cumplía" era un error de medición (#74).
+- Costo: cada subagente cuesta menos de 2 centavos de dólar por corrida; la cadena completa, menos de 4.
+
+**Lo que pasa a las etapas siguientes:**
+- **5.3 (coordinador):** subagentes en paralelo, encargos más enfocados, segunda vuelta con los `no_cubierto` y revisión
+  entre etapas (la causa B, el lote, las salvedades que se pierden).
+- **5.4 (fuentes y contradicciones):** comprobar que cada número citado esté en el resultado de su `fuente_id`, y
+  totales de rango calculados por la herramienta.
+- **5.5 (fallos y cobertura parcial):** reintento de una salida inválida (hoy no se reintenta).
+- **5.6 (evaluación):** varias corridas por encargo contra `causas_esperadas.json` (causas que sobran o faltan,
+  contradicciones que no lo son, ventanas y muestras chicas) y Sonnet como experimento medido.
+- **Pendiente sin decidir:** el tope de 30 llamadas de datos (#74). La cadena usó 10.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

@@ -339,7 +339,7 @@ usuario la inicie.
 |-------|---------|--------|
 | 5.0 | Datos históricos con causas plantadas: `analitica.db` aparte y `analitica/causas_esperadas.json` (2.935 pedidos; A: defectuoso 1,8 % → 21,3 %; B: llegó tarde 0,7 % → 12,7 %; diciembre sin A ni B: 5,4 %, bitácora #69) | ✅ Terminada |
 | 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70). Tras la prueba con un agente: `excluir`, `cobertura` y tickets sin "0 días" (#71) | ✅ Terminada |
-| 5.2 | Subagentes: `investigacion/` con datos, tickets, síntesis y redacción (Haiku), encargo armado en código, salida validada en código y `probar` para correr uno solo; datos y tickets corridos una vez (0,026 USD, bitácora #72) | ✅ Terminada |
+| 5.2 | Subagentes: `investigacion/` con datos, tickets, síntesis y redacción (Haiku), encargo armado en código, salida validada en código y `probar` para correr uno solo; datos y tickets corridos una vez (0,026 USD, bitácora #72). Ajustes #73 a #79 (números declarados, `fuente_id`, `contar_tickets`, fecha del análisis, `no_cubierto` con fuentes); cadena completa datos → tickets → síntesis → redacción, válida, 0,036 USD; cierre en la #80 | ✅ Terminada |
 | 5.3 | Coordinador con subagentes en paralelo | ⏳ Pendiente |
 | 5.4 | Fuentes y contradicciones | ⏳ Pendiente |
 | 5.5 | Fallos de subagentes y cobertura parcial | ⏳ Pendiente |
