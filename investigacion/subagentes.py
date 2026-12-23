@@ -56,7 +56,8 @@ _REGLAS_INVESTIGADOR = (
     "las escribas de memoria.\n"
     "- Compara antes de afirmar: un cambio es un cambio frente a otro período o a otro grupo.\n"
     "- Mira `cobertura`: hasta qué fecha llegan los datos.\n"
-    "- Lo que el encargo pide y no pudiste comprobar va en `no_cubierto`, con el motivo. Es mejor decirlo que adivinar."
+    "- Lo que el encargo pide y no pudiste comprobar va en `no_cubierto`, con el motivo. Es mejor decirlo que adivinar. "
+    "Si ahí mencionas un número medido, cita su `fuente_id` en `fuentes`, como en un hallazgo."
 )
 
 
@@ -126,7 +127,7 @@ SUBAGENTES: dict[str, Subagente] = {
                 "- Señala las contradicciones: cuando una fuente dice lo contrario de otra, nombra las dos y di cuál "
                 "tiene más respaldo y por qué.\n"
                 "- En `no_cubierto` junta lo que los investigadores no cubrieron y lo que la pregunta pide y nadie "
-                "investigó.\n\n"
+                "investigó; si mencionas un número, cita en `fuentes` el `fuente_id` con que llegó.\n\n"
                 f"{_SOLO_JSON}"
             ),
             herramientas=(),

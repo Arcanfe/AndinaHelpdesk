@@ -166,6 +166,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 76 | 2026-12-23 | 5 | 🧪 | Datos con el mismo encargo, dos veces: lo que se arregló y la causa B que aparece y desaparece |
 | 77 | 2026-12-23 | 5 | 🧪 | Síntesis: A bien sostenida, B perdida aguas arriba; fecha del análisis y solo las fuentes citadas |
 | 78 | 2026-12-23 | 5 | 🧪 | Síntesis otra vez: los dos ajustes funcionan; una salida válida pero falsa y una evidencia presentada como causa |
+| 79 | 2026-12-23 | 5 | 🧪 | Primer informe: números sin fuente por no_cubierto, citas válidas pero incorrectas y errores que llegan más firmes |
 
 ---
 
@@ -5702,5 +5703,79 @@ escribe con números correctos, y el código no los ve.
   errores que quedan son de razonamiento, los más difíciles y los que más importan.
 - **Mismos hallazgos, otra síntesis.** Con la misma entrada, la 083445 y la 084421 coinciden en A, en la trampa y en la
   B perdida, pero difieren en el lote y en cuántas causas hay. La variación de la #76 también existe en síntesis.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 79. 🧪 Primer informe: números sin fuente por no_cubierto, citas válidas pero incorrectas y errores que llegan más firmes
+
+**Contexto:** primera corrida de **redacción** (085142, del usuario), con la síntesis 084421 (#78). Válida, **0,0054
+USD**, 1 llamada al modelo de 3. Un informe en Markdown con respuesta corta, dos "causas", contradicciones, lo que no se
+pudo comprobar y la lista de 17 fuentes. Es la primera vez que la cadena llega al final: datos y tickets → síntesis →
+redacción.
+
+**(1) Números sin fuente, porque pasaron por `no_cubierto`.** Cuatro números salieron con "[sin fuente_id en los
+hallazgos recibidos]":
+
+- Brisa Lite 15,3 % y Brisa Pro 17,2 % en todo el período;
+- "llegó tarde": 49 devoluciones, 1,0 % de las líneas (`TD-b43aa043` en datos 080715);
+- 84 % y 85 % de entregas tarde de Ceiba en Sierra Clara en noviembre y diciembre (`ET-c4e6b9ab`);
+- 97 tickets de Sierra Clara en todo el período.
+
+Los cuatro **se midieron** con una consulta que existe, pero viajaron por `no_cubierto`, que era una lista de textos
+sin fuentes. Al pasar de datos a síntesis y de síntesis a redacción perdieron el id. Redacción hizo lo correcto: no
+inventó una cita y marcó la falta. En un punto lo dice el propio informe: "los 84 % y 85 %… tampoco tienen fuente_id".
+
+- **Arreglo:** en las salidas de datos, tickets y síntesis, cada elemento de `no_cubierto` es un objeto
+  `{"texto": …, "fuentes": [...]}`. `fuentes` puede ir vacía si no se menciona un número medido. Se validan como las de
+  un hallazgo: forma de `fuente_id`, herramienta del investigador y que la haya devuelto la corrida (en síntesis, que
+  venga en lo recibido). Las "Fuentes citadas" que recibe cada etapa incluyen también las de `no_cubierto`: síntesis,
+  las de los investigadores; redacción, las de la síntesis (`fuentes_de()` y `fuentes_de_sintesis()`). Formato y prompts
+  lo piden. Pruebas: objetos válidos y vacíos, el formato anterior (texto solo) rechazado, id que no existe en la
+  corrida, síntesis contra lo recibido y las fuentes citadas de las dos etapas.
+- Alternativa descartada: prohibir números en `no_cubierto`. El número suele ser el **porqué** de lo no cubierto
+  ("'llegó tarde' es el 1,0 %, pero no se cruzó con el retraso"); quitarlo empobrece el límite, y sin fuente no se puede
+  revisar.
+- Las corridas guardadas de datos, tickets y síntesis tienen el formato anterior: para correr síntesis o redacción de
+  nuevo, primero se corren otra vez los investigadores.
+
+**(2) Citas válidas pero incorrectas.** Todas las citas del informe existen y son de la corrida; algunas no respaldan
+lo que se afirma. El ejemplo: "en la comparación con julio a octubre, cuando la tienda tuvo una tasa de 6,7 %
+[TD-d248798d] [TD-91a776b5]". `TD-91a776b5` es `tasa_devoluciones(agrupar_por='proveedor', desde='2026-11-01',
+excluir=[Acústica], hasta='2026-12-31')`: noviembre y diciembre sin Acústica. No puede contener una tasa de julio a
+octubre. Otro: "se usa la tasa medida de devoluciones, que sí tiene conteo y base [BT-0b54ee81]" cita una búsqueda de
+textos de tickets.
+
+- La validación de la #74 comprueba que el id **existe**, no que el número **esté** en lo que devolvió esa consulta.
+  **No se arregla ahora:** es de la **5.4** (fuentes y contradicciones), comprobando que cada número citado aparezca en
+  el resultado de la consulta citada (o se derive de él). Para eso hay que guardar los resultados, no solo las fuentes.
+
+**(3) El error del lote y la causa B llegan al informe más firmes de lo que eran.**
+
+- **El lote.** La síntesis dijo "menos probable" con la ventana completa del 29 de octubre al 5 de noviembre (#78). El
+  informe lo repite y además, en la misma sección de causas, separa "1 de 11" y "5 de 16" sin ver que contradice esa
+  conclusión. La respuesta corta queda en "el informe de calidad del lote declarado no explica las devoluciones
+  medidas": el lote, que según los datos coincide con el inicio del salto, se lee como descartado.
+- **La causa B.** En datos 080715 era un "no explica" con un `no_cubierto` (#76); en la síntesis, una nota en
+  `no_cubierto` que decía "pero no se midió" (#77, #78). En el informe es una viñeta **dentro de las causas**: "los
+  tickets de envío retrasado… **no son la causa** del salto", y la salvedad quedó en otra sección. La "causa" 2 ("el
+  problema es del proveedor y no de la logística", #78) le da un título. La respuesta corta no menciona la logística.
+- Cada etapa escribe mejor que la anterior, y escribir mejor quita las salvedades: un "sugiere, pero no se comprobó" se
+  vuelve "no es". **No se arregla ahora:** es de la **5.3**, con **revisión del coordinador entre etapas**: antes de
+  pasar la síntesis a redacción, el coordinador confronta cada conclusión con sus números, y un `no_cubierto` que dice
+  "las herramientas no permiten" vuelve como encargo concreto (segunda vuelta, #76).
+
+**Clasificación:**
+- Formato (corregido): `no_cubierto` sin fuentes; números medidos que perdían el id entre etapas.
+- Validación (anotado, 5.4): citas que existen pero no respaldan el número.
+- Agente, propagado entre etapas (anotado, 5.3): el lote "menos probable" y la causa B descartada, más firmes en cada
+  etapa.
+
+**Lo aprendido:**
+- **Lo que no tiene campo, se pierde en el traspaso.** El número estaba bien medido; el formato no tenía dónde llevar
+  su id. Cada dato que viaja entre etapas necesita su fuente al lado, también en las notas al margen.
+- **Que una cita exista no es que respalde.** La validación de las citas tiene dos niveles: el id es de la corrida (hecho)
+  y el número está en el resultado (5.4).
+- **Una cadena de subagentes amplifica.** Cada etapa resume, y resumir quita las salvedades. Por eso la revisión va
+  entre etapas, no solo al final.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

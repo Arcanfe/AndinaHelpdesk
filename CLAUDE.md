@@ -185,7 +185,7 @@ tests/
                            # ninguna), mínimo privilegio, prompts sin pistas, encargo completo, validación de salidas
                            # (origen medido/declarado y los números inválidos de las corridas reales, #73); citas por
                            # fuente_id y el tope de turnos en el comando del CLI (#74); fecha del análisis
-                           # desde metadatos y solo las fuentes citadas (#77)
+                           # desde metadatos y solo las fuentes citadas (#77); no_cubierto con fuentes (#79)
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -686,6 +686,10 @@ usuario la inicie.
 - Subagentes (#77): la sección "Fuentes citadas" del encargo trae **solo los `fuente_id` citados** en lo que recibe
   (síntesis: los de los hallazgos; redacción: los de causas y contradicciones), no todas las consultas de las corridas
   (`fuentes_citadas()` en `investigacion/encargos.py`).
+- Subagentes (#79): cada elemento de **`no_cubierto`** (datos, tickets y síntesis) es `{"texto", "fuentes"}`; `fuentes`
+  puede ir vacía. Sus `fuente_id` se validan como los de un hallazgo (deben existir en la corrida o en lo recibido) y
+  entran en las "Fuentes citadas" de la etapa siguiente. Comprobar que el número esté en el resultado citado es de la
+  5.4; la revisión del coordinador entre etapas, de la 5.3.
 - Subagentes (#74): **`max_turns` cuenta llamadas al modelo** (medido: con 3, el CLI cortó tras 3 llamadas y 10
   herramientas pedidas en paralelo), no herramientas. `num_turns` del resultado cuenta otra cosa (≈ herramientas + 1):
   no se compara con el tope. `probar` cuenta las llamadas al modelo (`message_id` distintos). Datos usa unas 8 de 30.

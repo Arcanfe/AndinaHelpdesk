@@ -174,7 +174,7 @@ def test_el_encargo_incluye_todos_los_campos(nombre):
 
 def test_los_hallazgos_van_completos_en_el_encargo():
     hallazgos = {"datos": {"hallazgos": [{"afirmacion": "x", "numeros": [], "fuentes": ["TD-00000000"]}],
-                           "no_cubierto": ["y"]}}
+                           "no_cubierto": [{"texto": "y", "fuentes": []}]}}
     texto = enc.armar_encargo(_prueba("sintesis", hallazgos))
     assert json.dumps(hallazgos, ensure_ascii=False, indent=2) in texto
 
@@ -245,7 +245,7 @@ DATOS_OK = {
             "descripcion": "informes", "origen": "medido", "conteo": 2, "base": None, "tasa": None}],
          "fuentes": [F_TASA, F_INFORME]},
     ],
-    "no_cubierto": ["Qué lote recibió cada pedido."],
+    "no_cubierto": [{"texto": "Qué lote recibió cada pedido.", "fuentes": []}],
 }
 TICKETS_OK = {"hallazgos": [{"afirmacion": "Muchos tickets de retraso.", "numeros": [
     {"descripcion": "tickets", "origen": "medido", "conteo": 75, "base": None, "tasa": None}], "fuentes": [F_TICKETS]}],
@@ -265,7 +265,8 @@ def test_acepta_salidas_correctas():
     assert validar_investigador("tickets", copy.deepcopy(TICKETS_OK)) == TICKETS_OK
     assert validar_sintesis(copy.deepcopy(SINTESIS_OK), fuentes_de(RECIBIDOS)) == SINTESIS_OK
     assert validar_informe("# Informe\n\nTexto con fuente.") == "# Informe\n\nTexto con fuente."
-    assert validar_investigador("datos", {"hallazgos": [], "no_cubierto": ["Nada que reportar"]})
+    assert validar_investigador("datos", {"hallazgos": [], "no_cubierto": [{"texto": "Nada que reportar",
+                                                                            "fuentes": []}]})
 
 
 def test_acepta_numeros_declarados_sin_conteo_ni_base():
@@ -473,3 +474,63 @@ def test_redaccion_recibe_solo_las_fuentes_de_la_sintesis():
     fuentes = {i: f"consulta {i}" for i in citadas} | {no_citada: "otra"}
     assert set(enc.fuentes_citadas(_prueba("redaccion", SINTESIS_OK, fuentes))) == citadas and citadas
     assert no_citada not in enc.armar_encargo(_prueba("redaccion", SINTESIS_OK, fuentes))
+
+
+# ---- no_cubierto con fuentes (#79) ----
+
+# La redacción 085142 escribió "[sin fuente_id en los hallazgos recibidos]" en 4 números que venían de no_cubierto
+F_LLEGO_TARDE = fuente_id("tasa_devoluciones(agrupar_por='mes', filtros={'motivo': 'llego_tarde'})")
+NO_CUBIERTO_CON_NUMERO = {"texto": "No se cruzó el retraso con la devolución; 'llegó tarde' es el 1,0 % de las líneas.",
+                          "fuentes": [F_LLEGO_TARDE]}
+
+
+def test_no_cubierto_acepta_objetos_con_fuentes_vistas_o_vacias():
+    salida = _con(DATOS_OK, ["no_cubierto"], [NO_CUBIERTO_CON_NUMERO, {"texto": "Qué lote.", "fuentes": []}])
+    assert validar_investigador("datos", salida, {F_TASA, F_INFORME, F_LLEGO_TARDE}) == salida
+
+
+@pytest.mark.parametrize(("no_cubierto", "vistas", "en_falla"), [
+    (["Qué lote recibió cada pedido."], None, "no_cubierto[0]: debe ser un objeto"),  # El formato anterior
+    ([{"texto": "Qué lote."}], None, "no_cubierto[0]: faltan fuentes"),
+    ([{"texto": " ", "fuentes": []}], None, "no_cubierto[0].texto: debe ser texto no vacío"),
+    ([{"texto": "x", "fuentes": [], "nota": "y"}], None, "claves que no van: nota"),
+    ([{"texto": "x", "fuentes": "TD-00000000"}], None, "no_cubierto[0].fuentes: debe ser una lista"),
+    ([{"texto": "x", "fuentes": ["tasa_devoluciones(agrupar_por='mes')"]}], None, "no es un fuente_id"),
+    ([{"texto": "x", "fuentes": [F_TICKETS]}], None, "es de buscar_tickets, no de"),
+    ([NO_CUBIERTO_CON_NUMERO], {F_TASA, F_INFORME}, "no_cubierto[0].fuentes[0]: el fuente_id"),
+])
+def test_no_cubierto_invalido(no_cubierto, vistas, en_falla):
+    with pytest.raises(ErrorSalidaSubagente) as info:
+        validar_investigador("datos", _con(DATOS_OK, ["no_cubierto"], no_cubierto), vistas)
+    assert any(en_falla in f for f in info.value.fallas), info.value.fallas
+
+
+def test_sintesis_valida_las_fuentes_de_no_cubierto_contra_lo_recibido():
+    recibidos = {"datos": _con(DATOS_OK, ["no_cubierto"], [NO_CUBIERTO_CON_NUMERO]), "tickets": TICKETS_OK}
+    assert F_LLEGO_TARDE in fuentes_de(recibidos)  # Lo citado en no_cubierto también se recibe
+    ok = _con(SINTESIS_OK, ["no_cubierto"], [NO_CUBIERTO_CON_NUMERO])
+    assert validar_sintesis(copy.deepcopy(ok), fuentes_de(recibidos)) == ok
+    with pytest.raises(ErrorSalidaSubagente) as info:
+        validar_sintesis(ok, fuentes_de(RECIBIDOS))  # Sin ese no_cubierto en los hallazgos, el id no llegó
+    assert any("no_cubierto[0].fuentes[0]" in f for f in info.value.fallas)
+    with pytest.raises(ErrorSalidaSubagente, match="no cumple"):
+        validar_sintesis(_con(SINTESIS_OK, ["no_cubierto"], ["Texto solo."]), fuentes_de(RECIBIDOS))
+
+
+def test_las_fuentes_citadas_incluyen_las_de_no_cubierto():
+    """Síntesis recibe las fuentes de no_cubierto de los investigadores; redacción, las de no_cubierto de síntesis."""
+    consulta = {F_TASA: FUENTE_TASA, F_INFORME: "informes_calidad()", F_TICKETS: "buscar_tickets()",
+                F_LLEGO_TARDE: "tasa_devoluciones(llego_tarde)"}
+    recibidos = {"datos": _con(DATOS_OK, ["no_cubierto"], [NO_CUBIERTO_CON_NUMERO]), "tickets": TICKETS_OK}
+    texto = enc.armar_encargo(_prueba("sintesis", recibidos, consulta))
+    assert f"- {F_LLEGO_TARDE}:" in texto.split(enc.SECCION_FUENTES, 1)[1]
+    sintesis = _con(SINTESIS_OK, ["no_cubierto"], [NO_CUBIERTO_CON_NUMERO])
+    assert F_LLEGO_TARDE in enc.fuentes_citadas(_prueba("redaccion", sintesis, consulta))
+    assert F_LLEGO_TARDE not in enc.fuentes_citadas(_prueba("redaccion", SINTESIS_OK, consulta))
+
+
+@pytest.mark.parametrize("nombre", ["datos", "tickets", "sintesis"])
+def test_el_formato_pide_no_cubierto_con_fuentes(nombre):
+    formato = enc._FORMATO[nombre]["no_cubierto"][0]
+    assert set(formato) == {"texto", "fuentes"}
+    assert "`fuentes`" in sub.SUBAGENTES[nombre].prompt

@@ -4,6 +4,7 @@ El SDK documenta la salida estructurada (`output_format`) para la consulta princ
 recibe el coordinador es el texto final del subagente. Por eso se valida aquí, como en la extracción (4.7): forma,
 tipos, que cada tasa cuadre con su conteo y su base, y que cada fuente sea de una herramienta del subagente y la haya
 devuelto de verdad en esa corrida. Desde la #74 se cita el `fuente_id` (TD-1a2b3c4d), no la fuente completa. Si falla, ErrorSalidaSubagente con todas las fallas, en JSON estructurado.
+Desde la #79, cada elemento de `no_cubierto` es {"texto", "fuentes"}: un número que se menciona ahí también se cita.
 """
 
 import json
@@ -158,6 +159,26 @@ def _fuentes(valor: Any, donde: str, fallas: list[str], *, permitidas: tuple[str
             fallas.append(f"{donde}[{i}]: el fuente_id '{f}' no lo devolvió ninguna herramienta")
 
 
+def _no_cubierto(valor: Any, fallas: list[str], *, permitidas: tuple[str, ...] | None,
+                 vistas: set[str] | None) -> None:
+    """no_cubierto (#79): lista de {"texto", "fuentes"}. `fuentes` puede ir vacía (sin números medidos); si trae ids,
+    se validan como los de un hallazgo (forma, herramienta y que existan en la corrida o en lo recibido)."""
+    if not isinstance(valor, list):
+        fallas.append("no_cubierto: debe ser una lista")
+        return
+    for i, x in enumerate(valor):
+        aqui = f"no_cubierto[{i}]"
+        if _claves(x, aqui, ("texto", "fuentes"), fallas):
+            _texto(x["texto"], f"{aqui}.texto", fallas)
+            _fuentes(x["fuentes"], f"{aqui}.fuentes", fallas, permitidas=permitidas, vistas=vistas, minimo=0)
+
+
+def _ids_no_cubierto(salida: dict) -> set[str]:
+    """Los fuente_id de no_cubierto de una salida (tolera salidas anteriores a la #79, con texto solo)."""
+    return {f for x in salida.get("no_cubierto", []) if isinstance(x, dict) for f in x.get("fuentes", [])
+            if isinstance(f, str)}
+
+
 def _lanzar_si_hay(subagente: str, fallas: list[str]) -> None:
     if fallas:
         raise ErrorSalidaSubagente(subagente, f"La salida de {subagente} no cumple su formato ({len(fallas)} fallas).",
@@ -181,14 +202,22 @@ def validar_investigador(subagente: str, datos: Any, fuentes_vistas: set[str] | 
                     origenes = _numeros(h["numeros"], f"{aqui}.numeros", fallas)
                     _fuentes(h["fuentes"], f"{aqui}.fuentes", fallas, permitidas=permitidas, vistas=fuentes_vistas)
                     _declarados_con_fuente(origenes, h["fuentes"], aqui, fallas)
-        _lista_textos(datos["no_cubierto"], "no_cubierto", fallas)
+        _no_cubierto(datos["no_cubierto"], fallas, permitidas=permitidas, vistas=fuentes_vistas)
     _lanzar_si_hay(subagente, fallas)
     return datos
 
 
 def fuentes_de(hallazgos: dict) -> set[str]:
-    """Todas las fuentes citadas en las salidas de los investigadores ({investigador: salida})."""
-    return {f for salida in hallazgos.values() for h in salida.get("hallazgos", []) for f in h.get("fuentes", [])}
+    """Todas las fuentes citadas en las salidas de los investigadores ({investigador: salida}): las de los hallazgos y,
+    desde la #79, las de no_cubierto."""
+    return ({f for salida in hallazgos.values() for h in salida.get("hallazgos", []) for f in h.get("fuentes", [])}
+            | {f for salida in hallazgos.values() for f in _ids_no_cubierto(salida)})
+
+
+def fuentes_de_sintesis(sintesis: dict) -> set[str]:
+    """Las fuentes citadas en la salida de síntesis: causas, contradicciones y no_cubierto (#79)."""
+    return ({f for clave in ("causas", "contradicciones") for x in sintesis.get(clave, []) for f in x.get("fuentes", [])}
+            | _ids_no_cubierto(sintesis))
 
 
 def validar_sintesis(datos: Any, fuentes_recibidas: set[str]) -> dict:
@@ -213,7 +242,7 @@ def validar_sintesis(datos: Any, fuentes_recibidas: set[str]) -> dict:
                                  minimo=2 if clave == "contradicciones" else 1)
                     else:
                         _texto(x[campo], f"{aqui}.{campo}", fallas)
-        _lista_textos(datos["no_cubierto"], "no_cubierto", fallas)
+        _no_cubierto(datos["no_cubierto"], fallas, permitidas=None, vistas=fuentes_recibidas)
     _lanzar_si_hay("sintesis", fallas)
     return datos
 

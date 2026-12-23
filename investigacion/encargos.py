@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import date
 
-from .salidas import fuentes_de
+from .salidas import fuentes_de, fuentes_de_sintesis
 from .subagentes import SUBAGENTES
 
 INVESTIGADORES = ("datos", "tickets")
@@ -31,7 +31,10 @@ FORMATO_INVESTIGADOR = {
         "numeros": [_NUMERO, _DECLARADO],
         "fuentes": ["TD-1a2b3c4d (el `fuente_id` del resultado de la herramienta, copiado tal como llega)"],
     }],
-    "no_cubierto": ["Lo que el encargo pide y no pudiste comprobar, con el motivo."],
+    "no_cubierto": [{
+        "texto": "Lo que el encargo pide y no pudiste comprobar, con el motivo.",
+        "fuentes": ["los `fuente_id` de los números medidos que menciones; vacía si no mencionas ninguno"],
+    }],
 }
 FORMATO_SINTESIS = {
     "causas": [{
@@ -44,7 +47,10 @@ FORMATO_SINTESIS = {
         "descripcion": "Qué dice cada fuente y cuál tiene más respaldo, y por qué.",
         "fuentes": ["el fuente_id de un lado", "el fuente_id del otro"],
     }],
-    "no_cubierto": ["Lo que no se cubrió o no se pudo comprobar."],
+    "no_cubierto": [{
+        "texto": "Lo que no se cubrió o no se pudo comprobar.",
+        "fuentes": ["los `fuente_id` de los números que menciones, de los hallazgos; vacía si no hay"],
+    }],
 }
 
 _INSTRUCCION_FORMATO = {
@@ -139,14 +145,13 @@ def _validar(e: Encargo) -> None:
 
 def citadas(subagente: str, hallazgos: dict | None) -> set[str]:
     """Los fuente_id que cita lo que recibe un subagente (#77): síntesis, los de los hallazgos de los investigadores;
-    redacción, los de las causas y contradicciones de la síntesis."""
+    redacción, los de las causas y contradicciones de la síntesis. Desde la #79, también los de no_cubierto."""
     if not hallazgos:
         return set()
     if subagente == "sintesis":
         return fuentes_de(hallazgos)
     if subagente == "redaccion":
-        return {f for clave in ("causas", "contradicciones") for x in hallazgos.get(clave, [])
-                for f in x.get("fuentes", [])}
+        return fuentes_de_sintesis(hallazgos)
     return set()
 
 
