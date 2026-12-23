@@ -165,6 +165,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 75 | 2026-12-23 | 5 | 🧪 | contar_tickets y prácticas para tickets: conteos completos, pero "se multiplicaron" sin base |
 | 76 | 2026-12-23 | 5 | 🧪 | Datos con el mismo encargo, dos veces: lo que se arregló y la causa B que aparece y desaparece |
 | 77 | 2026-12-23 | 5 | 🧪 | Síntesis: A bien sostenida, B perdida aguas arriba; fecha del análisis y solo las fuentes citadas |
+| 78 | 2026-12-23 | 5 | 🧪 | Síntesis otra vez: los dos ajustes funcionan; una salida válida pero falsa y una evidencia presentada como causa |
 
 ---
 
@@ -5633,5 +5634,73 @@ aparecen ventanas solapadas, o si el inicio se reporta con muestras tan chicas.
   programa; para el modelo eran preguntas sin respuesta. Darle solo lo que debe usar.
 - **El entorno también le habla al modelo.** La fecha del sistema no estaba en el encargo y aun así entró en el
   razonamiento. Si un dato del entorno no aplica, el encargo tiene que decir cuál vale.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 78. 🧪 Síntesis otra vez: los dos ajustes funcionan; una salida válida pero falsa y una evidencia presentada como causa
+
+**Contexto:** segunda corrida de síntesis (084421, del usuario), con los ajustes de la #77 y los **mismos hallazgos** que
+la 083445 (datos 080715 y tickets 082840). Válida, **0,0084 USD**, 1 llamada al modelo de 3.
+
+**Los dos ajustes funcionaron:**
+- **Sin inconsistencia de fechas.** El encargo dijo "hoy es 2027-01-20" (leído de `metadatos`) y ningún punto compara con
+  la fecha real del sistema. La 083445 había escrito "la fecha de hoy es 2026-12-23… las cifras de diciembre no pueden
+  estar cerradas".
+- **Sin queja por consultas no citadas.** El encargo trajo 30 fuentes (las citadas), no 41, y desapareció el punto
+  "las consultas TD-d8f00fab… no aparecen con resultados".
+- **Separó las ventanas.** El número sigue siendo 6/27 (es la consulta que hizo datos), pero la descripción ahora dice
+  "1 sobre 11 del 29 al 31 de octubre; 5 sobre 16 del 1 al 5 de noviembre". El detalle de la #77 quedó a la vista. No
+  hubo un ajuste para esto: lo tomó de la afirmación de datos, que ya lo traía.
+
+**Dos problemas nuevos de razonamiento:**
+
+**(a) El lote, "menos probable", con la ventana equivocada.** En la contradicción del informe escribió: "el lote se
+produjo en octubre y se despachó desde noviembre, pero las devoluciones 'defectuoso' ya suben entre el 29 de octubre y
+el 5 de noviembre (6 de 27 líneas). Eso hace menos probable que este lote sea el origen". Usó la ventana **completa**,
+cuando en la misma salida tiene la separación: del 29 al 31 de octubre, **1 de 11** (en línea con el 1,8 % de antes,
+con una muestra mínima); del 1 al 5 de noviembre, **5 de 16**. El salto empieza en noviembre, **justo al despachar el
+lote**: la evidencia apunta a lo contrario de lo que concluye. Y es la conclusión que más importa en el informe: es la
+que dice qué revisar.
+
+- La salida **pasa la validación**: las fuentes existen, la tasa 6/27 = 0,2222 cuadra, la contradicción tiene dos
+  fuentes. **El esquema garantiza la forma, no la verdad.** Una validación en código revisa que los números estén bien
+  copiados y citados, no que la frase que los usa razone bien.
+
+**(b) Una evidencia presentada como causa.** La segunda "causa" es "el aumento de devoluciones es propio del proveedor
+Acústica y no de la logística: su tasa sube igual en todas las transportadoras y regiones". Eso no es una causa: es el
+**descarte** de una explicación alternativa, y es **evidencia de la causa A** (el control que la sostiene). Como causa
+aparte, el informe diría que hay dos causas, y una es "no es la logística". Además lo mezcla con la causa B: la logística
+sí explica algo (B), solo que no el salto de Acústica. En `no_cubierto` repite el "se descarta como causa del salto"
+de datos 080715 (la B perdida de la #76 y la #77, igual que antes: misma entrada, mismo resultado).
+
+Menor: un punto nuevo de `no_cubierto` dice que "diciembre tiene 31 días frente a 30 de noviembre, así que la
+comparación es aproximada". Es la práctica de tickets ("períodos del mismo largo", #75) llevada a tasas, donde no aplica:
+una tasa ya está normalizada por las líneas.
+
+**Clasificación:**
+- Configuración (verificado): fecha del análisis y fuentes citadas, los dos ajustes de la #77.
+- Agente (nuevo): (a) conclusión contraria a sus propios números; (b) un descarte presentado como causa.
+- Agente aguas arriba (repetido): B perdida, heredada de datos 080715.
+
+**Conclusión: no se corrigen con más reglas.** Una regla como "usa la ventana separada" o "una causa no es un descarte"
+arregla esta corrida y no la siguiente, que razonará mal en otro punto. Son errores de juicio en lo que el modelo
+escribe con números correctos, y el código no los ve.
+
+- **5.3, revisión del coordinador:** el coordinador lee la síntesis antes de pasarla a redacción y la confronta con los
+  hallazgos: ¿cada conclusión se sigue de sus números? ¿cada causa es una causa, o es evidencia de otra? Lo que no se
+  sostenga vuelve como pregunta concreta (por ejemplo, "compara 29-31 de octubre con 1-5 de noviembre: ¿el salto
+  coincide con el despacho del lote?").
+- **5.6, evaluación:** medir contra `causas_esperadas.json`, que dice qué se espera: causa A desde el 2026-11-01 (con el
+  lote L-BR-2610 como origen según el proveedor), causa B y la contradicción. "Lote menos probable" y "dos causas, una de
+  ellas no es logística" son fallas medibles contra ese JSON, en varias corridas.
+
+**Lo aprendido:**
+- **Una salida válida puede ser falsa.** La validación en código (#72) atrapa números inventados y fuentes que no
+  existen. No atrapa una conclusión mal sacada de números bien citados. Hace falta otra capa: la revisión del
+  coordinador y la evaluación contra la respuesta correcta.
+- **Arreglar lo que se ve deja a la vista lo siguiente.** Al quitar el ruido de las fechas y de las fuentes de más, los
+  errores que quedan son de razonamiento, los más difíciles y los que más importan.
+- **Mismos hallazgos, otra síntesis.** Con la misma entrada, la 083445 y la 084421 coinciden en A, en la trampa y en la
+  B perdida, pero difieren en el lote y en cuántas causas hay. La variación de la #76 también existe en síntesis.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
