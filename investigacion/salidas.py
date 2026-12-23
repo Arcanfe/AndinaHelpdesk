@@ -78,28 +78,58 @@ def _entero(valor: Any) -> bool:
     return isinstance(valor, int) and not isinstance(valor, bool)
 
 
-def _numeros(valor: Any, donde: str, fallas: list[str]) -> None:
+ORIGENES = ("medido", "declarado")
+# Herramientas que devuelven lo que alguien declara (un informe del proveedor, un ticket del cliente): solo un hallazgo
+# que cite una de ellas puede traer números declarados (#73). Así "declarado" no sirve para saltarse la validación.
+DECLARANTES = ("informes_calidad", "buscar_tickets")
+
+
+def _numeros(valor: Any, donde: str, fallas: list[str]) -> list[str]:
+    """Valida los números y devuelve sus orígenes.
+
+    medido: conteo entero ≥ 0; base entero > 0, obligatoria solo con tasa; la tasa cuadra con conteo/base.
+    declarado (#73): lo que dice una fuente ("0,3 % de falla"), con conteo y base en null si la fuente no los da;
+    no se convierte en conteos. Si trae conteo, base y tasa, también deben cuadrar.
+    """
     if not isinstance(valor, list) or not valor:
         fallas.append(f"{donde}: necesita al menos un número con su conteo")
-        return
+        return []
+    origenes = []
     for i, n in enumerate(valor):
         aqui = f"{donde}[{i}]"
-        if not _claves(n, aqui, ("descripcion", "conteo", "base", "tasa"), fallas):
+        if not _claves(n, aqui, ("descripcion", "origen", "conteo", "base", "tasa"), fallas):
             continue
         _texto(n["descripcion"], f"{aqui}.descripcion", fallas)
-        conteo, base, tasa = n["conteo"], n["base"], n["tasa"]
-        if not _entero(conteo) or conteo < 0:
-            fallas.append(f"{aqui}.conteo: debe ser un entero ≥ 0 (llegó {conteo!r})")
+        origen, conteo, base, tasa = n["origen"], n["conteo"], n["base"], n["tasa"]
+        if origen not in ORIGENES:
+            fallas.append(f"{aqui}.origen: debe ser 'medido' o 'declarado' (llegó {origen!r})")
+            continue
+        origenes.append(origen)
+        if origen == "medido" and (not _entero(conteo) or conteo < 0):
+            fallas.append(f"{aqui}.conteo: un número medido necesita un entero ≥ 0 (llegó {conteo!r})")
+        if origen == "declarado" and conteo is not None and (not _entero(conteo) or conteo < 0):
+            fallas.append(f"{aqui}.conteo: debe ser un entero ≥ 0 o null (llegó {conteo!r})")
         if base is not None and (not _entero(base) or base <= 0):
             fallas.append(f"{aqui}.base: debe ser un entero > 0 o null (llegó {base!r})")
+        if origen == "declarado" and conteo is None and tasa is None:
+            fallas.append(f"{aqui}: un número declarado necesita al menos la tasa o el conteo que declara la fuente")
         if tasa is None:
             continue
         if not isinstance(tasa, (int, float)) or isinstance(tasa, bool):
             fallas.append(f"{aqui}.tasa: debe ser un número o null (llegó {tasa!r})")
-        elif base is None:
-            fallas.append(f"{aqui}: una tasa necesita su base (el denominador)")
+        elif origen == "medido" and base is None:
+            fallas.append(f"{aqui}: una tasa medida necesita su base (el denominador)")
         elif _entero(conteo) and _entero(base) and base > 0 and abs(tasa - conteo / base) > TOLERANCIA_TASA:
             fallas.append(f"{aqui}: la tasa {tasa} no cuadra con {conteo}/{base} = {conteo / base:.4f}")
+    return origenes
+
+
+def _declarados_con_fuente(origenes: list[str], fuentes: Any, donde: str, fallas: list[str]) -> None:
+    if "declarado" not in origenes or not isinstance(fuentes, list):
+        return
+    if not any(isinstance(f, str) and f.split("(", 1)[0] in DECLARANTES for f in fuentes):
+        fallas.append(f"{donde}: un número declarado necesita citar la fuente que lo declara "
+                      f"({' o '.join(DECLARANTES)})")
 
 
 def _fuentes(valor: Any, donde: str, fallas: list[str], *, permitidas: tuple[str, ...] | None,
@@ -132,8 +162,9 @@ def validar_investigador(subagente: str, datos: Any, fuentes_vistas: set[str] | 
                 aqui = f"hallazgos[{i}]"
                 if _claves(h, aqui, ("afirmacion", "numeros", "fuentes"), fallas):
                     _texto(h["afirmacion"], f"{aqui}.afirmacion", fallas)
-                    _numeros(h["numeros"], f"{aqui}.numeros", fallas)
+                    origenes = _numeros(h["numeros"], f"{aqui}.numeros", fallas)
                     _fuentes(h["fuentes"], f"{aqui}.fuentes", fallas, permitidas=permitidas, vistas=fuentes_vistas)
+                    _declarados_con_fuente(origenes, h["fuentes"], aqui, fallas)
         _lista_textos(datos["no_cubierto"], "no_cubierto", fallas)
     _lanzar_si_hay(subagente, fallas)
     return datos
@@ -159,7 +190,8 @@ def validar_sintesis(datos: Any, fuentes_recibidas: set[str]) -> dict:
                     continue
                 for campo in campos:
                     if campo == "numeros":
-                        _numeros(x[campo], f"{aqui}.numeros", fallas)
+                        _declarados_con_fuente(_numeros(x[campo], f"{aqui}.numeros", fallas), x["fuentes"], aqui,
+                                               fallas)
                     elif campo == "fuentes":
                         _fuentes(x[campo], f"{aqui}.fuentes", fallas, permitidas=None, vistas=fuentes_recibidas,
                                  minimo=2 if clave == "contradicciones" else 1)

@@ -49,6 +49,8 @@ _REGLAS_INVESTIGADOR = (
     "Reglas:\n"
     "- Todo número sale de una herramienta, con sus conteos: una tasa va siempre con el conteo y la base de donde sale "
     "(por ejemplo, devoluciones y líneas). No calcules tasas que la herramienta no te dio si puedes pedírselas.\n"
+    "- Un número que declara un texto (un informe, un ticket) se reporta como declarado, tal como lo dice el texto: "
+    "no lo conviertas en conteos que el texto no da.\n"
     "- Cada hallazgo cita sus fuentes: el campo `fuente` del resultado, copiado tal como llega. No inventes fuentes ni "
     "las escribas de memoria.\n"
     "- Compara antes de afirmar: un cambio es un cambio frente a otro período o a otro grupo.\n"
@@ -84,7 +86,7 @@ SUBAGENTES: dict[str, Subagente] = {
                 f"{_SOLO_JSON}"
             ),
             herramientas=_mcp("tasa_devoluciones", "entregas_tarde", "informes_calidad"),
-            max_turnos=20,
+            max_turnos=30,  # 20 hasta la #73: la segunda corrida llegó a 20
         ),
         Subagente(
             nombre="tickets",

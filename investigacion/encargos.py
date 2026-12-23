@@ -14,13 +14,17 @@ from .subagentes import SUBAGENTES
 INVESTIGADORES = ("datos", "tickets")
 RECEPTORES = ("sintesis", "redaccion")  # Reciben hallazgos en vez de investigar
 
-_NUMERO = {"descripcion": "qué se contó (por ejemplo, devoluciones sobre las líneas del grupo)", "conteo": 12,
-           "base": 340, "tasa": 0.0353}
+# origen (#73): "medido" sale de contar con una herramienta (conteo obligatorio; base obligatoria si hay tasa);
+# "declarado" es lo que dice un texto (un informe, un ticket), con conteo y base en null si el texto no los da.
+_NUMERO = {"descripcion": "qué se contó (por ejemplo, devoluciones sobre las líneas del grupo)", "origen": "medido",
+           "conteo": 12, "base": 340, "tasa": 0.0353}
+_DECLARADO = {"descripcion": "lo que declara un texto (por ejemplo, el porcentaje de falla de un informe)",
+              "origen": "declarado", "conteo": None, "base": None, "tasa": 0.004}
 
 FORMATO_INVESTIGADOR = {
     "hallazgos": [{
         "afirmacion": "Qué encontraste, en una frase, con el grupo y el período.",
-        "numeros": [_NUMERO],
+        "numeros": [_NUMERO, _DECLARADO],
         "fuentes": ["la `fuente` del resultado de la herramienta, copiada tal como llega"],
     }],
     "no_cubierto": ["Lo que el encargo pide y no pudiste comprobar, con el motivo."],
@@ -50,8 +54,32 @@ _INSTRUCCION_FORMATO = {
 }
 _FORMATO = {"datos": FORMATO_INVESTIGADOR, "tickets": FORMATO_INVESTIGADOR, "sintesis": FORMATO_SINTESIS}
 
+_REGLA_ORIGEN = (
+    "Un número que declara un texto (un informe, un ticket) va con `origen: \"declarado\"` y, si el texto no da el "
+    "conteo ni la base, con `conteo` y `base` en null: no lo conviertas en conteos. Un número que cuentas con una "
+    "herramienta va con `origen: \"medido\"`, con su conteo y, si das una tasa, su base."
+)
+
 SECCIONES = ("## Pregunta", "## Período", "## En qué fijarte", "## Formato de salida")
 SECCION_HALLAZGOS = "## Hallazgos que recibes"
+SECCION_PRACTICAS = "## Cómo investigar"
+
+# Prácticas generales de cada investigador (#73): van en todo encargo suyo, no dependen de la pregunta. Sin nombrar
+# proveedores, transportadoras ni regiones (lo revisa una prueba).
+PRACTICAS: dict[str, tuple[str, ...]] = {
+    "datos": (
+        "Si un motivo de devolución sube en el total, mídelo también dentro del grupo donde sube (filtra por el grupo "
+        "y el motivo a la vez): en el total de la tienda se diluye.",
+        "Antes de atribuir una causa a un grupo, compáralo con un grupo parecido que no tenga lo que sospechas (por "
+        "ejemplo, la misma categoría de otro proveedor, otra transportadora en la misma región o la misma "
+        "transportadora en otras regiones). Si el parecido también cambia, la causa no es lo que los distingue.",
+        "Busca desde cuándo cambia algo, no solo el promedio: mira por mes y, si el cambio empieza a mitad de un mes, "
+        "acota con `desde` y `hasta` hasta encontrar el inicio. Reporta los números desde ese inicio y los de antes, "
+        "no el promedio de todo el período.",
+        "Antes de poner algo en `no_cubierto` por falta de herramienta, revisa si se puede con lo que tienes "
+        "combinado: filtros de varias dimensiones a la vez, `excluir` y fechas.",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -93,9 +121,12 @@ def armar_encargo(e: Encargo) -> str:
         f"{SECCIONES[1]}\nDel {e.desde} al {e.hasta} (fecha del pedido, ambos incluidos).",
         f"{SECCIONES[2]}\n" + "\n".join(f"- {p.strip()}" for p in e.en_que_fijarse),
     ]
+    if e.subagente in PRACTICAS:
+        partes.append(f"{SECCION_PRACTICAS}\n" + "\n".join(f"- {p}" for p in PRACTICAS[e.subagente]))
     formato = _INSTRUCCION_FORMATO[e.subagente]
     if e.subagente in _FORMATO:
         formato += "\n\n```json\n" + json.dumps(_FORMATO[e.subagente], ensure_ascii=False, indent=2) + "\n```"
+        formato += "\n\n" + _REGLA_ORIGEN
     partes.append(f"{SECCIONES[3]}\n{formato}")
     if e.hallazgos:
         partes.append(f"{SECCION_HALLAZGOS}\n```json\n{json.dumps(e.hallazgos, ensure_ascii=False, indent=2)}\n```")

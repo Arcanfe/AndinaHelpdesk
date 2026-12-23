@@ -186,10 +186,24 @@ def test_un_encargo_incompleto_no_se_arma(cambios, en_error):
         enc.armar_encargo(e)
 
 
+def test_el_encargo_de_datos_trae_las_practicas_y_los_demas_no():
+    """#73: medir el motivo dentro del grupo, comparar con un grupo parecido, buscar desde cuándo, combinar filtros."""
+    texto = enc.armar_encargo(enc.encargo_de_prueba("datos"))
+    assert enc.SECCION_PRACTICAS in texto and all(p in texto for p in enc.PRACTICAS["datos"])
+    for clave in ("dentro del grupo", "grupo parecido", "desde cuándo", "excluir"):
+        assert clave in texto, clave
+    assert enc.SECCION_PRACTICAS not in enc.armar_encargo(enc.encargo_de_prueba("tickets"))
+    assert '"origen"' in texto and "declarado" in texto
+
+
+def test_datos_tiene_30_turnos():
+    assert sub.SUBAGENTES["datos"].max_turnos == 30 == sub.definicion("datos").maxTurns
+
+
 @pytest.mark.parametrize("nombre", list(ESPERADAS))
 def test_los_encargos_de_prueba_no_dan_pistas(nombre):
     e = enc.encargo_de_prueba(nombre)
-    texto = " ".join(e.en_que_fijarse)
+    texto = " ".join(e.en_que_fijarse + enc.PRACTICAS.get(nombre, ()))
     for pista in PISTAS:
         assert pista not in texto, (nombre, pista)
     assert all(p not in e.pregunta for p in PISTAS if p != "diciembre")  # La pregunta es por diciembre
@@ -200,18 +214,20 @@ def test_los_encargos_de_prueba_no_dan_pistas(nombre):
 F_TASA = "tasa_devoluciones(agrupar_por='mes')"
 F_INFORME = "informes_calidad(proveedor='Proveedor X')"
 F_TICKETS = "buscar_tickets(limite=20, texto='retraso')"
-NUM = {"descripcion": "devoluciones sobre líneas", "conteo": 83, "base": 389, "tasa": 0.2134}
+NUM = {"descripcion": "devoluciones sobre líneas", "origen": "medido", "conteo": 83, "base": 389, "tasa": 0.2134}
+DECLARADO = {"descripcion": "falla declarada en el informe", "origen": "declarado", "conteo": None, "base": None,
+             "tasa": 0.003}
 DATOS_OK = {
     "hallazgos": [
-        {"afirmacion": "La tasa del grupo subió desde un mes.", "numeros": [NUM, {"descripcion": "informes",
-                                                                                 "conteo": 2, "base": None,
-                                                                                 "tasa": None}],
+        {"afirmacion": "La tasa del grupo subió desde un mes.", "numeros": [NUM, DECLARADO, {
+            "descripcion": "informes", "origen": "medido", "conteo": 2, "base": None, "tasa": None}],
          "fuentes": [F_TASA, F_INFORME]},
     ],
     "no_cubierto": ["Qué lote recibió cada pedido."],
 }
 TICKETS_OK = {"hallazgos": [{"afirmacion": "Muchos tickets de retraso.", "numeros": [
-    {"descripcion": "tickets", "conteo": 75, "base": None, "tasa": None}], "fuentes": [F_TICKETS]}], "no_cubierto": []}
+    {"descripcion": "tickets", "origen": "medido", "conteo": 75, "base": None, "tasa": None}], "fuentes": [F_TICKETS]}],
+              "no_cubierto": []}
 SINTESIS_OK = {
     "causas": [{"causa": "Un grupo falla.", "periodo": "Desde un mes.", "numeros": [NUM], "fuentes": [F_TASA,
                                                                                                     F_TICKETS]}],
@@ -228,6 +244,28 @@ def test_acepta_salidas_correctas():
     assert validar_sintesis(copy.deepcopy(SINTESIS_OK), fuentes_de(RECIBIDOS)) == SINTESIS_OK
     assert validar_informe("# Informe\n\nTexto con fuente.") == "# Informe\n\nTexto con fuente."
     assert validar_investigador("datos", {"hallazgos": [], "no_cubierto": ["Nada que reportar"]})
+
+
+def test_acepta_numeros_declarados_sin_conteo_ni_base():
+    """#73: lo que declara un informe ("0,3 % de falla") va como declarado, sin inventar conteos."""
+    salida = {"hallazgos": [{"afirmacion": "El informe dice 0,3 %; las devoluciones, 21,3 %.",
+                             "numeros": [DECLARADO, NUM], "fuentes": [F_INFORME, F_TASA]}], "no_cubierto": []}
+    assert validar_investigador("datos", salida, {F_INFORME, F_TASA}) == salida
+    declarado_con_conteo = {**DECLARADO, "descripcion": "muestra del informe", "conteo": 500, "tasa": None}
+    assert validar_investigador("datos", _con(salida, ["hallazgos", 0, "numeros", 0], declarado_con_conteo))
+
+
+def test_un_total_medido_no_necesita_base_si_no_hay_tasa():
+    assert validar_investigador("tickets", copy.deepcopy(TICKETS_OK)) == TICKETS_OK
+
+
+def test_sintesis_con_declarado_tambien_cita_la_fuente_que_declara():
+    sintesis = _con(_con(SINTESIS_OK, ["causas", 0, "numeros"], [NUM, DECLARADO]), ["causas", 0, "fuentes"], [F_TASA])
+    with pytest.raises(ErrorSalidaSubagente, match="no cumple") as info:
+        validar_sintesis(sintesis, fuentes_de(RECIBIDOS))
+    assert any("fuente que lo declara" in f for f in info.value.fallas)
+    ok = _con(sintesis, ["causas", 0, "fuentes"], [F_TASA, F_INFORME])
+    assert validar_sintesis(ok, fuentes_de(RECIBIDOS)) == ok
 
 
 def test_acepta_json_en_un_bloque():
@@ -260,11 +298,21 @@ _BORRAR = object()
     (_con(DATOS_OK, ["hallazgos", 0, "afirmacion"], " "), None, "texto no vacío"),
     (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "conteo"], 83.5), None, "entero"),
     (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "conteo"], "83"), None, "entero"),
-    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "base"], None), None, "necesita su base"),
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "base"], None), None, "una tasa medida necesita su base"),
     (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "tasa"], 0.25), None, "no cuadra"),
     # Primera corrida de datos (#72): "1 de 500" inventado desde un "0,3 %" de un informe; 1/500 = 0,002
-    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0], {"descripcion": "falla declarada", "conteo": 1, "base": 500,
-                                                       "tasa": 0.003}), None, "no cuadra"),
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0], {"descripcion": "falla declarada", "origen": "medido",
+                                                       "conteo": 1, "base": 500, "tasa": 0.003}), None, "no cuadra"),
+    # Segunda corrida (#73): "500 de 500, tasa 0,003": la muestra del informe puesta como conteo
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0], {"descripcion": "muestra declarada", "origen": "medido",
+                                                       "conteo": 500, "base": 500, "tasa": 0.003}), None, "no cuadra"),
+    # origen (#73)
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "origen"], _BORRAR), None, "faltan origen"),
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "origen"], "estimado"), None, "'medido' o 'declarado'"),
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "conteo"], None), None, "un número medido necesita un entero"),
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 1, "tasa"], None), None, "al menos la tasa o el conteo"),
+    (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [F_TASA]), {F_TASA}, "necesita citar la fuente que lo declara"),
+    (_con(DATOS_OK, ["hallazgos", 0, "numeros", 1], {**DECLARADO, "conteo": 1, "base": 500}), None, "no cuadra"),
     (_con(DATOS_OK, ["hallazgos", 0, "numeros", 0, "base"], 0), None, "entero > 0"),
     (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], [F_TICKETS]), None, "no es una fuente de"),
     (_con(DATOS_OK, ["hallazgos", 0, "fuentes"], ["SELECT * FROM pedidos"]), None, "no es una fuente de"),

@@ -160,6 +160,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 70 | 2026-12-23 | 5 | 🏛️ | Servidor MCP de investigación: solo lectura, sin SQL libre y con una fuente para citar |
 | 71 | 2026-12-23 | 5 | 🧪 | "Lo que no pude comprobar": el informe del agente como lista de límites de las herramientas |
 | 72 | 2026-12-23 | 5 | 🏛️ | Cuatro subagentes con su encargo y su salida validada en código; datos y tickets, uno por uno |
+| 73 | 2026-12-23 | 5 | 🧪 | Números declarados, prácticas en el encargo y 30 turnos: cuatro corridas de datos comparadas |
 
 ---
 
@@ -5190,5 +5191,94 @@ turno vuelve a cargar lo leído.
 - **Pendiente para la 5.5 (turnos):** tickets reportó `num_turns` = 17 con `max_turns` = 15 y terminó en `success`, y
   datos, 19 de 20. O el SDK no cuenta los dos igual, o el límite no se aplicó como se esperaba: no lo sé todavía. Hay que
   medirlo antes de confiar en `maxTurns` para cortar un subagente que no termina (fallos de subagentes, 5.5).
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 73. 🧪 Números declarados, prácticas en el encargo y 30 turnos: cuatro corridas de datos comparadas
+
+**Contexto:** después de la #72 hubo dos corridas del subagente de datos: la 1 (06:56, la de la #72) y la 2 (07:17,
+del usuario). Las dos tuvieron el mismo número inválido: un "0,3 % de falla" de un informe de calidad convertido en
+conteos ("1 de 500" en la 1, "500 de 500" en la 2). Ninguna hizo el control (los otros audífonos), y las dos midieron
+la causa B en todo julio-diciembre en vez de desde que cambia. La 2 llegó a 20 turnos, el tope de entonces.
+
+**Cambios:**
+- **Formato: `origen` en cada número** (`investigacion/salidas.py`). `"medido"` sale de contar con una herramienta:
+  `conteo` obligatorio y `base` obligatoria solo si hay `tasa`, que debe cuadrar (decisión del usuario: un total de
+  tickets sin base sigue siendo válido, para no empujar al modelo a inventar bases como "34 de 34"). `"declarado"` es lo
+  que dice un texto, con `conteo` y `base` en null si el texto no los da, y al menos la tasa o el conteo declarados.
+  Para que "declarado" no sirva de escape de la validación, un hallazgo (o una causa de síntesis) con un número
+  declarado debe citar una herramienta que devuelve textos de alguien: `informes_calidad` o `buscar_tickets`. El
+  formato de ejemplo del encargo trae un número de cada tipo y la regla escrita.
+- **Prácticas en el encargo de datos** (`PRACTICAS` en `investigacion/encargos.py`, sección fija "Cómo investigar" en
+  todo encargo de datos, no solo en el de prueba): medir un motivo dentro del grupo donde sube, no solo en el total;
+  comparar con un grupo parecido antes de atribuir una causa; buscar desde cuándo cambia algo, acotando con fechas, y no
+  dar el promedio de todo el período; y antes de poner algo en `no_cubierto` por falta de herramienta, revisar si los
+  filtros combinados, `excluir` y las fechas lo permiten. Generales: sin nombrar proveedores, transportadoras ni
+  regiones (lo revisa la prueba de pistas). El prompt de los investigadores suma una regla: un número declarado no se
+  convierte en conteos.
+- **Datos: `max_turnos` de 20 a 30.**
+- Pruebas nuevas: los dos números inválidos reales como casos, `origen` faltante o inválido, medido sin conteo,
+  declarado sin nada, declarado sin una fuente que lo declare (también en síntesis), declarado con conteos que no
+  cuadran, un total medido sin base, y que el encargo de datos traiga las prácticas (y el de tickets no).
+
+**Cuatro corridas de datos** (1 y 2 antes del cambio; 3 y 4 después):
+
+| | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Llamadas / `num_turns` (tope) | 18 / 19 (20) | 19 / 20 (20) | 28 / 29 (30) | 26 / 27 (30) |
+| Costo | 0,0092 USD | 0,0113 USD | 0,0149 USD | 0,0120 USD |
+| Salida válida (regla actual) | no | no | sí | sí |
+| Números inválidos | "1 de 500 = 0,003" | "500 de 500 = 0,003" | ninguno | ninguno |
+| ¿Control? | no | no | no | a medias |
+| ¿Causa B desde que cambia? | no (jul-dic) | no (jul-dic) | por mes (oct 44 %, nov-dic 85 %) | desde octubre (109/145) |
+| ¿B en devoluciones, dentro del grupo? | no | no | todos los motivos | sí: "llegó tarde" 25/230 |
+| ¿Inicio de A acotado? | por mes | por mes | sí: 20-31 oct 3/40, 1-10 nov 11/29 | sí: 1-7 nov 7/21 |
+| ¿Trampa? | sin Acústica | sin Acústica | sin Acústica | sin A y sin B: dic 62/1.156 = 5,36 %, como el JSON |
+
+**Respuestas a las tres preguntas:**
+- **¿Hizo el control?** Solo la 4, y a medias: comparó con Audio Ficticio Global, el otro proveedor de audífonos (no
+  subió: 6,0-9,7 % por mes), pero con **todos sus productos y todos los motivos**, no con sus audífonos por defectuoso,
+  que es la comparación del JSON (1,7 % → 1,5 %). La 3 no lo hizo, aunque la práctica estaba en el encargo. La 4 sí
+  usó grupos parecidos para la causa B: Ceiba en otras regiones (10,9 %) y otras transportadoras en Sierra Clara (13,0 %).
+- **¿Midió la causa B desde que cambia?** Mejor, pero no del todo. La 3 la mostró por mes (octubre 44 %, noviembre y
+  diciembre 85 %) y la 4 desde octubre (109/145 = 75 %, frente a 106/125 = 84,8 % del JSON desde el 15 de octubre).
+  Ninguna acotó a mitad de octubre, aunque las dos lo hicieron con la causa A (a mitad de mes, con `desde`/`hasta`). La
+  4 además midió "llegó tarde" dentro del grupo (25/230 = 10,9 % de octubre a diciembre; el JSON, 25/197 = 12,7 % desde
+  el 15): es la primera que encuentra la causa B en las devoluciones.
+- **¿Siguen los números inválidos?** No. Las dos corridas nuevas reportaron los informes como declarados (tasa 0,003 o
+  0,004, conteo en null) y pasaron la validación sin fallas.
+
+**Cada error, clasificado:**
+
+| Error | Corridas | Clase | Por qué | Estado |
+|---|---|---|---|---|
+| Un porcentaje declarado convertido en conteos inventados | 1, 2 | **Formato** | El formato no tenía cómo decir "esto lo declara un texto": todo número pedía conteo, y el modelo llenó el hueco | Arreglado (`origen`); 0 en 3 y 4 |
+| Llegar al tope de turnos | 2 | **Configuración** | 20 turnos no alcanzaban para todo lo que pide el encargo | Subido a 30. Pero la 3 usó 29: las prácticas piden más consultas, y el margen sigue chico (ver abajo) |
+| No hacer el control | 1, 2, 3 (4 a medias) | **Agente** | Con la práctica escrita, la 3 lo omitió y la 4 lo hizo con la métrica equivocada | Abierto |
+| Causa B promediada en todo el período | 1, 2 (3 y 4 a medias) | **Agente** (1 y 2, también **encargo**) | Sin la práctica no lo buscaba; con ella acotó A a mitad de mes, pero no B | Mejoró; abierto |
+| "Llegó tarde explica poco", medido en el total | 1, 2, 3 | **Agente** | Midió el motivo en toda la tienda, donde se diluye; la 3 midió el grupo con todos los motivos y concluyó lo mismo | La 4 lo midió bien |
+| Algo en `no_cubierto` que sí se podía con filtros combinados | 2 ("no calculé Ceiba sin Acústica"), 3 (motivos de Ceiba en Sierra Clara) | **Agente** | La práctica 4 no siempre se aplica | Abierto |
+| Frases sin sentido ("abril no aplica", "pasa... a diluirse en el total") | 3 | **Agente** | Redacción de Haiku en afirmaciones largas | Abierto; candidato para el experimento con Sonnet |
+| Un declarado con `base` = tamaño de la muestra y `conteo` en null | 3 | **Formato** | La regla deja la base libre en un declarado: aquí es "de 500 unidades", que no es un denominador medido | Aceptado: no es un número inventado, pero la base significa otra cosa |
+
+No es un error: "`entregas_tarde` no agrupa por proveedor" (3 y 4) es un límite real de la herramienta (mide pedidos,
+y un pedido puede tener productos de varios proveedores), y decirlo en `no_cubierto` es correcto.
+
+**El tope de turnos, otra vez:** con 30, la 3 usó 29 y la 4, 27. Las prácticas hacen que el agente consulte más (de 18
+a 26-28 llamadas) y gaste un 30 % más (de ~0,01 a ~0,013 USD). Subir el tope cada vez que el agente trabaja más no
+escala: la 5.5 (fallos de subagentes) tiene que decidir qué pasa cuando un subagente llega al tope sin salida, y
+todavía falta medir cómo cuenta el SDK los turnos (#72: tickets reportó 17 con un tope de 15).
+
+**Concepto para aprender:**
+- **Un formato que no tiene dónde poner algo obliga a inventarlo.** El modelo no "mintió" por gusto: el formato pedía
+  un conteo para todo número, y un porcentaje de un informe no tiene conteo. Con un lugar para lo declarado, el error
+  desapareció en las dos corridas siguientes. Antes de culpar al agente, revisar si el formato le deja decir la verdad.
+- **Las prácticas generales mejoran, pero no garantizan.** Escribir "compara con un grupo parecido" produjo una
+  comparación en la 4 y ninguna en la 3. Lo que debe cumplirse siempre se revisa en código (como el origen); lo que es
+  juicio se mide en varias corridas, no en una.
+- **Clasificar el error dice dónde arreglarlo:** el formato se arregla en el código y se prueba; la configuración, con
+  un número que se mide; el agente, con el encargo o el modelo, y se mide en series de corridas (como en la #64).
 
 <!-- Apuntes del usuario sobre esta entrada: -->

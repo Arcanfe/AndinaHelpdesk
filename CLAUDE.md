@@ -62,7 +62,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   `allow`. Abre `analitica.db` **en solo lectura**; si falta o tiene el esquema viejo, no arranca (correr
   `python scripts/generar_analitica.py`). `ANDINA_RUTA_ANALITICA` (opcional) cambia la base; la usan las pruebas.
 - Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|redaccion}
-  [--hallazgos CARPETA ...] [--si]`. ⚠️ **Llama a la API y cuesta** (datos ~0,01 USD, tickets ~0,02 USD con Haiku; tope
+  [--hallazgos CARPETA ...] [--si]`. ⚠️ **Llama a la API y cuesta** (datos ~0,013 USD, tickets ~0,02 USD con Haiku; tope
   0,50 USD por corrida): comprueba sin costo que vea exactamente sus herramientas, muestra el encargo y pide
   confirmación (`s`). Guarda encargo, respuesta, salida validada y costo en `registros/investigacion/<fecha-hora>-<subagente>/`
   (fuera de git). Síntesis usa las últimas salidas válidas de datos y tickets; redacción, la última síntesis. No corre con `pytest`.
@@ -140,7 +140,8 @@ mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre
 investigacion/    # Subagentes de investigación (5.2, bitácora #72); el coordinador es de la 5.3
   subagentes.py   # Las 4 definiciones (datos, tickets, sintesis, redaccion), Haiku: definicion() → AgentDefinition;
                   # opciones() para correr uno solo; comprobar_herramientas()
-  encargos.py     # Encargo y armar_encargo(): pregunta, período, en qué fijarse, formato y hallazgos; encargos de prueba
+  encargos.py     # Encargo y armar_encargo(): pregunta, período, en qué fijarse, prácticas (datos, #73), formato y
+                  # hallazgos; encargos de prueba
   salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas)
   probar.py       # python -m investigacion.probar: corre un subagente solo, recoge fuentes y costo del stream. Usa la API
 tests/
@@ -177,6 +178,7 @@ tests/
                            # excluir (diciembre y cada mes sin A ni B = JSON, combinación, validación) y cobertura (#71)
   test_investigacion_subagentes.py # 5.2 sin API: cada subagente con exactamente sus herramientas (síntesis y redacción
                            # ninguna), mínimo privilegio, prompts sin pistas, encargo completo, validación de salidas
+                           # (origen medido/declarado y los números inválidos de las corridas reales, #73)
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -643,11 +645,18 @@ usuario la inicie.
   salida y, para síntesis y redacción, los hallazgos que reciben). Cada prompt dice que el subagente **no sabe nada más
   que lo que trae el encargo**. Los prompts no traen cifras, nombres de las causas ni la regla de la trampa.
 - Subagentes (5.2): la salida se **valida en código** (`investigacion/salidas.py`), porque `output_format` no está
-  documentado para subagentes. Investigadores: `hallazgos` [`afirmacion`, `numeros` (`conteo`, `base`, `tasa`), `fuentes`]
-  y `no_cubierto`; la tasa debe cuadrar con conteo/base (±0,0005) y cada fuente debe ser de una herramienta del subagente
-  y haber salido de verdad en esa corrida. Síntesis: `causas`, `contradicciones` (2 fuentes o más) y `no_cubierto`, con
+  documentado para subagentes. Investigadores: `hallazgos` [`afirmacion`, `numeros` (`origen`, `conteo`, `base`, `tasa`),
+  `fuentes`] y `no_cubierto`; la tasa debe cuadrar con conteo/base (±0,0005) y cada fuente debe ser de una herramienta del
+  subagente y haber salido de verdad en esa corrida. Síntesis: `causas`, `contradicciones` (2 fuentes o más) y `no_cubierto`, con
   fuentes solo de los hallazgos recibidos. Redacción: Markdown con título. Lo inválido da `salida_invalida` con las fallas,
   sin reintento (5.5).
+- Subagentes (#73): cada número lleva **`origen`**. `medido` (contado con una herramienta): `conteo` obligatorio y `base`
+  solo si hay `tasa` (decisión del usuario: un total sin base vale, para no inventar bases). `declarado` (lo que dice un
+  informe o un ticket): `conteo` y `base` pueden ir en null, no se convierte en conteos, y el hallazgo debe citar
+  `informes_calidad` o `buscar_tickets`.
+- Subagentes (#73): todo encargo de **datos** trae la sección fija **"Cómo investigar"** (`PRACTICAS`): medir el motivo
+  dentro del grupo donde sube, comparar con un grupo parecido, buscar desde cuándo cambia y combinar filtros antes de
+  declarar algo no cubierto. Generales, sin nombres. Datos tiene **30 turnos** (antes 20).
 
 ## Pendientes para fases futuras
 
