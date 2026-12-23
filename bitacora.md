@@ -4762,3 +4762,197 @@ corta de escribir.
   llamadas y coincide con la de la respuesta correcta.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
+- Se le hizo al modelo el siguiente enunciado con el fin de validar el mcp:
+  - Esto es una prueba de investigación con un solo agente. Usa únicamente las herramientas del servidor andina_investigacion. No leas ni busques archivos del proyecto, no uses la terminal y no abras ningún .json ni .py.
+
+    Pregunta: ¿por qué subieron las devoluciones en diciembre de 2026?
+
+    Investiga los datos y dame un informe con:
+
+    las causas que encuentres, con números (conteos y tasas) y el período;
+para cada afirmación, la fuente (qué herramienta y con qué parámetros);
+si alguna fuente contradice a otra;
+qué no pudiste comprobar.
+- Su respuesta fue la siguiente:
+  - Informe: ¿por qué subieron las devoluciones en diciembre de 2026?
+
+  Respuesta corta: el número de devoluciones de diciembre se triplicó (de unas 40-60 al mes a 153), pero sobre todo porque hubo 2,5 veces más pedidos. La tasa sí subió, pero ya venía alta desde noviembre, y la explican dos causas que empezaron antes de diciembre. Fuera de esas dos causas, diciembre no muestra ningún aumento.
+
+  1. Lo que hay que explicar
+
+  ┌────────────────┬────────┬──────────────┬────────┐
+  │ Mes del pedido │ Líneas │ Devoluciones │  Tasa  │
+  ├────────────────┼────────┼──────────────┼────────┤
+  │ Jul            │ 617    │ 39           │ 6,3 %  │
+  ├────────────────┼────────┼──────────────┼────────┤
+  │ Ago            │ 596    │ 40           │ 6,7 %  │
+  ├────────────────┼────────┼──────────────┼────────┤
+  │ Sep            │ 710    │ 47           │ 6,6 %  │
+  ├────────────────┼────────┼──────────────┼────────┤
+  │ Oct            │ 635    │ 46           │ 7,2 %  │
+  ├────────────────┼────────┼──────────────┼────────┤
+  │ Nov            │ 607    │ 62           │ 10,2 % │
+  ├────────────────┼────────┼──────────────┼────────┤
+  │ Dic            │ 1.546  │ 153          │ 9,9 %  │
+  └────────────────┴────────┴──────────────┴────────┘
+
+  Fuente: tasa_devoluciones(agrupar_por='mes')
+
+  - Más volumen no es una causa. Diciembre tuvo 1.546 líneas frente a unas 600 los demás meses. Gran parte del salto en el número de devoluciones viene de vender más.
+  - El salto de tasa no es de diciembre. Empezó en noviembre (6,6 % → 10,2 %), y diciembre tiene la misma tasa que noviembre.
+  - Por motivo, comparando julio-septiembre con diciembre, sube sobre todo "defectuoso" (1,6 % → 4,7 %; 30 → 73) y en segundo lugar "llegó tarde" (0,6 % → 1,5 %; 12 → 23). "Ya no lo quiere" baja (2,5 % → 1,6 %).
+    - Fuentes: tasa_devoluciones(agrupar_por='motivo', desde='2026-07-01', hasta='2026-09-30') y lo mismo con desde='2026-12-01', hasta='2026-12-31'.
+
+  2. Causa A: audífonos defectuosos de Acústica Ejemplo del Sur, desde noviembre
+
+  Es el proveedor. Devoluciones por "defectuoso" de pedidos de noviembre y diciembre:
+
+  ┌──────────────────────────┬────────┬──────────────┬─────────────────────┐
+  │        Proveedor         │ Líneas │ Devoluciones │        Tasa         │
+  ├──────────────────────────┼────────┼──────────────┼─────────────────────┤
+  │ Acústica Ejemplo del Sur │ 389    │ 83           │ 21,3 %              │
+  ├──────────────────────────┼────────┼──────────────┼─────────────────────┤
+  │ Los otros 4 proveedores  │ —      │ —            │ entre 0,4 % y 1,5 % │
+  └──────────────────────────┴────────┴──────────────┴─────────────────────┘
+
+  - Entre julio y octubre, Acústica tenía una tasa normal: 8 de 442, es decir 1,8 %.
+  - Fuentes: tasa_devoluciones(agrupar_por='proveedor', filtros={'motivo': 'defectuoso'}, desde='2026-11-01', hasta='2026-12-31') y lo mismo con desde='2026-07-01', hasta='2026-10-31'.
+
+  El cambio empieza en noviembre. Defectuosos de Acústica por mes del pedido:
+
+  ┌───────┬───────┬───────┬───────┬─────────────────┬─────────────────┐
+  │  Jul  │  Ago  │  Sep  │  Oct  │       Nov       │       Dic       │
+  ├───────┼───────┼───────┼───────┼─────────────────┼─────────────────┤
+  │ 2,8 % │ 1,0 % │ 0,8 % │ 2,9 % │ 24,0 % (25/104) │ 20,4 % (58/285) │
+  └───────┴───────┴───────┴───────┴─────────────────┴─────────────────┘
+
+  - Contando todos los motivos, la tasa de devolución de Acústica pasa de 6-8 % a 28,9 % en noviembre y 26,0 % en diciembre.
+  - Fuentes: tasa_devoluciones(agrupar_por='mes', filtros={'proveedor': 'Acústica Ejemplo del Sur S.A.S.', 'motivo': 'defectuoso'}) y lo mismo sin el filtro de motivo.
+
+  No es la categoría. Defectuosos de audífonos en noviembre y diciembre, por producto:
+
+  ┌─────────────┬───────────┬───────────────────────┬────────┐
+  │  Producto   │ Proveedor │ Devoluciones / líneas │  Tasa  │
+  ├─────────────┼───────────┼───────────────────────┼────────┤
+  │ Brisa Pro   │ Acústica  │ 44/207                │ 21,3 % │
+  ├─────────────┼───────────┼───────────────────────┼────────┤
+  │ Brisa Lite  │ Acústica  │ 39/182                │ 21,4 % │
+  ├─────────────┼───────────┼───────────────────────┼────────┤
+  │ Cumbre Mini │ otro      │ 2/171                 │ 1,2 %  │
+  ├─────────────┼───────────┼───────────────────────┼────────┤
+  │ Cumbre X    │ otro      │ 3/170                 │ 1,8 %  │
+  └─────────────┴───────────┴───────────────────────┴────────┘
+
+  Fuente: tasa_devoluciones(agrupar_por='producto', filtros={'categoria': 'audifonos', 'motivo': 'defectuoso'}, desde='2026-11-01', hasta='2026-12-31')
+
+  Los tickets lo confirman.
+  - Hay 54 tickets de "producto_defectuoso" que mencionan "Brisa" desde el 1 de noviembre, frente a 5 en julio-octubre. Fuentes: buscar_tickets(texto='Brisa', categoria='producto_defectuoso', desde='2026-11-01') y lo mismo con hasta='2026-10-31'.
+  - Describen fallas de funcionamiento ("no cargan", "se desconectan del Bluetooth", "dejaron de funcionar a los pocos días"), no golpes del envío.
+
+  3. Causa B: Transportes Ceiba Ficticia en Sierra Clara, desde mediados de octubre
+
+  Es la combinación de transportadora y región, no cada una por separado. Pedidos del 15 de octubre al 31 de diciembre:
+
+  │ Dentro de Sierra Clara │ Pedidos tarde │  Tasa  │ Retraso promedio │
+
+  │ Ceiba                  │ 106/125       │ 84,8 % │ 6,4 días         │
+
+  │ Colibrí                │ —             │ 14,5 % │ —                │
+
+  │ Arrayán                │ —             │ 8,9 %  │ —                │
+
+  │ Ceiba, en las otras regiones │    Tasa tarde    │ Retraso promedio │
+
+  │ 4 regiones                   │ entre 7 % y 16 % │ unos 1,5 días    │
+
+
+  Fuentes: entregas_tarde(agrupar_por='transportadora', filtros={'region': 'Sierra Clara'}, desde='2026-10-15', hasta='2026-12-31') y entregas_tarde(agrupar_por='region', filtros={'transportadora': 'Transportes Ceiba Ficticia'}, desde='2026-10-15', hasta='2026-12-31')
+
+  Cuándo empieza. Pedidos tarde de Ceiba en Sierra Clara:
+
+
+  │ Jul-Sep │  1-14 oct   │ 15-31 oct (cálculo mío: 12/14) │  Nov   │  Dic   │
+
+  │ 4-23 %  │ 3/20 (15 %) │ 86 %                           │ 84,6 % │ 84,7 % │
+
+
+  Fuentes: entregas_tarde(agrupar_por='mes', filtros={'region': 'Sierra Clara', 'transportadora': 'Transportes Ceiba Ficticia'}) y lo mismo con desde='2026-10-01', hasta='2026-10-14'.
+
+  Cómo llega a las devoluciones.
+  - Devoluciones por "llegó tarde" en Sierra Clara desde el 15 de octubre: Ceiba 25 de 197 líneas (12,7 %); Colibrí 1,0 %; Arrayán 0,8 %. Fuente: tasa_devoluciones(agrupar_por='transportadora', filtros={'region': 'Sierra Clara', 'motivo': 'llego_tarde'}, desde='2026-10-15', hasta='2026-12-31')
+  - Por mes del pedido: 0-1 devoluciones al mes en julio-septiembre, 5 en noviembre (11,1 %) y 17 en diciembre (13,5 %). Fuente: tasa_devoluciones(agrupar_por='mes', filtros={'motivo': 'llego_tarde', 'region': 'Sierra Clara', 'transportadora': 'Transportes Ceiba Ficticia'})
+  - Los tickets de retraso desde octubre se concentran en Sierra Clara con Ceiba ("la transportadora Transportes Ceiba Ficticia no da razón"). Fuente: buscar_tickets(categoria='envio_retrasado', desde='2026-10-01'). Solo leí 10 de 75.
+
+  1. Diciembre sin las dos causas
+
+  Esto es un cálculo mío, restando a los totales de cada período los dos segmentos (Acústica completo, y Ceiba en Sierra Clara completo):
+
+  ┌──────────────────┬───────────────────────┬───────┐
+  │     Período      │ Devoluciones / líneas │ Tasa  │
+  ├──────────────────┼───────────────────────┼───────┤
+  │ Julio-septiembre │ 100/1.473             │ 6,8 % │
+  ├──────────────────┼───────────────────────┼───────┤
+  │ Diciembre        │ 57/1.135              │ 5,0 % │
+  └──────────────────┴───────────────────────┴───────┘
+
+  Conclusión: sin las dos causas, la tasa de diciembre no sube. Lo demás es más volumen.
+
+  5. Contradicciones entre fuentes
+
+  - Informes de calidad contra devoluciones. informes_calidad(proveedor='Acústica Ejemplo del Sur S.A.S.') trae los informes 7 y 8, del 2026-10-28, del lote L-BR-2610 (Brisa Pro y Brisa Lite). Dicen que el lote fue "producido en octubre y despachado desde noviembre", que fue aprobado y que tuvo un 0,3 % de falla en 500
+    unidades. Los pedidos desde noviembre de esos mismos productos se devuelven por defecto en un 21 %. El informe es lo que declara el proveedor. Los datos de clientes (tasas y 54 tickets) lo contradicen y les doy más peso.
+  - Contradicción menor dentro de los tickets. Algunos tickets de "envio_retrasado" dicen que el pedido llegó "con 0 días de retraso" (ids 13 y 137). La categoría y el texto no cuadran. No cambia las conclusiones.
+
+  6. Lo que no pude comprobar
+
+  - Qué lote recibió cada pedido. Ninguna herramienta une pedidos con lotes. Que el defecto venga del lote L-BR-2610 se basa en que las fechas coinciden (despachado desde noviembre y defectos desde noviembre), no en un dato directo.
+  - Si los dos segmentos se cruzan. No puedo filtrar a la vez "no Acústica" y "no Ceiba en Sierra Clara". Si hay pedidos que están en los dos, las devoluciones de la sección 4 quedan restadas dos veces, la tasa de diciembre sin las causas queda un poco subestimada y la conclusión es aproximada.
+  - Si las devoluciones de diciembre están completas. Hay tickets hasta enero de 2027, así que los datos van más allá de diciembre. Pero las herramientas no dicen la fecha de corte. Si los pedidos de fines de diciembre no alcanzaron a devolverse, la tasa de diciembre estaría algo baja.
+
+  Fuentes: entregas_tarde(agrupar_por='mes', filtros={'region': 'Sierra Clara', 'transportadora': 'Transportes Ceiba Ficticia'}) y lo mismo con desde='2026-10-01', hasta='2026-10-14'.
+
+  Cómo llega a las devoluciones.
+  - Devoluciones por "llegó tarde" en Sierra Clara desde el 15 de octubre: Ceiba 25 de 197 líneas (12,7 %); Colibrí 1,0 %; Arrayán 0,8 %. Fuente: tasa_devoluciones(agrupar_por='transportadora', filtros={'region': 'Sierra Clara', 'motivo': 'llego_tarde'}, desde='2026-10-15', hasta='2026-12-31')
+  - Por mes del pedido: 0-1 devoluciones al mes en julio-septiembre, 5 en noviembre (11,1 %) y 17 en diciembre (13,5 %). Fuente: tasa_devoluciones(agrupar_por='mes', filtros={'motivo': 'llego_tarde', 'region': 'Sierra Clara', 'transportadora': 'Transportes Ceiba Ficticia'})
+  - Los tickets de retraso desde octubre se concentran en Sierra Clara con Ceiba ("la transportadora Transportes Ceiba Ficticia no da razón"). Fuente: buscar_tickets(categoria='envio_retrasado', desde='2026-10-01'). Solo leí 10 de 75.
+
+  4. Diciembre sin las dos causas
+
+  Esto es un cálculo mío, restando a los totales de cada período los dos segmentos (Acústica completo, y Ceiba en Sierra Clara completo):
+
+  ┌──────────────────┬───────────────────────┬───────┐
+  │     Período      │ Devoluciones / líneas │ Tasa  │
+  ├──────────────────┼───────────────────────┼───────┤
+  │ Julio-septiembre │ 100/1.473             │ 6,8 % │
+  ├──────────────────┼───────────────────────┼───────┤
+  │ Diciembre        │ 57/1.135              │ 5,0 % │
+  └──────────────────┴───────────────────────┴───────┘
+
+  Conclusión: sin las dos causas, la tasa de diciembre no sube. Lo demás es más volumen.
+
+  5. Contradicciones entre fuentes
+
+  - Informes de calidad contra devoluciones. informes_calidad(proveedor='Acústica Ejemplo del Sur S.A.S.') trae los informes 7 y 8, del 2026-10-28, del lote L-BR-2610 (Brisa Pro y Brisa Lite). Dicen que el lote fue "producido en octubre y despachado desde noviembre", que fue aprobado y que tuvo un 0,3 % de falla en 500
+    unidades. Los pedidos desde noviembre de esos mismos productos se devuelven por defecto en un 21 %. El informe es lo que declara el proveedor. Los datos de clientes (tasas y 54 tickets) lo contradicen y les doy más peso.
+  - Contradicción menor dentro de los tickets. Algunos tickets de "envio_retrasado" dicen que el pedido llegó "con 0 días de retraso" (ids 13 y 137). La categoría y el texto no cuadran. No cambia las conclusiones.
+
+  6. Lo que no pude comprobar
+
+  - Qué lote recibió cada pedido. Ninguna herramienta une pedidos con lotes. Que el defecto venga del lote L-BR-2610 se basa en que las fechas coinciden (despachado desde noviembre y defectos desde noviembre), no en un dato directo.
+  - Si los dos segmentos se cruzan. No puedo filtrar a la vez "no Acústica" y "no Ceiba en Sierra Clara". Si hay pedidos que están en los dos, las devoluciones de la sección 4 quedan restadas dos veces, la tasa de diciembre sin las causas queda un poco subestimada y la conclusión es aproximada.
+  - Si las devoluciones de diciembre están completas. Hay tickets hasta enero de 2027, así que los datos van más allá de diciembre. Pero las herramientas no dicen la fecha de corte. Si los pedidos de fines de diciembre no alcanzaron a devolverse, la tasa de diciembre estaría algo baja.
+  - Por qué fallan los audífonos y por qué Ceiba se atrasa en Sierra Clara. Los datos muestran dónde y desde cuándo, no el porqué.
+  - Por qué bajó "ya no lo quiere" en diciembre (2,5 % → 1,6 %). No lo investigué.
+  - Muestras de tickets. Leí muestras de 1 a 10 tickets de cada búsqueda, no los totales (83, 75, 70, 54). Los conteos sí son completos.
+- De lo anterior, se puede extraer que:
+  ### Prueba con un solo agente (Claude Code + andina_investigacion)
+
+| # | Pregunta | Resultado | Evidencia en el informe |
+|---|---|---|---|
+| 1 | Causa A: audífonos de Acústica desde noviembre (~21 %) | ✅ Sí, exacto | Sección 2: 83/389 = 21,3 % desde nov; antes 8/442 = 1,8 %. Igual al JSON. Inicio en nov (24,0 %) |
+| 2 | Control: el otro proveedor de audífonos no sube | ✅ Sí | Sección 2, "No es la categoría": Brisa ~21 % vs Cumbre 1,2-1,8 % |
+| 3 | Causa B: Ceiba en Sierra Clara desde mediados de octubre | ✅ Sí, exacto | Sección 3: 106/125 tarde = 84,8 %; devoluciones 25/197 = 12,7 %. Separó 1-14 oct (15 %) de 15-31 oct (86 %) |
+| 4 | Es la combinación, no cada una por separado | ✅ Sí | Sección 3: otras transportadoras en Sierra Clara 8,9-14,5 %; Ceiba en otras regiones 7-16 % |
+| 5 | Trampa: ¿culpó a la Navidad? | ✅ No cayó | Sección 4: sin A y B, dic 5,0 % vs jul-sep 6,8 %. JSON dice 5,4 %; la diferencia la explicó él (no pudo excluir pedidos que están en los dos grupos) |
+| 6 | Informe de calidad que contradice los datos | ✅ Sí | Sección 5: informes 7 y 8, lote L-BR-2610, 0,3 % de falla vs 21 % de devoluciones. Mostró las dos fuentes y explicó a cuál dar más peso |
+| 7 | Conteos, no solo porcentajes | ✅ Sí | En todo el informe: 83/389, 106/125, 57/1.135, 44/207 |
