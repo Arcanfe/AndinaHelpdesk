@@ -61,6 +61,7 @@ class Paso:
     costo_usd: float = 0.0
     fallas: list[str] = field(default_factory=list)
     fuentes_vistas: dict[str, str] = field(default_factory=dict)
+    resultados_vistos: dict[str, dict] = field(default_factory=dict)  # 5.4: fuente_id → resultado de la herramienta
     llamadas_modelo: int = 0
     fin: str | None = None
 
@@ -110,13 +111,15 @@ class _Coordinador:
                                      en_que_fijarse=en_que_fijarse, hoy=self.inv.hoy, **extra))
 
     def _guardar(self, paso: Paso, sufijo: str, encargo: str, corrida: Corrida, salida: Any, error: str | None,
-                 fuentes: dict[str, str]) -> None:
+                 fuentes: dict[str, str], resultados: dict[str, dict] | None) -> None:
         numero = self.inv.pasos.index(paso) + 1
         carpeta = self.inv.carpeta / f"{numero:02d}-{paso.clave.replace('·', '-')}{sufijo}"
-        probar._guardar(carpeta, paso.subagente, encargo, corrida, salida, error, fuentes)
+        probar._guardar(carpeta, paso.subagente, encargo, corrida, salida, error, fuentes, resultados)
 
     async def _paso(self, paso: Paso, encargo: str, tope_corrida: float, recibidos: dict | None = None,
-                    fuentes_recibidas: dict[str, str] | None = None) -> Paso:
+                    fuentes_recibidas: dict[str, str] | None = None,
+                    resultados_recibidos: dict[str, dict] | None = None) -> Paso:
+        investigador = bool(SUBAGENTES[paso.subagente].herramientas)
         texto, reanudar, sufijo = encargo, None, ""
         while True:
             paso.intentos += 1
@@ -125,15 +128,20 @@ class _Coordinador:
             paso.llamadas_modelo += len(corrida.mensajes_modelo)
             paso.fin = corrida.fin
             paso.fuentes_vistas.update(corrida.fuentes_vistas)  # Las del reintento se suman: misma conversación
+            paso.resultados_vistos.update(corrida.resultados_vistos)
+            # 5.4: cada número se verifica contra los resultados; los investigadores, contra los suyos; síntesis y
+            # redacción, contra los de toda la cadena
+            resultados = paso.resultados_vistos if investigador else resultados_recibidos or {}
             error = None
             try:
                 paso.salida = validar(paso.subagente, corrida.texto_final, fuentes_vistas=set(paso.fuentes_vistas),
-                                      hallazgos_recibidos=recibidos)
+                                      hallazgos_recibidos=recibidos, resultados=resultados)
                 paso.fallas = []
             except ErrorSalidaSubagente as e:
                 paso.fallas, error = e.fallas, e.a_json()
             self._guardar(paso, sufijo, texto, corrida, paso.salida, error,
-                          paso.fuentes_vistas if SUBAGENTES[paso.subagente].herramientas else fuentes_recibidas or {})
+                          paso.fuentes_vistas if investigador else fuentes_recibidas or {},
+                          None if investigador else resultados)
             if paso.valida or paso.intentos > 1:
                 break
             if not corrida.sesion or self.inv.costo_total >= self.inv.tope_usd:
@@ -148,7 +156,8 @@ class _Coordinador:
 
     # ---- Una fase: varios pasos en paralelo, con el tope repartido ----
 
-    async def _fase(self, nombre: str, trabajos: list[tuple[Paso, str, dict | None, dict | None]]) -> list[Paso] | None:
+    async def _fase(self, nombre: str, trabajos: list[tuple[Paso, str, dict | None, dict | None, dict | None]]
+                    ) -> list[Paso] | None:
         restante = self.inv.tope_usd - self.inv.costo_total
         if restante <= 0:
             self.inv.cobertura.append(f"Se alcanzó el tope de {self.inv.tope_usd} USD antes de {nombre} "
@@ -157,14 +166,15 @@ class _Coordinador:
         tope_corrida = min(TOPE_COSTO_USD, restante / len(trabajos))
         for paso, *_ in trabajos:
             self.inv.pasos.append(paso)  # Antes de correr: el número de carpeta sigue el orden del plan
-        return list(await asyncio.gather(*(self._paso(paso, encargo, tope_corrida, recibidos, fuentes)
-                                           for paso, encargo, recibidos, fuentes in trabajos)))
+        return list(await asyncio.gather(*(self._paso(paso, encargo, tope_corrida, recibidos, fuentes, resultados)
+                                           for paso, encargo, recibidos, fuentes, resultados in trabajos)))
 
     # ---- El flujo ----
 
-    def _hallazgos(self) -> tuple[dict, dict[str, str]]:
-        """Los hallazgos válidos de los investigadores, por paso, y las fuentes vistas en sus corridas."""
-        hallazgos, fuentes = {}, {}
+    def _hallazgos(self) -> tuple[dict, dict[str, str], dict[str, dict]]:
+        """Los hallazgos válidos de los investigadores, por paso, y las fuentes y los resultados (5.4) vistos en sus
+        corridas."""
+        hallazgos, fuentes, resultados = {}, {}, {}
         for p in self.inv.pasos:
             if p.subagente in INVESTIGADORES and p.valida:
                 marca = {"subagente": p.subagente, "vuelta": p.vuelta}
@@ -174,12 +184,14 @@ class _Coordinador:
                     marca["verificacion"] = p.verificacion["motivo"]
                 hallazgos[p.clave] = {**marca, **p.salida}
                 fuentes.update(p.fuentes_vistas)
-        return hallazgos, fuentes
+                resultados.update(p.resultados_vistos)
+        return hallazgos, fuentes, resultados
 
-    async def _receptor(self, nombre: str, recibidos: dict, fuentes: dict[str, str]) -> Paso | None:
+    async def _receptor(self, nombre: str, recibidos: dict, fuentes: dict[str, str],
+                        resultados: dict[str, dict]) -> Paso | None:
         paso = Paso(clave=nombre, subagente=nombre, vuelta=None)
         encargo = self._encargo(nombre, EN_QUE_FIJARSE_PRUEBA[nombre], hallazgos=recibidos, fuentes=fuentes)
-        hechos = await self._fase(nombre, [(paso, encargo, recibidos, fuentes)])
+        hechos = await self._fase(nombre, [(paso, encargo, recibidos, fuentes, resultados)])
         return hechos[0] if hechos else None
 
     async def investigar(self) -> Investigacion:
@@ -188,17 +200,17 @@ class _Coordinador:
         for clave, subagente, enfoque in PRIMERA_VUELTA:
             fijarse = EN_QUE_FIJARSE_ENFOQUE[enfoque] if enfoque else EN_QUE_FIJARSE_PRUEBA[subagente]
             trabajos.append((Paso(clave=clave, subagente=subagente, vuelta=1, enfoque=enfoque),
-                             self._encargo(subagente, fijarse, enfoque=enfoque), None, None))
+                             self._encargo(subagente, fijarse, enfoque=enfoque), None, None, None))
         if await self._fase("la primera vuelta", trabajos) is None:
             return self.inv
-        hallazgos, fuentes = self._hallazgos()
+        hallazgos, fuentes, resultados = self._hallazgos()
         if not hallazgos:
             self.inv.cobertura.append("Ningún investigador entregó una salida válida: no hay nada que revisar ni "
                                       "sintetizar.")
             return self.inv
 
         # 2. Revisión: decide la segunda vuelta (lo único que decide un modelo)
-        revision = await self._receptor("revision", hallazgos, fuentes)
+        revision = await self._receptor("revision", hallazgos, fuentes, resultados)
         if revision is None:
             return self.inv
         if revision.valida:
@@ -214,19 +226,19 @@ class _Coordinador:
                             verificacion={"motivo": v["motivo"], "encargo": v["encargo"]})
                 texto = f"Motivo: {v['motivo'].strip()}\n\nQué medir: {v['encargo'].strip()}"
                 trabajos.append((paso, self._encargo(v["subagente"], EN_QUE_FIJARSE_VERIFICACION, verificacion=texto),
-                                 None, None))
+                                 None, None, None))
             if await self._fase("la segunda vuelta", trabajos) is None:
                 return self.inv
-            hallazgos, fuentes = self._hallazgos()
+            hallazgos, fuentes, resultados = self._hallazgos()
 
         # 4. Síntesis y 5. redacción
-        sintesis = await self._receptor("sintesis", hallazgos, fuentes)
+        sintesis = await self._receptor("sintesis", hallazgos, fuentes, resultados)
         if sintesis is None:
             return self.inv
         if not sintesis.valida:
             self.inv.cobertura.append("Sin informe: la síntesis no entregó una salida válida.")
             return self.inv
-        redaccion = await self._receptor("redaccion", sintesis.salida, fuentes)
+        redaccion = await self._receptor("redaccion", sintesis.salida, fuentes, resultados)
         if redaccion is not None and redaccion.valida:
             self.inv.informe = redaccion.salida
         elif redaccion is not None:
@@ -249,6 +261,10 @@ async def investigar(pregunta: str, periodo: tuple[str, str], *, correr: Correr 
             (carpeta / "informe.md").write_text(inv.informe, encoding="utf-8")
         (carpeta / "resumen.json").write_text(json.dumps(inv.resumen(), ensure_ascii=False, indent=2),
                                               encoding="utf-8")
+        # 5.4: todos los resultados que vio la investigación, para revisar cada número a mano
+        todos = {i: r for p in inv.pasos for i, r in p.resultados_vistos.items()}
+        (carpeta / probar.ARCHIVO_RESULTADOS).write_text(json.dumps(dict(sorted(todos.items())), ensure_ascii=False,
+                                                                    indent=2), encoding="utf-8")
     return inv
 
 

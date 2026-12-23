@@ -28,6 +28,14 @@ F_VERIFICACION = fuente_id("tasa_devoluciones(agrupar_por='mes', filtros={'motiv
 NUM = {"descripcion": "devoluciones sobre líneas", "origen": "medido", "conteo": 12, "base": 340, "tasa": 0.0353}
 
 
+def resultado_de(fid: str, conteo: int = NUM["conteo"], base: int = NUM["base"]) -> dict:
+    """Un resultado con la forma real de la herramienta del prefijo, cuyo total es (conteo, base) (5.4)."""
+    total = {"TD": {"lineas": base, "devoluciones": conteo}, "ET": {"pedidos": base, "pedidos_tarde": conteo},
+             "CT": {"tickets": base}}[fid[:2]]
+    grupos = [{"grupo": "un grupo", "tickets": conteo}] if fid[:2] == "CT" else []
+    return {"fuente_id": fid, "fuente": "consulta", "grupos": grupos, "total": total}
+
+
 def _investigador(fuente: str, afirmacion: str = "Algo cambió en un grupo.") -> dict:
     return {"hallazgos": [{"afirmacion": afirmacion, "numeros": [NUM], "fuentes": [fuente]}], "no_cubierto": []}
 
@@ -73,6 +81,7 @@ class Falso:
             respuesta, vistas = self._por_defecto(nombre, texto)
         self.por_paso[nombre] += 1
         return Corrida(texto_final=respuesta, fuentes_vistas=vistas, costo_usd=self.costo, fin="success",
+                       resultados_vistos={fid: resultado_de(fid) for fid in vistas},
                        sesion=f"sesion-{nombre}-{self.por_paso[nombre]}", mensajes_modelo=["m1"])
 
     def de(self, nombre: str) -> list[dict]:
@@ -149,6 +158,35 @@ def test_reintento_en_la_misma_conversacion_con_las_fallas(tmp_path):
     assert paso.valida and paso.intentos == 2 and paso.costo_usd == pytest.approx(0.02)
     assert (tmp_path / "03-tickets" / "resumen.json").exists() and (tmp_path / "03-tickets-reintento").exists()
     assert inv.cobertura == []
+
+
+# ---- Números contra sus fuentes (5.4, bitácora #83) ----
+
+def test_suma_a_mano_se_reintenta_con_el_mensaje_y_queda_valida(tmp_path):
+    """168/2558 no está en el resultado citado (su total es 12/340): falla, el reintento lo dice y la corrección pasa."""
+    sumado = {**NUM, "conteo": 168, "base": 2558, "tasa": 0.0657}
+    mala = (json.dumps({"hallazgos": [{"afirmacion": "Sube.", "numeros": [sumado], "fuentes": [F_DATOS]}],
+                        "no_cubierto": []}), {F_DATOS: "consulta"})
+    falso = Falso(respuestas={"datos": [mala]})
+    inv = _investigar(falso, tmp_path)
+    reintento = next(l for l in falso.de("datos") if l["reanudar"] == "sesion-datos-1")
+    assert "168/2558" in reintento["texto"] and "consulta ese rango y usa su total" in reintento["texto"]
+    paso = next(p for p in inv.pasos if p.clave == "datos·que_cambio")
+    assert paso.valida and paso.intentos == 2 and inv.cobertura == []
+    assert F_DATOS in json.loads((tmp_path / "resultados.json").read_text(encoding="utf-8"))
+
+
+def test_sintesis_y_redaccion_se_verifican_contra_los_resultados_de_la_cadena(tmp_path):
+    sin_respaldo = {"causas": [{**SINTESIS["causas"][0], "numeros": [{**NUM, "conteo": 99, "tasa": 0.2912}]}],
+                    "contradicciones": [], "no_cubierto": []}
+    sin_par = (f"# Informe\n\n- Sube: 13 de 340 líneas [{F_DATOS}].", {})  # Ninguna fuente trae 13/340
+    falso = Falso(respuestas={"sintesis": [(json.dumps(sin_respaldo), {})], "redaccion": [sin_par]})
+    inv = _investigar(falso, tmp_path)
+    assert "99/340" in falso.de("sintesis")[1]["texto"]
+    assert "13 de 340" in falso.de("redaccion")[1]["texto"] and inv.informe == INFORME
+    # Los receptores guardan los resultados de la cadena que recibieron
+    guardados = json.loads((tmp_path / "06-sintesis" / "resultados.json").read_text(encoding="utf-8"))
+    assert {F_DATOS, F_ENTREGAS, F_TICKETS} <= set(guardados)
 
 
 def test_si_vuelve_a_fallar_sigue_sin_ella_y_lo_anota(tmp_path):

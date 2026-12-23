@@ -5,6 +5,8 @@ recibe el coordinador es el texto final del subagente. Por eso se valida aquí, 
 tipos, que cada tasa cuadre con su conteo y su base, y que cada fuente sea de una herramienta del subagente y la haya
 devuelto de verdad en esa corrida. Desde la #74 se cita el `fuente_id` (TD-1a2b3c4d), no la fuente completa. Si falla, ErrorSalidaSubagente con todas las fallas, en JSON estructurado.
 Desde la #79, cada elemento de `no_cubierto` es {"texto", "fuentes"}: un número que se menciona ahí también se cita.
+Desde la 5.4 (#83), con los resultados de las herramientas, cada número medido debe estar TAL CUAL en el resultado de
+una de sus fuentes (como un grupo o como el total): en investigadores, síntesis y los pares "X de Y" del informe.
 """
 
 import json
@@ -284,14 +286,199 @@ def validar_informe(texto: Any) -> str:
     return texto.strip()
 
 
+# ---- Números contra sus fuentes (5.4, bitácora #83) ----
+
+_QUE_HACER = ("Si es la suma de varias filas, consulta ese rango y usa su total; si sale de otra consulta, cita esa. "
+              "Lo que cuentes leyendo textos va como declarado.")
+
+
+def pares_de(resultado: dict) -> tuple[set[tuple[int, int]], set[int]]:
+    """Lo que un resultado respalda: pares (conteo, base) y conteos sueltos (para base null), de sus grupos y su total.
+
+    tasa_devoluciones: (devoluciones, lineas); entregas_tarde: (pedidos_tarde, pedidos); contar_tickets: (tickets, total
+    de la consulta); buscar_tickets: total y devueltos (lo leído en los textos es declarado); informes_calidad: total.
+    """
+    pares: set[tuple[int, int]] = set()
+    conteos: set[int] = set()
+    prefijo = str(resultado.get("fuente_id", ""))[:2]
+    filas = [f for f in resultado.get("grupos", []) if isinstance(f, dict)]
+    total = resultado.get("total")
+    if isinstance(total, dict):
+        filas.append(total)
+    campos = {"TD": ("devoluciones", "lineas"), "ET": ("pedidos_tarde", "pedidos")}.get(prefijo)
+    if campos:
+        for f in filas:
+            conteo, base = f.get(campos[0]), f.get(campos[1])
+            if _entero(conteo) and _entero(base):
+                pares.add((conteo, base))
+                conteos |= {conteo, base}
+    elif prefijo == "CT":
+        total_tickets = total.get("tickets") if isinstance(total, dict) else None
+        for f in filas:
+            if _entero(f.get("tickets")):
+                conteos.add(f["tickets"])
+                if _entero(total_tickets):
+                    pares.add((f["tickets"], total_tickets))
+    elif prefijo == "BT":
+        devueltos = resultado.get("devueltos")
+        conteos |= {n for n in (total, devueltos) if _entero(n)}
+        if _entero(total):
+            pares |= {(n, total) for n in (total, devueltos) if _entero(n)}
+    elif prefijo == "IC" and _entero(total):
+        conteos.add(total)
+    return pares, conteos
+
+
+def _respaldado(conteo: int, base: int | None, fuentes: list[str], resultados: dict[str, dict]) -> bool:
+    for f in fuentes:
+        if f in resultados:
+            pares, conteos = pares_de(resultados[f])
+            if ((conteo, base) in pares) if base is not None else (conteo in conteos):
+                return True
+    return False
+
+
+def _par(conteo: Any, base: Any) -> str:
+    return f"{conteo}/{base}" if base is not None else f"{conteo} (sin base)"
+
+
+def _medidos(numeros: Any):
+    """Los números medidos con conteo entero (los demás ya los rechaza la validación de formato)."""
+    for j, n in enumerate(numeros if isinstance(numeros, list) else []):
+        if (isinstance(n, dict) and n.get("origen") == "medido" and _entero(n.get("conteo"))
+                and (n.get("base") is None or _entero(n.get("base")))):
+            yield j, n
+
+
+def _lista_fuentes(x: dict) -> list[str]:
+    return [f for f in x.get("fuentes", []) if isinstance(f, str)] if isinstance(x.get("fuentes"), list) else []
+
+
+def verificar_numeros_investigador(salida: Any, resultados: dict[str, dict]) -> list[str]:
+    """Cada número medido de un hallazgo debe estar, tal cual, en el resultado de una de las fuentes de ese hallazgo."""
+    fallas = []
+    for i, h in enumerate(salida.get("hallazgos", []) if isinstance(salida, dict) else []):
+        if not isinstance(h, dict):
+            continue
+        fuentes = _lista_fuentes(h)
+        for j, n in _medidos(h.get("numeros")):
+            if not _respaldado(n["conteo"], n["base"], fuentes, resultados):
+                fallas.append(f"hallazgos[{i}].numeros[{j}] ({n.get('descripcion')!r}: {_par(n['conteo'], n['base'])}):"
+                              f" no aparece como grupo ni como total en {', '.join(fuentes) or 'ninguna fuente'}. "
+                              + _QUE_HACER)
+    return fallas
+
+
+def _pares_recibidos(hallazgos: dict) -> set[tuple[int, int | None]]:
+    return {(n["conteo"], n["base"]) for salida in hallazgos.values() if isinstance(salida, dict)
+            for h in salida.get("hallazgos", []) if isinstance(h, dict) for _, n in _medidos(h.get("numeros"))}
+
+
+def verificar_numeros_sintesis(salida: Any, hallazgos: dict, resultados: dict[str, dict]) -> list[str]:
+    """Cada número medido de una causa: igual a uno de los hallazgos recibidos, o en los resultados de sus fuentes."""
+    fallas, recibidos = [], _pares_recibidos(hallazgos)
+    for i, c in enumerate(salida.get("causas", []) if isinstance(salida, dict) else []):
+        if not isinstance(c, dict):
+            continue
+        fuentes = _lista_fuentes(c)
+        for j, n in _medidos(c.get("numeros")):
+            if (n["conteo"], n["base"]) in recibidos or _respaldado(n["conteo"], n["base"], fuentes, resultados):
+                continue
+            fallas.append(f"causas[{i}].numeros[{j}] ({n.get('descripcion')!r}: {_par(n['conteo'], n['base'])}): no "
+                          f"coincide con ningún número de los hallazgos ni aparece en los resultados de "
+                          f"{', '.join(fuentes) or 'ninguna fuente'}. Copia el número tal como viene en los hallazgos.")
+    return fallas
+
+
+_NUMERO = r"(\d{1,3}(?:\.\d{3})+|\d+)"
+_PAR_TEXTO = re.compile(rf"(?<![\d.,]){_NUMERO}\s+(?:de|sobre)\s+{_NUMERO}(?!\d|[.,]\d)")
+_IDS = re.compile(r"\[([^\]]*)\]")
+_ID = re.compile(r"[A-Z]{2}-[0-9a-f]{8}")
+_VINETA = re.compile(r"^\s*(?:[-*+]|\d+\.)\s|^\s*\|")
+_TITULO_FUENTES = re.compile(r"^#{1,6}\s*Fuentes", re.IGNORECASE)
+_IDS_AL_INICIO = re.compile(r"^((?:\[[^\]]*\]\s*)+)")
+# Fin de oración: punto, ! o ? seguido de espacio y mayúscula (no corta en 1.546 ni en 24,0 %)
+_FIN_ORACION = re.compile(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡*\[])")
+
+
+def _unidades(texto: str) -> list[str]:
+    """Viñetas y filas de tabla enteras; párrafos partidos en oraciones. Sin la sección final de fuentes."""
+    unidades: list[str] = []
+    parrafo: list[str] = []
+
+    def cerrar() -> None:
+        primera = True
+        for oracion in _FIN_ORACION.split(" ".join(parrafo)):
+            # Unos [ID] que quedaron al inicio de una oración ("… líneas. [TD-x]") son de la anterior
+            if not primera and (m := _IDS_AL_INICIO.match(oracion)):
+                unidades[-1] += " " + m.group(1).strip()
+                oracion = oracion[m.end():]
+            if oracion.strip():
+                unidades.append(oracion)
+            primera = False
+        parrafo.clear()
+
+    for linea in texto.splitlines():
+        if _TITULO_FUENTES.match(linea.strip()):
+            break
+        if not linea.strip() or linea.lstrip().startswith("#"):
+            cerrar()
+        elif _VINETA.match(linea):
+            cerrar()
+            unidades.append(linea.strip())
+        else:
+            parrafo.append(linea.strip())
+    cerrar()
+    return unidades
+
+
+def _entero_texto(n: str) -> int:
+    return int(n.replace(".", ""))
+
+
+def verificar_pares_informe(texto: str, resultados: dict[str, dict]) -> list[str]:
+    """Cada "X de Y" o "X sobre Y" del informe debe estar en los resultados de los [ID] de su oración o viñeta."""
+    fallas = []
+    for unidad in _unidades(texto):
+        pares = list(_PAR_TEXTO.finditer(unidad))
+        if not pares:
+            continue
+        ids = [i for grupo in _IDS.findall(unidad) for i in _ID.findall(grupo)]
+        corto = unidad[:90] + ("…" if len(unidad) > 90 else "")
+        for m in pares:
+            conteo, base = _entero_texto(m.group(1)), _entero_texto(m.group(2))
+            if not ids:
+                fallas.append(f"«{m.group(0)}» en «{corto}»: no tiene un [fuente_id] en la misma oración o viñeta. "
+                              "Pon junto al número el [fuente_id] que lo trae.")
+            elif not _respaldado(conteo, base, ids, resultados):
+                fallas.append(f"«{m.group(0)}» en «{corto}»: no aparece en los resultados de "
+                              f"{', '.join(f'[{i}]' for i in ids)}. Usa el número tal como lo trae la fuente, o cita la "
+                              "fuente que lo tiene.")
+    return fallas
+
+
 def validar(subagente: str, texto: str, *, fuentes_vistas: set[str] | None = None,
-            hallazgos_recibidos: dict | None = None) -> Any:
-    """Punto único: valida la respuesta final de cualquier subagente según su tipo."""
+            hallazgos_recibidos: dict | None = None, resultados: dict[str, dict] | None = None) -> Any:
+    """Punto único: valida la respuesta final de cualquier subagente según su tipo. Con `resultados` (5.4), además
+    verifica los números contra sus fuentes; esas fallas van en el mismo error, así que el reintento las corrige."""
     if subagente == "redaccion":
-        return validar_informe(texto)
+        informe = validar_informe(texto)
+        if resultados is not None:
+            _lanzar_si_hay("redaccion", verificar_pares_informe(informe, resultados))
+        return informe
     datos = extraer_json(subagente, texto)
-    if subagente == "sintesis":
-        return validar_sintesis(datos, fuentes_de(hallazgos_recibidos or {}))
     if subagente == "revision":
         return validar_revision(datos)
-    return validar_investigador(subagente, datos, fuentes_vistas)
+    fallas: list[str] = []
+    try:
+        if subagente == "sintesis":
+            validar_sintesis(datos, fuentes_de(hallazgos_recibidos or {}))
+        else:
+            validar_investigador(subagente, datos, fuentes_vistas)
+    except ErrorSalidaSubagente as e:
+        fallas = list(e.fallas)
+    if resultados is not None:
+        fallas += (verificar_numeros_sintesis(datos, hallazgos_recibidos or {}, resultados) if subagente == "sintesis"
+                   else verificar_numeros_investigador(datos, resultados))
+    _lanzar_si_hay(subagente, fallas)
+    return datos

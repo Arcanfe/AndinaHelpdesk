@@ -138,6 +138,8 @@ PRACTICAS: dict[str, tuple[str, ...]] = {
         "no el promedio de todo el período.",
         "Antes de poner algo en `no_cubierto` por falta de herramienta, revisa si se puede con lo que tienes "
         "combinado: filtros de varias dimensiones a la vez, `excluir` y fechas.",
+        # 5.4 (#83): sumas a mano mal hechas en las corridas reales (#80)
+        "No sumes filas a mano: si necesitas el total de un rango, consulta ese rango y usa `total`.",
     ),
     # #75: tickets concluía "sube" con conteos de períodos de distinto largo y sin volumen de pedidos
     "tickets": (
@@ -148,6 +150,9 @@ PRACTICAS: dict[str, tuple[str, ...]] = {
         "Compara períodos del mismo largo (un mes con un mes); si no son del mismo largo, dilo explícitamente.",
         "Un nivel bajo y constante de quejas es lo normal: el inicio de un problema es cuando el conteo se separa de "
         "ese nivel, no la primera queja que aparece.",
+        # 5.4 (#83, decisión del usuario)
+        "Lo que cuentes leyendo los textos de buscar_tickets va como `declarado`; los conteos `medido` salen de "
+        "contar_tickets (o del `total` de una búsqueda).",
     ),
 }
 

@@ -50,6 +50,9 @@ _REGLAS_INVESTIGADOR = (
     "Reglas:\n"
     "- Todo número sale de una herramienta, con sus conteos: una tasa va siempre con el conteo y la base de donde sale "
     "(por ejemplo, devoluciones y líneas). No calcules tasas que la herramienta no te dio si puedes pedírselas.\n"
+    # 5.4 (#83): el código comprueba cada número medido contra el resultado de sus fuentes
+    "- Cada número medido aparece tal cual en el resultado de una de las fuentes que cita el hallazgo, como un grupo o "
+    "como el total: no sumes filas a mano ni lo recalcules. Si necesitas otro número, haz la consulta que lo da.\n"
     "- Un número que declara un texto (un informe, un ticket) se reporta como declarado, tal como lo dice el texto: "
     "no lo conviertas en conteos que el texto no da.\n"
     "- Cada hallazgo cita sus fuentes con el campo `fuente_id` del resultado (un código corto), copiado tal como "
@@ -104,7 +107,11 @@ SUBAGENTES: dict[str, Subagente] = {
                 f"{_CONTEXTO}\n\n{_REGLAS_INVESTIGADOR}\n"
                 "- Los conteos salen de contar_tickets, no de contar lo que leíste: buscar_tickets devuelve una parte "
                 "(si `total` es mayor que `devueltos`) y el texto no siempre nombra la región o la transportadora.\n"
-                "- Lo que leíste con buscar_tickets es una muestra: no lo generalices a todos sin decirlo.\n\n"
+                "- Lo que leíste con buscar_tickets es una muestra: no lo generalices a todos sin decirlo.\n"
+                # 5.4 (#83, decisión del usuario): de buscar_tickets solo se verifican `total` y `devueltos`
+                "- Lo que cuentes leyendo los textos de buscar_tickets (cuántos mencionan algo) va con origen "
+                "`declarado`; como `medido` solo van los conteos de contar_tickets y el `total` o `devueltos` de "
+                "buscar_tickets.\n\n"
                 f"{_SOLO_JSON}"
             ),
             herramientas=_mcp("contar_tickets", "buscar_tickets"),  # contar_tickets desde la #75
@@ -125,6 +132,8 @@ SUBAGENTES: dict[str, Subagente] = {
                 "distintos apuntan a lo mismo, júntalos en una causa con las fuentes de ambos.\n"
                 "- No agregues números ni fuentes que no estén en los hallazgos; cita los `fuente_id` tal como "
                 "llegan.\n"
+                "- Copia cada número medido tal como viene en los hallazgos, con su conteo y su base: no sumes ni "
+                "recalcules (el código lo comprueba contra los resultados de las fuentes).\n"
                 "- Señala las contradicciones: cuando una fuente dice lo contrario de otra, nombra las dos y di cuál "
                 "tiene más respaldo y por qué.\n"
                 "- En `no_cubierto` junta lo que los investigadores no cubrieron y lo que la pregunta pide y nadie "
@@ -180,6 +189,9 @@ SUBAGENTES: dict[str, Subagente] = {
                 "números, conteos y período), contradicciones entre fuentes y lo que no se pudo comprobar.\n"
                 "- Cada afirmación lleva su `fuente_id`, copiado tal como llega, y al final va una sección de fuentes "
                 "con la consulta completa de cada id que citaste.\n"
+                # 5.4 (#83): el código busca cada "X de Y" en los resultados de los ids de su oración o viñeta
+                "- Cada número escrito como «X de Y» o «X sobre Y» lleva, en la misma oración o viñeta, entre "
+                "corchetes, el `fuente_id` que trae ese par, y se copia tal como llega.\n"
                 "- No agregues números, causas ni conclusiones que no estén en lo que recibes.\n"
                 "- Tu respuesta final es SOLO el informe en Markdown."
             ),

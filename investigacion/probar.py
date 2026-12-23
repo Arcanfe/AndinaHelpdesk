@@ -31,12 +31,15 @@ from .subagentes import SUBAGENTES, TOPE_COSTO_USD, comprobar_herramientas, opci
 
 RAIZ = Path(__file__).resolve().parent.parent
 REGISTROS = RAIZ / "registros" / "investigacion"
+ARCHIVO_RESULTADOS = "resultados.json"  # 5.4: fuente_id → resultado de la herramienta
 
 
 @dataclass
 class Corrida:
     texto_final: str = ""
     fuentes_vistas: dict[str, str] = field(default_factory=dict)  # fuente_id → fuente completa
+    # fuente_id → resultado JSON completo de la herramienta (5.4): contra él se verifica cada número
+    resultados_vistos: dict[str, dict] = field(default_factory=dict)
     llamadas: list[str] = field(default_factory=list)  # Herramientas llamadas, en orden
     # Llamadas al modelo: message_id distintos (#74). Es lo que limita max_turns. Una llamada puede pedir varias
     # herramientas en paralelo, y el CLI parte cada respuesta en un AssistantMessage por bloque, con el mismo id.
@@ -79,6 +82,7 @@ def procesar(mensaje: Any, corrida: Corrida) -> None:
                     continue
                 if isinstance(datos, dict) and isinstance(datos.get("fuente_id"), str):
                     corrida.fuentes_vistas[datos["fuente_id"]] = datos.get("fuente", "")
+                    corrida.resultados_vistos[datos["fuente_id"]] = datos
     elif isinstance(mensaje, ResultMessage):
         corrida.costo_usd, corrida.turnos, corrida.uso, corrida.fin = (mensaje.total_cost_usd, mensaje.num_turns,
                                                                        mensaje.usage, mensaje.subtype)
@@ -117,28 +121,39 @@ def _ultima_valida(subagente: str) -> Path:
                      f"python -m investigacion.probar {subagente}")
 
 
-def _leer_salida(carpeta: Path) -> tuple[str, Any, dict[str, str]]:
+def _leer_salida(carpeta: Path) -> tuple[str, Any, dict[str, str], dict[str, dict]]:
     resumen = json.loads((carpeta / "resumen.json").read_text(encoding="utf-8"))
+    archivo = carpeta / ARCHIVO_RESULTADOS
+    if not archivo.exists():
+        raise SystemExit(f"{carpeta.name} no tiene {ARCHIVO_RESULTADOS} (es anterior a la 5.4): corre de nuevo datos "
+                         "y tickets (y síntesis, si es para redacción).")
     return (resumen["subagente"], json.loads((carpeta / "salida.json").read_text(encoding="utf-8")),
-            resumen.get("fuentes", {}))
+            resumen.get("fuentes", {}), json.loads(archivo.read_text(encoding="utf-8")))
 
 
-def hallazgos_para(subagente: str, carpetas: list[Path] | None) -> tuple[dict | None, dict[str, str] | None]:
-    """Hallazgos que recibe síntesis, revisión o redacción, y las fuentes completas de sus fuente_id."""
+def hallazgos_para(subagente: str, carpetas: list[Path] | None
+                   ) -> tuple[dict | None, dict[str, str] | None, dict[str, dict] | None]:
+    """Hallazgos que recibe síntesis, revisión o redacción, las fuentes completas de sus fuente_id y los resultados de
+    las herramientas de toda la cadena (5.4)."""
     if subagente in ("sintesis", "revision"):
         leidas = [_leer_salida(c) for c in carpetas or [_ultima_valida("datos"), _ultima_valida("tickets")]]
-        return {n: s for n, s, _ in leidas}, {i: f for _, _, fuentes in leidas for i, f in fuentes.items()}
+        return ({n: s for n, s, _, _ in leidas}, {i: f for _, _, fuentes, _ in leidas for i, f in fuentes.items()},
+                {i: r for *_, resultados in leidas for i, r in resultados.items()})
     if subagente == "redaccion":
-        _, salida, fuentes = _leer_salida((carpetas or [_ultima_valida("sintesis")])[0])
-        return salida, fuentes
-    return None, None
+        _, salida, fuentes, resultados = _leer_salida((carpetas or [_ultima_valida("sintesis")])[0])
+        return salida, fuentes, resultados
+    return None, None, None
 
 
 # ---- Principal ----
 
 def _guardar(carpeta: Path, nombre: str, encargo: str, corrida: Corrida, salida: Any, error: str | None,
-             fuentes: dict[str, str]) -> None:
+             fuentes: dict[str, str], resultados: dict[str, dict] | None = None) -> None:
+    """`resultados` (5.4): los de la cadena que recibió un receptor; sin él, los que vio la corrida."""
     carpeta.mkdir(parents=True)
+    (carpeta / ARCHIVO_RESULTADOS).write_text(
+        json.dumps(dict(sorted((corrida.resultados_vistos if resultados is None else resultados).items())),
+                   ensure_ascii=False, indent=2), encoding="utf-8")
     (carpeta / "encargo.md").write_text(encargo, encoding="utf-8")
     (carpeta / "respuesta.txt").write_text(corrida.texto_final, encoding="utf-8")
     if salida is not None:
@@ -169,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     except ErrorArranqueInvestigacion as e:
         print(e, file=sys.stderr)
         return 1
-    hallazgos, fuentes_corridas = hallazgos_para(nombre, args.hallazgos)
+    hallazgos, fuentes_corridas, resultados_recibidos = hallazgos_para(nombre, args.hallazgos)
     pedido_encargo = encargo_de_prueba(nombre, hallazgos, fuentes_corridas, hoy=hoy)
     fuentes_recibidas = fuentes_citadas(pedido_encargo)  # Solo lo citado en los hallazgos (#77)
     encargo = armar_encargo(pedido_encargo)
@@ -192,12 +207,14 @@ def main(argv: list[str] | None = None) -> int:
     salida, error = None, None
     try:
         salida = validar(nombre, corrida.texto_final, fuentes_vistas=set(corrida.fuentes_vistas),
-                         hallazgos_recibidos=hallazgos)
+                         hallazgos_recibidos=hallazgos, resultados=(corrida.resultados_vistos if SUBAGENTES[nombre]
+                                                                    .herramientas else resultados_recibidos or {}))
     except ErrorSalidaSubagente as e:
         error = e.a_json()
     carpeta = REGISTROS / f"{datetime.now():%Y-%m-%d_%H%M%S}-{nombre}"
     _guardar(carpeta, nombre, encargo, corrida, salida, error,
-             corrida.fuentes_vistas if SUBAGENTES[nombre].herramientas else fuentes_recibidas)
+             corrida.fuentes_vistas if SUBAGENTES[nombre].herramientas else fuentes_recibidas,
+             None if SUBAGENTES[nombre].herramientas else resultados_recibidos or {})
 
     print(corrida.texto_final if nombre == "redaccion" or salida is None
           else json.dumps(salida, ensure_ascii=False, indent=2))

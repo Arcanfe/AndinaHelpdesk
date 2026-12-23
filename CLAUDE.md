@@ -65,13 +65,15 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   [--hallazgos CARPETA ...] [--si]`. ⚠️ **Llama a la API y cuesta** (datos ~0,013 USD, tickets ~0,02 USD con Haiku; tope
   0,50 USD por corrida): comprueba sin costo que vea exactamente sus herramientas, muestra el encargo y pide
   confirmación (`s`). Guarda encargo, respuesta, salida validada y costo en `registros/investigacion/<fecha-hora>-<subagente>/`
-  (fuera de git). Síntesis (y revisión) usa las últimas salidas válidas de datos y tickets; redacción, la última síntesis. No corre con `pytest`.
+  (fuera de git), y desde la 5.4 `resultados.json` (fuente_id → resultado de la herramienta). Síntesis (y revisión) usa las
+  últimas salidas válidas de datos y tickets; redacción, la última síntesis (si no tienen `resultados.json`, se corren de
+  nuevo). No corre con `pytest`.
 - Investigación con el coordinador (5.3): `python -m investigacion.coordinador [--si] [--pregunta TEXTO] [--desde AAAA-MM-DD]
   [--hasta AAAA-MM-DD]`. ⚠️ **Llama a la API y cuesta** (tope de **1 USD** por investigación, en código): comprueba sin costo
   las herramientas de los 5 subagentes, muestra el plan (dos vueltas como máximo) y pide confirmación (`s`). Primera
   vuelta en paralelo (datos con dos enfoques y tickets), revisión, segunda vuelta con sus verificaciones, síntesis y
-  redacción. Guarda cada paso, `resumen.json` e `informe.md` en `registros/investigacion/<fecha-hora>-coordinador/`
-  (fuera de git). No corre con `pytest`.
+  redacción. Guarda cada paso, `resumen.json`, `resultados.json` (5.4) e `informe.md` en
+  `registros/investigacion/<fecha-hora>-coordinador/` (fuera de git). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -152,9 +154,10 @@ investigacion/    # Subagentes de investigación (5.2, bitácora #72) y su coord
                   # python -m investigacion.coordinador. Usa la API
   encargos.py     # Encargo y armar_encargo(): pregunta, período, fecha del análisis (#77), en qué fijarse, prácticas
                   # (datos #73, tickets #75), formato, hallazgos y solo las fuentes citadas (#77); encargos de prueba
-  salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas)
+  salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas); 5.4: pares_de()
+                  # y la verificación de cada número contra el resultado de sus fuentes (investigadores, síntesis, redacción)
   probar.py       # python -m investigacion.probar: corre un subagente solo; recoge del stream los fuente_id, las llamadas
-                  # al modelo (lo que limita max_turns, #74) y el costo. Usa la API
+                  # al modelo (lo que limita max_turns, #74), los resultados (5.4, resultados.json) y el costo. Usa la API
 tests/
   conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos/_repo_tickets; vigila andina.db
   test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
@@ -197,7 +200,10 @@ tests/
                            # desde metadatos y solo las fuentes citadas (#77); no_cubierto con fuentes (#79); enfoque,
                            # verificación y revisión (#81)
   test_coordinador.py      # 5.3 sin API, con subagentes falsos: paralelo, reintento en la misma conversación, revisión
-                           # (0 a 2, subagente que existe), segunda vuelta con el encargo de la revisión, topes y registro
+                           # (0 a 2, subagente que existe), segunda vuelta con el encargo de la revisión, topes y registro;
+                           # suma a mano reintentada y cadena verificada (5.4)
+  test_verificar_numeros.py # 5.4 sin API, con resultados falsos: suma a mano, cita que no respalda, grupo o total,
+                           # tickets (contar y buscar), declarados, síntesis, redacción ("1.546", [ID] equivocado o ausente)
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -353,7 +359,7 @@ usuario la inicie.
 | 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70). Tras la prueba con un agente: `excluir`, `cobertura` y tickets sin "0 días" (#71) | ✅ Terminada |
 | 5.2 | Subagentes: `investigacion/` con datos, tickets, síntesis y redacción (Haiku), encargo armado en código, salida validada en código y `probar` para correr uno solo; datos y tickets corridos una vez (0,026 USD, bitácora #72). Ajustes #73 a #79 (números declarados, `fuente_id`, `contar_tickets`, fecha del análisis, `no_cubierto` con fuentes); cadena completa datos → tickets → síntesis → redacción, válida, 0,036 USD; cierre en la #80 | ✅ Terminada |
 | 5.3 | Coordinador con subagentes en paralelo: diseño híbrido (flujo en código; un modelo, `revision`, decide la segunda vuelta), dos encargos enfocados de datos + tickets en paralelo, un reintento en la misma conversación, tope de 1 USD y 2 vueltas (bitácora #81). Primera investigación: A, control, B dentro del grupo, trampa (5,4 % exacto) y contradicción, 0,086 USD (#82) | ✅ Terminada |
-| 5.4 | Fuentes y contradicciones | ⏳ Pendiente |
+| 5.4 | Cada número sale de su fuente: `resultados.json` por corrida y verificación en código de cada número medido contra el resultado de sus fuentes (grupo o total), en investigadores, síntesis y los "X de Y" del informe; las fallas usan el reintento de la 5.3 (bitácora #83) | ✅ Terminada |
 | 5.5 | Fallos de subagentes y cobertura parcial | ⏳ Pendiente |
 | 5.6 | Evaluación contra las causas plantadas | ⏳ Pendiente |
 | 5.7 | Cierre de la fase | ⏳ Pendiente |
@@ -720,6 +726,21 @@ usuario la inicie.
 - Subagentes (#74): **`max_turns` cuenta llamadas al modelo** (medido: con 3, el CLI cortó tras 3 llamadas y 10
   herramientas pedidas en paralelo), no herramientas. `num_turns` del resultado cuenta otra cosa (≈ herramientas + 1):
   no se compara con el tope. `probar` cuenta las llamadas al modelo (`message_id` distintos). Datos usa unas 8 de 30.
+- Números (5.4, bitácora #83): cada corrida guarda `resultados_vistos` (fuente_id → resultado JSON de la herramienta) en
+  `resultados.json`; los receptores guardan los de la cadena que recibieron. Un número **medido** debe aparecer **tal
+  cual** en el resultado de **una** de las fuentes que cita su hallazgo, **como un grupo o como el total**: en
+  devoluciones (devoluciones, líneas); en entregas (pedidos_tarde, pedidos); en `contar_tickets` el conteo, con base null
+  o el total de la consulta; en `informes_calidad`, el total. Una suma a mano no vale aunque esté bien hecha: se consulta
+  el rango y se usa `total`. Los **declarados** no se verifican así.
+- Números (5.4, decisión del usuario): de `buscar_tickets` solo se verifican `total` y `devueltos`; lo que el modelo
+  cuenta **leyendo** los textos va con origen `declarado`.
+- Números (5.4): síntesis: cada número medido de una causa es igual a uno de los hallazgos recibidos o está en los
+  resultados de sus fuentes (el coordinador le pasa los de toda la cadena). Redacción: cada "X de Y" / "X sobre Y" (con
+  miles como `1.546`) debe estar en los resultados de los `[ID]` de su oración o viñeta (sin `[ID]` también es falla; la
+  sección final de fuentes no se revisa). Las fallas van en el mismo `ErrorSalidaSubagente` que las de formato, así que
+  usan el reintento de la 5.3. Sin `resultados`, `validar` no verifica números (pruebas de formato).
+- Números (5.4): el código **no** garantiza las etiquetas (un número de "todos los motivos" presentado como de un motivo
+  pasa si el par está en la fuente; va a la 5.6), los porcentajes sueltos del informe ni los números en `no_cubierto`.
 
 ## Pendientes para fases futuras
 

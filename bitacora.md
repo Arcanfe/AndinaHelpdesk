@@ -170,6 +170,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 80 | 2026-12-23 | 5 | 💡 | La cadena completa (datos, tickets, síntesis, redacción) y el cierre de la 5.2 |
 | 81 | 2026-12-23 | 5 | 🏛️ | El coordinador: flujo en código y un modelo que solo decide la segunda vuelta |
 | 82 | 2026-12-23 | 5 | 🧪 | Primera investigación con el coordinador: las dos causas, el control, la trampa y la contradicción, por 0,086 USD |
+| 83 | 2026-12-23 | 5 | 🏛️ | Cada número sale de su fuente: verificación en código contra los resultados de las herramientas |
 
 ---
 
@@ -6089,5 +6090,99 @@ diferencia son la segunda vuelta, la revisión y dos encargos de datos en vez de
 - **Exacto no es lo mismo que correcto en todo.** Los números de las causas, del control y de la trampa son exactos. Aun
   así, el informe trae un inicio de B mal fechado y una descripción que no corresponde a su número. La 5.4 y la 5.6
   existen por eso.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 83. 🏛️ Cada número sale de su fuente: verificación en código contra los resultados de las herramientas
+
+**Contexto:** etapa 5.4. Desde la #74, el código comprueba que cada `fuente_id` citado **exista** en la corrida y que la
+tasa cuadre con conteo/base. No comprobaba que el número **esté** en lo que devolvió esa consulta. Así pasaron:
+- **sumas a mano mal hechas:** 168/2558 en vez de 172/2558, y 7/414 en vez de 8/442 (#80);
+- **citas que existen pero no respaldan:** `TD-91a776b5` citada para el 6,7 % de julio a octubre (#79);
+- **una descripción que no corresponde a su número:** "79 devoluciones por defecto", que en realidad son todos los
+  motivos (#82).
+
+**Qué se hizo:**
+- **Guardar los resultados.** `Corrida.resultados_vistos` (fuente_id → resultado JSON completo de la herramienta) se
+  llena en el mismo lugar que `fuentes_vistas`. Se guarda en `resultados.json` en la carpeta de cada corrida (`probar` y
+  cada paso del coordinador) y, con todo lo visto, en la raíz del coordinador. Síntesis y redacción guardan los de la
+  cadena que recibieron, para que la etapa siguiente los lea.
+- **`pares_de(resultado)`** (`investigacion/salidas.py`) dice qué respalda un resultado, según su herramienta:
+
+  | Herramienta | Par (conteo, base) | Con base null |
+  |---|---|---|
+  | `tasa_devoluciones` | (devoluciones, líneas) de un grupo o del total | devoluciones o líneas |
+  | `entregas_tarde` | (pedidos_tarde, pedidos) | pedidos_tarde o pedidos |
+  | `contar_tickets` | (tickets de un grupo o del total, total de la consulta) | tickets |
+  | `buscar_tickets` | (total o devueltos, total) | total o devueltos |
+  | `informes_calidad` | — | total |
+
+- **Investigadores:** cada número `medido` de un hallazgo debe aparecer tal cual en el resultado de **una** de las
+  fuentes de ese hallazgo. Si no, la falla dice qué número, en qué hallazgo, qué fuentes revisó y qué hacer: "Si es la
+  suma de varias filas, consulta ese rango y usa su total; si sale de otra consulta, cita esa".
+- **Síntesis:** cada número medido de una causa es igual a uno de los hallazgos que recibió, o está en los resultados de
+  sus fuentes (el coordinador le pasa los de toda la cadena).
+- **Redacción:** el código busca en el Markdown los pares "X de Y" y "X sobre Y" (con miles: `1.546`). Cada uno debe
+  estar en los resultados de los `[ID]` de su oración o viñeta. Un par sin `[ID]` también es falla. La sección final de
+  fuentes no se revisa.
+- **El reintento.** Estas fallas van en el mismo `ErrorSalidaSubagente` que las de formato, así que usan el reintento en
+  la misma conversación de la 5.3 (#81). No hizo falta tocar el coordinador para eso: solo pasarle los resultados.
+- **Encargos y prompts, sin cifras:**
+  - práctica nueva de datos: "No sumes filas a mano: si necesitas el total de un rango, consulta ese rango y usa `total`";
+  - regla de los investigadores: el número medido aparece tal cual en una fuente;
+  - síntesis copia los números sin recalcular;
+  - redacción pone el `[ID]` en la misma oración o viñeta que el par.
+- **`buscar_tickets` (decisión del usuario):** solo se verifican `total` y `devueltos`. Lo que el modelo cuenta
+  **leyendo** los textos va como `declarado`, igual que la cifra de un informe: el código no puede comprobar una lectura.
+- **Pruebas sin API** (`tests/test_verificar_numeros.py`, con resultados falsos con la forma real, y dos en
+  `test_coordinador.py`):
+  - la suma a mano 172/2558 rechazada, con el mensaje;
+  - una cita que no respalda (el par existe, pero en otra fuente);
+  - el número correcto en el total o en una fila;
+  - los conteos de tickets;
+  - un declarado que no se verifica;
+  - síntesis;
+  - redacción con "1.546", con el `[ID]` equivocado y sin `[ID]`;
+  - en el coordinador, 168/2558 → reintento con el mensaje → válido.
+
+**Qué se puede garantizar en código y qué no:**
+- **Se garantiza:** que cada número medido de los investigadores y de la síntesis, y cada "X de Y" del informe, esté
+  **tal cual** en el resultado de una fuente que se cita junto a él. Una suma a mano no pasa, ni siquiera bien hecha:
+  quien la necesita consulta el rango, y entonces el número tiene una consulta que se puede repetir.
+- **No se garantiza:**
+  - **Las etiquetas.** "79 devoluciones **por defecto**" sobre una consulta de **todos** los motivos pasa, porque el par
+    79/1.261 está en la fuente citada. Lo que está mal es la palabra, no el número. Comprobarlo pide leer la
+    descripción y compararla con los filtros de la consulta: un juicio de significado. Va a la **5.6**.
+  - **Los porcentajes sueltos** del informe ("subió al 21 %") sin el par al lado. Solo se revisan los pares, porque un
+    porcentaje redondeado puede salir de muchos pares.
+  - **Los números de `no_cubierto`**, que son texto libre (sus fuentes sí se validan desde la #79).
+  - **Que la consulta sea la adecuada.** Un número puede estar en su fuente y, aun así, medir la pregunta equivocada.
+
+**Alternativas descartadas:**
+- **Aceptar la suma de filas de una fuente.** Hubiera dejado pasar 168/2558 como respaldado. Pero entonces el código
+  tendría que adivinar qué filas se sumaron (cualquier subconjunto), y el informe citaría un número que ninguna consulta
+  devuelve. Con "grupo o total", cada número tiene una consulta que lo repite.
+- **Buscar el número en cualquier resultado de la corrida**, no solo en las fuentes del hallazgo. Hubiera dejado pasar
+  la cita que no respalda (#79), que es la mitad del problema.
+- **Un modelo-juez** que revise cada número. Caro, y él mismo puede equivocarse. La comparación exacta es gratis y no
+  varía.
+- **Verificar los conteos leídos de `buscar_tickets`.** El código no sabe qué cuenta el modelo al leer. Por eso, por
+  decisión del usuario, esos conteos van como declarados.
+
+**Qué se rompió:** al escribir las pruebas, dos datos de prueba coincidían sin querer con un par válido. "40 y 650 no
+están juntos" era falso: octubre era 40/650. Y una viñeta "con el `[ID]` equivocado" citaba una fuente falsa que
+también traía 12/340. El código tenía razón las dos veces. Con resultados falsos, el par "que no existe" hay que
+comprobarlo contra todas las filas.
+
+**Pendiente:** correr el coordinador con la verificación (lo decide el usuario) y mirar si algún reintento se dispara
+por números y si el informe queda sin pares sin respaldo.
+
+**Lo aprendido:**
+- **Guardar lo que se vio es lo que permite revisar después.** Hasta la #82, `resumen.json` guardaba qué consultas se
+  hicieron, pero no qué devolvieron. Sin `resultados.json`, comprobar un número a mano exigía repetir la consulta.
+- **Una regla exacta y estrecha garantiza poco, pero lo garantiza siempre.** "Tal cual, en un grupo o en el total" no
+  entiende de significado, pero atrapa las sumas mal hechas y las citas cruzadas sin falsos positivos ni costo.
+- **El mensaje de la falla es parte del diseño.** Decir qué número, dónde, contra qué fuentes y qué hacer convierte el
+  reintento de la 5.3 en una corrección dirigida, no en "inténtalo otra vez".
 
 <!-- Apuntes del usuario sobre esta entrada: -->
