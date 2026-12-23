@@ -97,7 +97,8 @@ base_datos/
   conexion.py     # conectar(ruta, solo_lectura=), verificar(ruta, esquema=) y diferencias_de_esquema(ruta, esquema=)
                   # (por defecto contra esquema.sql; solo lee), a_pesos(monto)
   esquema_analitica.sql # Tablas de analitica.db (5.0): proveedores, productos, pedidos, items_pedido, devoluciones,
-                  # tickets e informes_calidad. Aparte de esquema.sql: no es la base del agente de clientes
+                  # tickets, informes_calidad y metadatos (periodo y corte, #71). Aparte de esquema.sql: no es la base
+                  # del agente de clientes
 scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles; sembrar(ruta, hoy=) desplaza las fechas desde FECHA_REFERENCIA
   entorno_pruebas.py # HOY_PRUEBAS y ARRANQUE_CON_HOY_FIJO: fecha fija para tests/ y evals/ (la app no lo usa)
@@ -127,7 +128,8 @@ mcp_server/
 mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre analitica.db, aparte de andina
   __main__.py     # Entrada: python -m mcp_investigacion
   consultas.py    # DEFINICIONES y ejecutar(): tasa_devoluciones, entregas_tarde, buscar_tickets, informes_calidad;
-                  # validación en código, fuente citable, conectar_lectura() y comprobar_base() (fallar rápido)
+                  # validación en código, fuente citable, `excluir` (segmentos) y `cobertura` (corte) en cada
+                  # resultado (#71), conectar_lectura() y comprobar_base() (fallar rápido)
   servidor.py     # Publica las 4 herramientas por stdio (sin resources); errores con isError, como andina
 tests/
   conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos/_repo_tickets; vigila andina.db
@@ -156,9 +158,11 @@ tests/
   test_lote.py             # 4.8 sin API, con una Batches API falsa: desorden, reenvíos y su límite, retomar (fase 1 y 2),
                            # lote de reintentos, guardar dos veces sin duplicar, CHECK y cascada, muestra estratificada, main
   test_generar_analitica.py # 5.0 sin API: determinista y local (cambiar un mes o una probabilidad), causas A y B con SQL
-                           # (y que el control y el resto no suban), trampa, contradicción, JSON igual a git, nada real
+                           # (y que el control y el resto no suban), trampa, contradicción, JSON igual a git, nada real,
+                           # días de retraso de los tickets iguales a los del pedido (#71) y metadatos
   test_mcp_investigacion.py # 5.1 sin API: mismos números que causas_esperadas.json, solo lectura, límite de tickets,
-                           # validacion, fuente, descripciones sin pistas, stdio (las 4, nada de andina), arranque y permisos
+                           # validacion, fuente, descripciones sin pistas, stdio (las 4, nada de andina), arranque y permisos;
+                           # excluir (diciembre y cada mes sin A ni B = JSON, combinación, validación) y cobertura (#71)
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -311,7 +315,7 @@ usuario la inicie.
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
 | 5.0 | Datos históricos con causas plantadas: `analitica.db` aparte y `analitica/causas_esperadas.json` (2.935 pedidos; A: defectuoso 1,8 % → 21,3 %; B: llegó tarde 0,7 % → 12,7 %; diciembre sin A ni B: 5,4 %, bitácora #69) | ✅ Terminada |
-| 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70) | ✅ Terminada |
+| 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70). Tras la prueba con un agente: `excluir`, `cobertura` y tickets sin "0 días" (#71) | ✅ Terminada |
 | 5.2 | Subagentes | ⏳ Pendiente |
 | 5.3 | Coordinador con subagentes en paralelo | ⏳ Pendiente |
 | 5.4 | Fuentes y contradicciones | ⏳ Pendiente |
@@ -603,6 +607,17 @@ usuario la inicie.
   `ErrorInterno` de `asistente/herramientas.py`, con su `a_json()`. Una lista vacía (un lote sin informes) no es error.
 - Investigación (5.1): las descripciones dicen para qué sirve cada herramienta, qué devuelve y cómo leerlo, **sin cifras
   ni nombres de las causas** (lo revisa una prueba). Permisos: las 4 en `allow` (solo leen).
+- Investigación (bitácora #71): `tasa_devoluciones` y `entregas_tarde` aceptan **`excluir`**, una lista de hasta 10
+  **segmentos**. Cada segmento usa las dimensiones de `filtros` (sin `motivo`: excluir quita filas, y el motivo es de la
+  devolución) y, opcionalmente, `desde`/`hasta` sobre la fecha del pedido. Dentro de un segmento, **Y** (quita solo la
+  combinación); entre segmentos, **O**. Quita del numerador y del denominador. Va en la `fuente`, con los segmentos
+  ordenados. No hay un atajo "sin las causas": el agente dice qué quita.
+- Investigación (#71): cada resultado de las 4 herramientas trae **`cobertura`** (`pedidos_desde`, `pedidos_hasta`,
+  `corte`, `dias_del_ultimo_pedido_al_corte` y una nota), leída de la tabla **`metadatos`** de `analitica.db`, que
+  escribe el generador: la base dice su propio corte. Una base sin esa tabla no arranca (se regenera).
+- Datos históricos (#71): una devolución por "llegó tarde" de un pedido entregado a tiempo (ruido plantado) tiene ticket
+  **sin cifra de días** (`CUERPOS_TARDE_A_TIEMPO`, con tantas plantillas como las de "llegó tarde" para no correr la
+  secuencia). Ningún ticket de envío dice más días de los que se atrasó su pedido (lo revisa una prueba).
 
 ## Pendientes para fases futuras
 

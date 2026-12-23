@@ -158,6 +158,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 68 | 2026-12-22 | 5 | 🏛️ | Inicio de la Fase 5: etapas y tres decisiones |
 | 69 | 2026-12-22 | 5 | 🏛️ | Datos históricos con causas plantadas: una base aparte, un generador local y una semilla elegida con criterio |
 | 70 | 2026-12-23 | 5 | 🏛️ | Servidor MCP de investigación: solo lectura, sin SQL libre y con una fuente para citar |
+| 71 | 2026-12-23 | 5 | 🧪 | "Lo que no pude comprobar": el informe del agente como lista de límites de las herramientas |
 
 ---
 
@@ -4956,3 +4957,110 @@ qué no pudiste comprobar.
 | 5 | Trampa: ¿culpó a la Navidad? | ✅ No cayó | Sección 4: sin A y B, dic 5,0 % vs jul-sep 6,8 %. JSON dice 5,4 %; la diferencia la explicó él (no pudo excluir pedidos que están en los dos grupos) |
 | 6 | Informe de calidad que contradice los datos | ✅ Sí | Sección 5: informes 7 y 8, lote L-BR-2610, 0,3 % de falla vs 21 % de devoluciones. Mostró las dos fuentes y explicó a cuál dar más peso |
 | 7 | Conteos, no solo porcentajes | ✅ Sí | En todo el informe: 83/389, 106/125, 57/1.135, 44/207 |
+
+---
+
+## 71. 🧪 "Lo que no pude comprobar": el informe del agente como lista de límites de las herramientas
+
+**Contexto:** después de la 5.1, el usuario probó el servidor `andina_investigacion` con **un solo agente** (Claude Code,
+solo con esas 4 herramientas; enunciado y respuesta en los apuntes de la #70). La pregunta: "¿por qué subieron las
+devoluciones en diciembre de 2026?". El agente encontró las dos causas con los números del JSON, no cayó en la trampa y
+mostró la contradicción del informe de calidad. El enunciado le pedía además una sección **"qué no pudiste comprobar"**.
+Esa sección resultó ser lo más útil de la prueba: cada punto es un límite, y casi todos son de las herramientas, no del
+agente.
+
+**Qué dijo el agente y qué era cada cosa:**
+
+| Lo que no pudo comprobar | Qué era | Qué se hizo |
+|---|---|---|
+| Si los segmentos de las dos causas se cruzan: "no puedo filtrar a la vez *no Acústica* y *no Ceiba en Sierra Clara*", así que restó a mano y avisó que la tasa quedaría "un poco subestimada" | Límite de las herramientas: los filtros solo dicen "igual a", nunca "sin" | `excluir` en `tasa_devoluciones` y `entregas_tarde` |
+| Si las devoluciones de diciembre están completas: "las herramientas no dicen la fecha de corte" | Límite de las herramientas: la censura estaba resuelta en los datos (#69), pero el agente no podía saberlo | `cobertura` en cada resultado |
+| (En contradicciones) tickets de `envio_retrasado` que dicen "0 días de retraso" (ids 13 y 137) | **Error del generador** de la 5.0 | Arreglado sin mover los datos, con una prueba |
+| Qué lote recibió cada pedido | Límite de los datos: ninguna tabla une pedidos con lotes | Nada: la relación lote-defecto se infiere por fechas, y eso es parte de juzgar la contradicción (5.4) |
+| Leyó muestras de 1 a 10 tickets, no los totales | Diseño: `limite` (máx. 50) y `total` a la vista | Nada: el agente sabía cuánto no leyó, que es lo que se buscaba |
+| Por qué fallan los audífonos o se atrasa Ceiba | Fuera de los datos | Nada |
+
+**1. El cruce de los segmentos: el agente acertó también en su duda.** Su cálculo a mano de diciembre sin las causas
+fue 57/1.135 = 5,0 %; el JSON dice 62/1.156 = 5,4 %. La diferencia es **exacta**: en diciembre hay 21 líneas (5
+devoluciones) de audífonos de Acústica enviados por Ceiba a Sierra Clara, que están en los dos segmentos y él restó
+dos veces (1.546 − 285 − 126 = 1.135; con el cruce de vuelta, 1.156). Predijo el sentido del error ("subestimada") y que
+la conclusión seguía en pie. La herramienta no le dejaba hacerlo bien.
+
+**Cambio:** `excluir`, una **lista de segmentos**. Un segmento es un objeto con las mismas dimensiones de `filtros` y,
+opcionalmente, `desde`/`hasta` sobre la fecha del pedido. Dentro de un segmento las condiciones van con **Y** (quita
+solo la combinación); entre segmentos, con **O** (quita lo que esté en cualquiera). En SQL, un `NOT (c1 AND c2 ...)` por
+segmento, con valores `?` como siempre. Quita filas del numerador y del denominador. Ejemplo, diciembre sin A ni B:
+
+```json
+{"agrupar_por": "mes", "desde": "2026-12-01", "hasta": "2026-12-31",
+ "excluir": [{"proveedor": "Acústica Ejemplo del Sur S.A.S.", "categoria": "audifonos", "desde": "2026-11-01"},
+             {"transportadora": "Transportes Ceiba Ficticia", "region": "Sierra Clara", "desde": "2026-10-15"}]}
+```
+
+Da 62/1.156 = 0,0536, el número del JSON (lo revisa una prueba, para diciembre y para cada mes). La `fuente` incluye la
+exclusión normalizada, con los segmentos ordenados: el orden en que se escriben no cambia la cita.
+
+- **El motivo no se puede excluir:** `excluir` quita líneas, y el motivo es de la devolución, no de la línea. El error lo
+  explica. En `entregas_tarde` solo se excluye por transportadora, región y fechas, como sus filtros.
+- **Máximo 10 segmentos.** Las mismas validaciones que `filtros`: un valor que no existe devuelve la lista de válidos.
+
+**Alternativas descartadas para excluir:**
+- **Un objeto dimensión → valor**, como `excluir: {"transportadora": "Ceiba", "region": "Sierra Clara"}`, leído como
+  "quitar todo lo de Ceiba y todo lo de Sierra Clara". Quitaría las dos cosas por separado, que es justo el error que la
+  causa B castiga: la causa es **la combinación**. Leído como combinación, no alcanza para dos causas a la vez.
+- **Un operador "distinto de" en `filtros`.** "No Ceiba **y** no Sierra Clara" tampoco es "no (Ceiba en Sierra Clara)".
+  Las combinaciones necesitan agrupar condiciones, y eso es un segmento.
+- **Un parámetro `sin_causas`** que quite A y B. Le daría la respuesta al agente: él tiene que decir qué segmentos
+  quitar, y la fuente muestra cuáles quitó.
+
+**2. La fecha de corte.** El agente vio tickets de enero de 2027 y dedujo que los datos pasaban de diciembre, pero no
+hasta cuándo. Sin eso no podía saber si la tasa de fin de diciembre estaba censurada, aunque la #69 había puesto el corte
+el 2027-01-20 justamente para evitarlo.
+
+**Cambio:** tabla `metadatos` en `analitica.db` (`pedidos_desde`, `pedidos_hasta`, `corte`), escrita por el generador
+con sus constantes. Cada resultado de las 4 herramientas trae `cobertura`: esas fechas,
+`dias_del_ultimo_pedido_al_corte` (20) y una nota ("lo que pase después del corte no está en los datos").
+
+**Alternativas descartadas para el corte:**
+- **Deducirlo de la fecha máxima** de devoluciones o tickets: es lo que hizo el agente, y no sirve. La última devolución
+  no es el corte, solo la última que hubo.
+- **Una herramienta de metadatos aparte:** es una llamada que el agente puede no hacer. En cada resultado no se puede
+  pasar por alto, y cuesta unas decenas de tokens por resultado.
+- **Una constante en `mcp_investigacion`:** el servidor diría el corte del código, no el de la base que abrió. En la
+  tabla, la base se describe a sí misma. Una `analitica.db` de la 5.1 (sin `metadatos`) ya no arranca: el esquema
+  cambió y la comprobación del arranque (#57) la detiene. Se regenera con `python scripts/generar_analitica.py`.
+
+**3. Los tickets de "0 días de retraso": un error del generador, más grande que la muestra.** El agente vio 2 (ids 13 y
+137) en una muestra de 10. Contados, eran **11**, todos de pedidos entregados en la fecha estimada. La causa: el
+generador planta a propósito unas pocas devoluciones por "llegó tarde" en pedidos a tiempo (`PROB_TARDE_A_TIEMPO`, el
+cliente que lo necesitaba antes), pero el ticket usaba las mismas plantillas que los pedidos tarde, con `{dias}`, y
+`_dias(0)` escribió "0 días". El dato estaba bien; el texto lo contradecía.
+
+**Cambio:** para "llegó tarde" con retraso 0, el ticket sale de `CUERPOS_TARDE_A_TIEMPO`, tres plantillas sin cifra
+("llegó en la fecha prometida, pero ya era tarde para lo que lo necesitaba"). Son **tres, como las otras**: `rng.choice`
+saca el mismo número, y el generador de ese ticket sigue con la misma secuencia. Comprobado contra la base anterior:
+pedidos, líneas, devoluciones, ids de los tickets, sus saludos y cierres, y los otros 432 textos, iguales; cambian solo
+los 11. `causas_esperadas.json` **no cambia** (lleva conteos, no textos). Es el beneficio del generador por registro de la
+#69: el arreglo quedó dentro de los 11 tickets.
+
+**Prueba:** cada cifra de días de un ticket de `envio_retrasado` va de 1 al retraso real de su pedido, y ninguno dice
+"0 días". Se comprobó que falla con las plantillas viejas.
+
+**Alternativa descartada:** quitar esas devoluciones o pasarlas a otro motivo. Cambiaría los conteos y el JSON, y son
+ruido plantado con intención: con ellas, "llegó tarde" no es exclusivo de los pedidos tarde.
+
+**Qué se rompió:** solo una prueba de la 5.1 que comparaba el resultado completo de `informes_calidad` (ahora trae
+`cobertura`). La `analitica.db` local se regeneró.
+
+**Concepto para aprender:**
+- **"Lo que no pude comprobar" es una lista de requisitos.** Pedirle al agente que diga sus límites no solo hace honesto
+  el informe: cada límite es una herramienta que falta (excluir, corte), un error en los datos (los tickets) o un
+  límite real que se acepta (lotes, el porqué). Separar esos tres casos dice qué se arregla y qué se documenta.
+- **Un agente que declara su aproximación vale más que uno que acierta por azar.** El 5,0 % estaba mal por 0,4 puntos,
+  pero el agente dijo por qué y hacia dónde. Con eso, el error se pudo medir con exactitud.
+- **Una muestra esconde el tamaño de un error.** El agente vio 2 tickets malos; había 11. Cuando una muestra muestra un
+  error, se cuenta (`total`) antes de decidir si importa.
+- **Un generador por registro hace barato arreglar los datos:** un arreglo con el mismo número de opciones no mueve
+  nada más, y se puede demostrar comparando con la base anterior.
+
+<!-- Apuntes del usuario sobre esta entrada: -->

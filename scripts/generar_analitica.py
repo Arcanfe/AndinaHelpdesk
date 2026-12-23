@@ -142,6 +142,13 @@ CUERPOS = {
     "ya_no_lo_quiere": ("quiero devolver {producto}, ya no lo necesito.", "me arrepentí de comprar {producto}."),
     "otro": ("quiero devolver {producto} por un motivo personal.", "necesito devolver {producto}, cambié de planes."),
 }
+# "Llegó tarde" en un pedido entregado en la fecha estimada (PROB_TARDE_A_TIEMPO): tarde para el cliente, no para la
+# promesa. Sin cifra de días ("0 días de retraso" contradecía el pedido, bitácora #71). Mismo número de plantillas
+# que CUERPOS["llego_tarde"]: rng.choice saca los mismos números y el resto de los datos no se mueve.
+CUERPOS_TARDE_A_TIEMPO = ("{producto} llegó en la fecha prometida, pero ya era tarde para lo que lo necesitaba.",
+                          "el pedido llegó el día indicado, pero yo lo necesitaba antes. Quiero devolver {producto}.",
+                          "lo necesitaba para una fecha anterior a la entrega. Devuelvo {producto}.")
+assert len(CUERPOS_TARDE_A_TIEMPO) == len(CUERPOS["llego_tarde"])
 AVISOS = ("mi pedido {numero} iba a llegar el {estimada} y todavía no llega, ya van {dias} de retraso.",
           "el pedido {numero} sigue sin llegar. La transportadora {transportadora} no da razón.",
           "vivo en {region} y el pedido {numero} lleva {dias} de retraso, ¿qué pasó?",
@@ -303,8 +310,9 @@ def _tickets_del_pedido(pedido: dict, tarde: int, devoluciones: list[dict], semi
         if rng.random() >= PROB_TICKET_DEVOLUCION:
             continue
         nombre, categoria = PRODUCTO[dev["producto_id"]][1], PRODUCTO[dev["producto_id"]][2]
-        cuerpo = rng.choice(CUERPOS[dev["motivo"]]).format(producto=nombre, sintoma=rng.choice(SINTOMAS[categoria]),
-                                                           dias=_dias(tarde))
+        plantillas = CUERPOS_TARDE_A_TIEMPO if dev["motivo"] == "llego_tarde" and tarde == 0 else CUERPOS[dev["motivo"]]
+        cuerpo = rng.choice(plantillas).format(producto=nombre, sintoma=rng.choice(SINTOMAS[categoria]),
+                                               dias=_dias(tarde))
         tickets.append({"pedido_numero": numero, "fecha": dev["fecha"],
                         "categoria": CATEGORIA_TICKET.get(dev["motivo"], "devolucion"), "texto": _ticket(rng, cuerpo)})
     rng = random.Random(f"{semilla}:{numero}:aviso")  # "Todavía no llega", antes de que llegue
@@ -358,6 +366,10 @@ def construir(semilla: int = SEMILLA, pedidos_por_mes: dict[str, int] | None = N
 
 # ---- Escritura ----
 
+# Cobertura de los datos (bitácora #71): la leen las herramientas de investigación para decir hasta dónde llegan.
+METADATOS = (("pedidos_desde", INICIO.isoformat()), ("pedidos_hasta", FIN.isoformat()), ("corte", CORTE.isoformat()))
+
+
 def escribir(datos: dict, ruta: Path) -> None:
     """Borra la base de la ruta y la recrea con los datos. Nunca sobre andina.db."""
     if ruta.name.lower() == "andina.db" or ruta.resolve() == config.RUTA_BD.resolve():
@@ -384,6 +396,7 @@ def escribir(datos: dict, ruta: Path) -> None:
                             "VALUES (:pedido_numero, :fecha, :categoria, :texto)", datos["tickets"])
             con.executemany("INSERT INTO informes_calidad (id, proveedor_id, producto_id, fecha, lote, resultado, texto) "
                             "VALUES (?, ?, ?, ?, ?, ?, ?)", INFORMES)
+            con.executemany("INSERT INTO metadatos (clave, valor) VALUES (?, ?)", METADATOS)
 
 
 # ---- Respuesta correcta (medida en los datos generados) ----

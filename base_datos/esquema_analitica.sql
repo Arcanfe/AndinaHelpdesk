@@ -69,3 +69,10 @@ CREATE TABLE informes_calidad (
     resultado    TEXT NOT NULL CHECK (resultado IN ('aprobado', 'rechazado')),
     texto        TEXT NOT NULL
 ) STRICT;
+
+-- Cobertura de los datos (bitácora #71): periodo de los pedidos y fecha de corte, para que quien investiga sepa hasta
+-- cuándo se registraron devoluciones y tickets (censura). La escribe el generador; las herramientas la citan.
+CREATE TABLE metadatos (
+    clave TEXT PRIMARY KEY CHECK (clave IN ('pedidos_desde', 'pedidos_hasta', 'corte')),
+    valor TEXT NOT NULL
+) STRICT;

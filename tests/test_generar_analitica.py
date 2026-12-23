@@ -211,6 +211,24 @@ def test_tickets_sin_datos_personales_y_variados(datos):
                                                           "pago", "facturacion", "consulta_general"}
 
 
+def test_los_dias_de_retraso_de_los_tickets_coinciden_con_el_pedido(datos):
+    """Bitácora #71: un ticket decía "0 días de retraso" de un pedido entregado a tiempo. Cada cifra de días de un
+    ticket de envío va de 1 al retraso real del pedido; un pedido a tiempo no tiene cifra."""
+    pedidos = {p["numero"]: p for p in datos["pedidos"]}
+    revisados = a_tiempo = 0
+    for t in datos["tickets"]:
+        if t["categoria"] != "envio_retrasado":
+            continue
+        p = pedidos[t["pedido_numero"]]
+        retraso = (g.date.fromisoformat(p["fecha_entrega"]) - g.date.fromisoformat(p["fecha_entrega_estimada"])).days
+        cifras = [int(n) for n in re.findall(r"(\d+) días?\b", t["texto"])]
+        assert all(1 <= n <= retraso for n in cifras), (t["texto"], retraso)
+        assert not re.search(r"\b0 días", t["texto"]), t["texto"]
+        revisados += bool(cifras)
+        a_tiempo += retraso == 0
+    assert revisados > 50 and a_tiempo > 0  # La prueba ve tickets con cifra y "llegó tarde" de pedidos a tiempo
+
+
 def test_nombres_inventados():
     assert all(re.search(r"Ejemplo|Ficticio|Imaginario|Inventada", nombre) for _, nombre in g.PROVEEDORES)
     assert all(t.endswith("Ficticia") for t in g.TRANSPORTADORAS)
@@ -234,8 +252,11 @@ def test_la_base_tiene_el_esquema_completo(base):
     with conectar(base) as con:
         actuales = {f[0] for f in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        metadatos = {f[0]: f[1] for f in con.execute("SELECT clave, valor FROM metadatos")}
     assert esperadas == actuales == {"proveedores", "productos", "pedidos", "items_pedido", "devoluciones",
-                                     "tickets", "informes_calidad"}
+                                     "tickets", "informes_calidad", "metadatos"}
+    assert metadatos == {
+        "pedidos_desde": g.INICIO.isoformat(), "pedidos_hasta": g.FIN.isoformat(), "corte": g.CORTE.isoformat()}
 
 
 def test_no_escribe_en_andina_db(tmp_path, datos):

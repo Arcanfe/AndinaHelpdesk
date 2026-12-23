@@ -32,6 +32,9 @@ PROVEEDOR_CONTROL = dict(g.PROVEEDORES)[g.PROVEEDOR_CONTROL]
 FILTRO_B = {"transportadora": g.TRANSPORTADORA_B, "region": g.REGION_B}
 ANTES_A, DESDE_A = "2026-10-31", "2026-11-01"
 ANTES_B, DESDE_B = "2026-10-14", "2026-10-15"
+# Las causas como segmentos de `excluir` (bitácora #71): la misma definición que "sin A ni B" en causas_esperadas.json.
+SEGMENTO_A = {"proveedor": PROVEEDOR_A, "categoria": "audifonos", "desde": DESDE_A}
+SEGMENTO_B = {**FILTRO_B, "desde": DESDE_B}
 
 
 @pytest.fixture(scope="module")
@@ -120,9 +123,89 @@ def test_contradiccion_con_informes_calidad(base):
     r = _llamar(base, "informes_calidad", proveedor=PROVEEDOR_A, lote=ESPERADO["contradiccion"]["lote"])
     assert [i["id"] for i in r["informes"]] == ESPERADO["contradiccion"]["informes"]
     assert {i["resultado"] for i in r["informes"]} == {"aprobado"}
-    assert _llamar(base, "informes_calidad", lote="NO-EXISTE") == {
-        "fuente": "informes_calidad(lote='NO-EXISTE')", "total": 0, "informes": []}
+    vacio = _llamar(base, "informes_calidad", lote="NO-EXISTE")
+    vacio.pop("cobertura")
+    assert vacio == {"fuente": "informes_calidad(lote='NO-EXISTE')", "total": 0, "informes": []}
     assert _llamar(base, "informes_calidad")["total"] == len(g.INFORMES)
+
+
+# ---- Excluir segmentos (bitácora #71) ----
+
+def test_diciembre_sin_a_ni_b_da_la_tasa_del_json(base):
+    r = _llamar(base, "tasa_devoluciones", agrupar_por="mes", desde="2026-12-01", hasta="2026-12-31",
+                excluir=[SEGMENTO_A, SEGMENTO_B])
+    dic = ESPERADO["trampa"]["cuanto"]["por_mes"]["2026-12"]
+    assert (r["total"]["lineas"], r["total"]["devoluciones"], r["total"]["tasa"]) == (
+        dic["lineas_sin_a_ni_b"], dic["devoluciones_sin_a_ni_b"], dic["tasa_sin_a_ni_b"])
+
+
+def test_todos_los_meses_sin_a_ni_b_igual_que_el_json(base):
+    grupos = _llamar(base, "tasa_devoluciones", agrupar_por="mes", excluir=[SEGMENTO_A, SEGMENTO_B])["grupos"]
+    por_mes = ESPERADO["trampa"]["cuanto"]["por_mes"]
+    assert {x["grupo"]: (x["lineas"], x["devoluciones"], x["tasa"]) for x in grupos} == {
+        mes: (m["lineas_sin_a_ni_b"], m["devoluciones_sin_a_ni_b"], m["tasa_sin_a_ni_b"]) for mes, m in por_mes.items()}
+
+
+def test_un_segmento_quita_la_combinacion_no_cada_dimension(base):
+    todo = _llamar(base, "tasa_devoluciones", agrupar_por="mes")["total"]["lineas"]
+    sin_b = _llamar(base, "tasa_devoluciones", agrupar_por="mes", excluir=[SEGMENTO_B])["total"]["lineas"]
+    sin_ceiba = _llamar(base, "tasa_devoluciones", agrupar_por="mes",
+                        excluir=[{"transportadora": g.TRANSPORTADORA_B}])["total"]["lineas"]
+    b = CAUSA["B"]["cuanto"]["lineas_despues"]
+    assert todo - sin_b == b and sin_ceiba < sin_b
+    solo_b = _llamar(base, "tasa_devoluciones", agrupar_por="mes", filtros=FILTRO_B, desde=DESDE_B,
+                     excluir=[SEGMENTO_B])
+    assert solo_b["total"] == {"lineas": 0, "devoluciones": 0, "tasa": 0.0} and solo_b["grupos"] == []
+
+
+def test_entregas_tarde_sin_b(base):
+    todo = _llamar(base, "entregas_tarde", agrupar_por="mes")["total"]
+    sin_b = _llamar(base, "entregas_tarde", agrupar_por="mes", excluir=[SEGMENTO_B])["total"]
+    b = _llamar(base, "entregas_tarde", agrupar_por="mes", filtros=FILTRO_B, desde=DESDE_B)["total"]
+    assert b["pedidos"] == CAUSA["B"]["cuanto"]["pedidos_despues"]
+    assert (sin_b["pedidos"], sin_b["pedidos_tarde"]) == (todo["pedidos"] - b["pedidos"],
+                                                         todo["pedidos_tarde"] - b["pedidos_tarde"])
+    assert sin_b["tasa_tarde"] < todo["tasa_tarde"]
+
+
+@pytest.mark.parametrize(("nombre", "excluir", "en_mensaje"), [
+    ("tasa_devoluciones", {"region": "Sierra Clara"}, "lista de objetos"),
+    ("tasa_devoluciones", ["Sierra Clara"], "lista de objetos"),
+    ("tasa_devoluciones", [{}], "al menos una condición"),
+    ("tasa_devoluciones", [{"motivo": "defectuoso"}], "el motivo no se excluye"),
+    ("tasa_devoluciones", [{"color": "rojo"}], "No se puede excluir por: color"),
+    ("tasa_devoluciones", [{"region": "Narnia"}], "Sierra Clara"),
+    ("tasa_devoluciones", [{"region": 5}], "debe ser texto"),
+    ("tasa_devoluciones", [{"desde": "01/11/2026"}], "AAAA-MM-DD"),
+    ("tasa_devoluciones", [{"desde": 20261101}], "AAAA-MM-DD"),
+    ("tasa_devoluciones", [{"region": "Valdeluz"}] * (consultas.MAX_EXCLUSIONES + 1), "como máximo"),
+    ("entregas_tarde", [{"proveedor": PROVEEDOR_A}], "No se puede excluir por: proveedor"),
+])
+def test_excluir_invalido_es_validacion(base, nombre, excluir, en_mensaje):
+    error = _error(base, nombre, agrupar_por="mes", excluir=excluir)
+    assert error["tipo"] == "validacion" and en_mensaje in error["mensaje"], error
+
+
+def test_la_fuente_dice_que_se_excluyo_sin_importar_el_orden(base):
+    uno = _llamar(base, "tasa_devoluciones", agrupar_por="mes", excluir=[SEGMENTO_A, SEGMENTO_B])["fuente"]
+    dos = _llamar(base, "tasa_devoluciones", agrupar_por="mes",
+                  excluir=[{**SEGMENTO_B, "region": "sierra clara"}, SEGMENTO_A])["fuente"]
+    assert uno == dos and "excluir=[" in uno and "'Sierra Clara'" in uno and f"'desde': '{DESDE_A}'" in uno
+    assert "excluir" not in _llamar(base, "tasa_devoluciones", agrupar_por="mes", excluir=[])["fuente"]
+
+
+# ---- Cobertura: hasta dónde llegan los datos (bitácora #71) ----
+
+def test_cada_resultado_dice_hasta_donde_llegan_los_datos(base):
+    esperada = {"pedidos_desde": g.INICIO.isoformat(), "pedidos_hasta": g.FIN.isoformat(),
+                "corte": g.CORTE.isoformat(), "dias_del_ultimo_pedido_al_corte": (g.CORTE - g.FIN).days}
+    for nombre, entrada in (("tasa_devoluciones", {"agrupar_por": "mes"}), ("entregas_tarde", {"agrupar_por": "mes"}),
+                            ("buscar_tickets", {}), ("informes_calidad", {})):
+        cobertura = _llamar(base, nombre, **entrada)["cobertura"]
+        assert {k: cobertura[k] for k in esperada} == esperada, nombre
+        assert "corte" in cobertura["nota"]
+    for definicion in consultas.DEFINICIONES:
+        assert "cobertura" in definicion["description"], definicion["name"]
 
 
 # ---- Conteos junto a las tasas ----
@@ -300,6 +383,17 @@ def test_arranque_con_esquema_viejo_se_detiene(tmp_path):
     proceso = _arrancar(ruta)
     assert proceso.returncode == 1
     assert "esquema viejo" in proceso.stderr and "tabla tickets" in proceso.stderr
+
+
+def test_arranque_con_una_base_sin_metadatos_se_detiene(tmp_path):
+    """Una analitica.db de la 5.1 (sin la tabla metadatos, #71) no sirve: se regenera."""
+    ruta = tmp_path / "sin_metadatos.db"
+    g.escribir(g.construir(), ruta)
+    with sqlite3.connect(ruta) as con:
+        con.execute("DROP TABLE metadatos")
+    con.close()
+    proceso = _arrancar(ruta)
+    assert proceso.returncode == 1 and "tabla metadatos" in proceso.stderr
 
 
 # ---- Configuración de Claude Code ----

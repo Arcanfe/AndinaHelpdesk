@@ -3,8 +3,10 @@
 Cuatro herramientas con parámetros, sin SQL libre: quien llama elige agrupaciones, filtros y fechas de listas cerradas,
 y el SQL lo arma este módulo con columnas fijas y valores con `?`. La base se abre con `mode=ro` + `query_only`.
 
-Cada resultado lleva `fuente`: la herramienta y sus parámetros normalizados, para citarlo después (5.4). Las tasas van
-siempre con sus conteos. Los errores tienen el mismo formato que los de andina (2.3, bitácora #31): se reusan sus clases.
+Cada resultado lleva `fuente`: la herramienta y sus parámetros normalizados, para citarlo después (5.4), y `cobertura`:
+el periodo de los pedidos y la fecha de corte (tabla metadatos, bitácora #71). Las tasas van siempre con sus conteos;
+`excluir` quita segmentos (combinaciones de dimensiones y fechas) para medir la tasa sin lo que ya se explicó.
+Los errores tienen el mismo formato que los de andina (2.3, bitácora #31): se reusan sus clases.
 No depende de MCP: servidor.py solo lo publica.
 """
 
@@ -29,6 +31,7 @@ CATEGORIAS_TICKET = ("producto_defectuoso", "envio_retrasado", "devolucion", "pa
                      "consulta_general")
 LIMITE_POR_DEFECTO = 20
 LIMITE_MAXIMO = 50
+MAX_EXCLUSIONES = 10
 _FECHA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -81,6 +84,9 @@ AGRUPAR_DEVOLUCIONES = ("mes", "proveedor", "categoria", "producto", "transporta
 FILTROS_DEVOLUCIONES = ("proveedor", "categoria", "producto", "transportadora", "region", "motivo")
 AGRUPAR_ENTREGAS = ("mes", "transportadora", "region")
 FILTROS_ENTREGAS = ("transportadora", "region")
+# Excluir quita filas (líneas o pedidos): el motivo no es de la línea, así que no se excluye (bitácora #71).
+EXCLUIR_DEVOLUCIONES = tuple(f for f in FILTROS_DEVOLUCIONES if f != "motivo")
+EXCLUIR_ENTREGAS = FILTROS_ENTREGAS
 
 
 def _normalizar(texto: str) -> str:
@@ -99,6 +105,25 @@ _FECHAS = {
     "desde": {"type": "string", "description": "Primer día incluido, en formato AAAA-MM-DD. Opcional."},
     "hasta": {"type": "string", "description": "Último día incluido, en formato AAAA-MM-DD. Opcional."},
 }
+
+
+def _excluir_schema(claves: tuple[str, ...], unidad: str) -> dict:
+    return {
+        "type": "array",
+        "description": (
+            f"Opcional. Segmentos que se quitan del cálculo (numerador y denominador), por ejemplo para medir la tasa "
+            f"sin un grupo que ya se explicó. Cada segmento es un objeto: {unidad} se quita si cumple TODAS sus "
+            "condiciones (dimensiones con valor exacto y, si se indican, `desde`/`hasta` sobre la fecha del pedido); "
+            "con varios segmentos, se quita lo que cumpla cualquiera. Así, un segmento con dos dimensiones quita solo "
+            "su combinación, no cada una por separado. Valores como en `filtros`."
+        ),
+        "items": {
+            "type": "object",
+            "properties": {**{c: {"type": "string"} for c in claves}, **_FECHAS},
+            "additionalProperties": False,
+        },
+        "maxItems": MAX_EXCLUSIONES,
+    }
 
 
 def _filtros_schema(claves: tuple[str, ...]) -> dict:
@@ -121,7 +146,8 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Las fechas filtran por la fecha del pedido. El motivo (como filtro o como agrupación) solo separa las "
             "devoluciones: las líneas siguen siendo todas las del grupo, así que la tasa por motivo es la parte de "
             "las líneas que se devolvió por ese motivo. Devuelve, por grupo y en total, líneas, devoluciones y tasa "
-            "(siempre los conteos junto a la tasa), y `fuente` para citar el resultado."
+            "(siempre los conteos junto a la tasa), `fuente` para citar el resultado y `cobertura` (periodo de los "
+            "pedidos y fecha de corte de los datos)."
         ),
         "input_schema": {
             "type": "object",
@@ -129,6 +155,7 @@ DEFINICIONES: list[dict[str, Any]] = [
                 "agrupar_por": {"type": "string", "enum": list(AGRUPAR_DEVOLUCIONES),
                                 "description": "Dimensión de los grupos."},
                 "filtros": _filtros_schema(FILTROS_DEVOLUCIONES),
+                "excluir": _excluir_schema(EXCLUIR_DEVOLUCIONES, "una línea"),
                 **_FECHAS,
             },
             "required": ["agrupar_por"],
@@ -141,7 +168,8 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Mide cuántos pedidos llegaron después de la fecha de entrega estimada, agrupados por mes, transportadora "
             "o región. Sirve para ver si un retraso es de una transportadora, de una región o de ambas a la vez. La "
             "unidad es el pedido; las fechas filtran por la fecha del pedido. Devuelve, por grupo y en total, pedidos, "
-            "pedidos_tarde, tasa_tarde y dias_retraso_promedio (solo de los que llegaron tarde), y `fuente`."
+            "pedidos_tarde, tasa_tarde y dias_retraso_promedio (solo de los que llegaron tarde), `fuente` y "
+            "`cobertura`."
         ),
         "input_schema": {
             "type": "object",
@@ -149,6 +177,7 @@ DEFINICIONES: list[dict[str, Any]] = [
                 "agrupar_por": {"type": "string", "enum": list(AGRUPAR_ENTREGAS),
                                 "description": "Dimensión de los grupos."},
                 "filtros": _filtros_schema(FILTROS_ENTREGAS),
+                "excluir": _excluir_schema(EXCLUIR_ENTREGAS, "un pedido"),
                 **_FECHAS,
             },
             "required": ["agrupar_por"],
@@ -163,7 +192,7 @@ DEFINICIONES: list[dict[str, Any]] = [
             "busca contenido en el ticket, sin distinguir mayúsculas ni tildes; las fechas filtran por la fecha del "
             "ticket. Devuelve `total` (todos los que cumplen), `devueltos` (como máximo `limite`) y los tickets con "
             "id, fecha, categoría, pedido, región y transportadora del pedido, y texto, ordenados por fecha; y "
-            "`fuente`. Si `total` es mayor que `devueltos`, solo se está viendo una parte."
+            "`fuente` y `cobertura`. Si `total` es mayor que `devueltos`, solo se está viendo una parte."
         ),
         "input_schema": {
             "type": "object",
@@ -184,7 +213,7 @@ DEFINICIONES: list[dict[str, Any]] = [
             "Lista los informes de control de calidad que enviaron los proveedores, por proveedor y lote. Son lo que "
             "el proveedor declara sobre su lote, no lo que pasó con los clientes: sirven para contrastarlos con las "
             "devoluciones. Devuelve `total` y los informes con id, fecha, proveedor, producto, lote, resultado "
-            "(aprobado o rechazado) y texto; y `fuente`. Sin parámetros, devuelve todos."
+            "(aprobado o rechazado) y texto; `fuente` y `cobertura`. Sin parámetros, devuelve todos."
         ),
         "input_schema": {
             "type": "object",
@@ -218,6 +247,8 @@ def _validar_entrada(definicion: dict, entrada: dict) -> None:
             raise ErrorHerramienta(f"'{nombre}' debe ser texto.")
         if tipo == "integer" and (not isinstance(valor, int) or isinstance(valor, bool)):
             raise ErrorHerramienta(f"'{nombre}' debe ser un número entero.")
+        if tipo == "array" and not (isinstance(valor, list) and all(isinstance(x, dict) for x in valor)):
+            raise ErrorHerramienta(f"'{nombre}' debe ser una lista de objetos, por ejemplo [{{\"region\": \"...\"}}].")
         if tipo == "object" and not isinstance(valor, dict):
             raise ErrorHerramienta(f"'{nombre}' debe ser un objeto, por ejemplo {{\"region\": \"...\"}}.")
         if "enum" in propiedades[nombre] and valor not in propiedades[nombre]["enum"]:
@@ -262,9 +293,55 @@ def _filtros(con: sqlite3.Connection, filtros: dict | None, permitidos: tuple[st
     return {clave: _valor_canonico(con, clave, valor) for clave, valor in sorted(filtros.items())}
 
 
+def _exclusiones(con: sqlite3.Connection, excluir: list[dict] | None,
+                  permitidos: tuple[str, ...]) -> tuple[list[dict], list[str], list[str]]:
+    """Segmentos normalizados (para la fuente) y sus condiciones SQL: NOT (c1 AND c2 ...) por segmento."""
+    excluir = excluir or []
+    if len(excluir) > MAX_EXCLUSIONES:
+        raise ErrorHerramienta(f"'excluir' admite como máximo {MAX_EXCLUSIONES} segmentos; llegaron {len(excluir)}.")
+    segmentos, condiciones, params = [], [], []
+    for segmento in excluir:
+        dimensiones = {k: v for k, v in segmento.items() if k not in ("desde", "hasta")}
+        no_permitidos = sorted(set(dimensiones) - set(permitidos))
+        if no_permitidos:
+            extra = " (el motivo no se excluye: quita devoluciones, no líneas)" if "motivo" in no_permitidos else ""
+            raise ErrorHerramienta(f"No se puede excluir por: {', '.join(no_permitidos)}{extra}. Las válidas son: "
+                                   f"{', '.join(permitidos)}, desde y hasta.")
+        if any(not isinstance(segmento.get(k), (str, type(None))) for k in ("desde", "hasta")):
+            raise ErrorHerramienta("'desde' y 'hasta' de un segmento deben ser texto AAAA-MM-DD.")
+        desde, hasta = _fechas(segmento.get("desde"), segmento.get("hasta"))
+        if not dimensiones and not desde and not hasta:
+            raise ErrorHerramienta("Cada segmento de 'excluir' necesita al menos una condición.")
+        normal = _filtros(con, dimensiones, permitidos)
+        partes = [f"{_COLUMNA[clave]} = ?" for clave in normal]
+        params += list(normal.values())
+        for clave, operador, valor in (("desde", ">=", desde), ("hasta", "<=", hasta)):
+            if valor:
+                normal[clave] = valor
+                partes.append(f"p.fecha {operador} ?")
+                params.append(valor)
+        segmentos.append(dict(sorted(normal.items())))
+        condiciones.append(f"NOT ({' AND '.join(partes)})")
+    return sorted(segmentos, key=repr), condiciones, params
+
+
+def _cobertura(con: sqlite3.Connection) -> dict:
+    """Hasta dónde llegan los datos (tabla metadatos), para razonar sobre la censura."""
+    meta = dict(con.execute("SELECT clave, valor FROM metadatos").fetchall())
+    dias = (date.fromisoformat(meta["corte"]) - date.fromisoformat(meta["pedidos_hasta"])).days
+    return {
+        "pedidos_desde": meta["pedidos_desde"],
+        "pedidos_hasta": meta["pedidos_hasta"],
+        "corte": meta["corte"],
+        "dias_del_ultimo_pedido_al_corte": dias,
+        "nota": "Devoluciones y tickets registrados hasta el corte. Un pedido cercano al final tuvo menos días para "
+                "entregarse y devolverse que uno antiguo: lo que pase después del corte no está en los datos.",
+    }
+
+
 def _fuente(nombre: str, parametros: dict) -> str:
     """Identificador citable: la herramienta y sus parámetros normalizados, ordenados y sin los vacíos."""
-    partes = [f"{k}={v!r}" for k, v in sorted(parametros.items()) if v not in (None, {}, "")]
+    partes = [f"{k}={v!r}" for k, v in sorted(parametros.items()) if v not in (None, {}, "", [])]
     return f"{nombre}({', '.join(partes)})"
 
 
@@ -275,10 +352,10 @@ def _where(condiciones: list[str]) -> str:
 # ---- Herramientas ----
 
 def tasa_devoluciones(con: sqlite3.Connection, agrupar_por: str, filtros: dict | None = None,
-                      desde: str | None = None, hasta: str | None = None) -> dict:
+                      excluir: list[dict] | None = None, desde: str | None = None, hasta: str | None = None) -> dict:
     desde, hasta = _fechas(desde, hasta)
     filtros = _filtros(con, filtros, FILTROS_DEVOLUCIONES)
-    condiciones, params = [], []
+    excluir, condiciones, params = _exclusiones(con, excluir, EXCLUIR_DEVOLUCIONES)
     for clave, valor in filtros.items():
         if clave != "motivo":  # El motivo no filtra las líneas: solo cuáles devoluciones cuentan
             condiciones.append(f"{_COLUMNA[clave]} = ?")
@@ -313,20 +390,22 @@ def tasa_devoluciones(con: sqlite3.Connection, agrupar_por: str, filtros: dict |
             "GROUP BY grupo ORDER BY grupo", params_cuenta + params).fetchall()
         grupos = [{"grupo": g, "lineas": n, "devoluciones": k, "tasa": _tasa(k, n)} for g, n, k in filas]
     return {
-        "fuente": _fuente("tasa_devoluciones", {"agrupar_por": agrupar_por, "filtros": filtros, "desde": desde,
-                                                "hasta": hasta}),
+        "fuente": _fuente("tasa_devoluciones", {"agrupar_por": agrupar_por, "filtros": filtros, "excluir": excluir,
+                                                "desde": desde, "hasta": hasta}),
         "unidad": "línea de pedido; tasa = devoluciones / líneas",
         "grupos": grupos,
         "total": {"lineas": lineas, "devoluciones": devoluciones, "tasa": _tasa(devoluciones, lineas)},
+        "cobertura": _cobertura(con),
     }
 
 
 def entregas_tarde(con: sqlite3.Connection, agrupar_por: str, filtros: dict | None = None,
-                   desde: str | None = None, hasta: str | None = None) -> dict:
+                   excluir: list[dict] | None = None, desde: str | None = None, hasta: str | None = None) -> dict:
     desde, hasta = _fechas(desde, hasta)
     filtros = _filtros(con, filtros, FILTROS_ENTREGAS)
-    condiciones = [f"{_COLUMNA[clave]} = ?" for clave in filtros]
-    params: list[str] = list(filtros.values())
+    excluir, condiciones, params = _exclusiones(con, excluir, EXCLUIR_ENTREGAS)
+    condiciones += [f"{_COLUMNA[clave]} = ?" for clave in filtros]
+    params += list(filtros.values())
     if desde:
         condiciones.append("p.fecha >= ?")
         params.append(desde)
@@ -345,11 +424,12 @@ def entregas_tarde(con: sqlite3.Connection, agrupar_por: str, filtros: dict | No
                         "GROUP BY grupo ORDER BY grupo", params).fetchall()
     total = con.execute(f"SELECT {medidas} FROM pedidos p {_where(condiciones)}", params).fetchone()
     return {
-        "fuente": _fuente("entregas_tarde", {"agrupar_por": agrupar_por, "filtros": filtros, "desde": desde,
-                                             "hasta": hasta}),
+        "fuente": _fuente("entregas_tarde", {"agrupar_por": agrupar_por, "filtros": filtros, "excluir": excluir,
+                                             "desde": desde, "hasta": hasta}),
         "unidad": "pedido; tarde = llegó después de la fecha estimada",
         "grupos": [{"grupo": f[0], **fila(*f[1:])} for f in filas],
         "total": fila(*total),
+        "cobertura": _cobertura(con),
     }
 
 
@@ -384,6 +464,7 @@ def buscar_tickets(con: sqlite3.Connection, texto: str | None = None, categoria:
         "tickets": [{"id": f["id"], "fecha": f["fecha"], "categoria": f["categoria"], "pedido": f["pedido_numero"],
                      "region": f["region"], "transportadora": f["transportadora"], "texto": f["texto"]}
                     for f in filas[:limite]],
+        "cobertura": _cobertura(con),
     }
 
 
@@ -407,6 +488,7 @@ def informes_calidad(con: sqlite3.Connection, proveedor: str | None = None, lote
         "fuente": _fuente("informes_calidad", {"proveedor": proveedor, "lote": lote}),
         "total": len(filas),
         "informes": [dict(f) for f in filas],
+        "cobertura": _cobertura(con),
     }
 
 
