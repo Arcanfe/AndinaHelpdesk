@@ -189,6 +189,67 @@ def test_sintesis_y_redaccion_se_verifican_contra_los_resultados_de_la_cadena(tm
     assert {F_DATOS, F_ENTREGAS, F_TICKETS} <= set(guardados)
 
 
+# ---- Historial de intentos (#84) ----
+
+def test_un_paso_que_falla_y_luego_pasa_conserva_las_fallas_en_el_historial(tmp_path):
+    sumado = {**NUM, "conteo": 168, "base": 2558, "tasa": 0.0657}
+    mala = (json.dumps({"hallazgos": [{"afirmacion": "Sube.", "numeros": [sumado], "fuentes": [F_DATOS]}],
+                        "no_cubierto": []}), {F_DATOS: "consulta"})
+    falso = Falso(respuestas={"datos": [mala]})
+    inv = _investigar(falso, tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "datos·que_cambio")
+    assert paso.valida and paso.fallas == []  # fallas: las del último intento
+    assert [(h["intento"], h["valida"]) for h in paso.historial] == [(1, False), (2, True)]
+    assert any("168/2558" in f for f in paso.historial[0]["fallas"]) and paso.historial[1]["fallas"] == []
+    # En resumen.json, aunque el segundo intento salió bien
+    resumen = json.loads((tmp_path / "resumen.json").read_text(encoding="utf-8"))
+    guardado = next(p for p in resumen["pasos"] if p["clave"] == "datos·que_cambio")
+    assert guardado["fallas"] == [] and guardado["historial"][0]["fallas"] == paso.historial[0]["fallas"]
+    # La salida del primer intento, junto al paso
+    intento1 = json.loads((tmp_path / "01-datos-que_cambio" / "salida_intento1.json").read_text(encoding="utf-8"))
+    assert intento1["hallazgos"][0]["numeros"][0]["conteo"] == 168
+    # Un paso sin reintento tiene un solo intento en el historial y no guarda salida_intento1
+    tickets = next(p for p in inv.pasos if p.clave == "tickets")
+    assert tickets.historial == [{"intento": 1, "valida": True, "fallas": []}]
+    assert not list((tmp_path / "03-tickets").glob("salida_intento1.*"))
+    assert inv.reintentos_por_tipo() == (1, {"numero_sin_respaldo": 1, "cita": 0, "formato": 0})
+
+
+def test_salida_intento1_de_texto_y_de_redaccion(tmp_path):
+    falso = Falso(respuestas={"tickets": [("no es JSON", {})], "redaccion": [("sin título", {})]})
+    inv = _investigar(falso, tmp_path)
+    assert (tmp_path / "03-tickets" / "salida_intento1.txt").read_text(encoding="utf-8") == "no es JSON"
+    assert (tmp_path / "07-redaccion" / "salida_intento1.md").read_text(encoding="utf-8") == "sin título"
+    assert inv.reintentos_por_tipo() == (2, {"numero_sin_respaldo": 0, "cita": 0, "formato": 2})
+
+
+def test_un_paso_que_falla_dos_veces_no_cuenta_un_tercer_reintento(tmp_path):
+    invalida = ("no es JSON", {})
+    inv = _investigar(Falso(respuestas={"tickets": [invalida, invalida]}), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "tickets")
+    assert [h["valida"] for h in paso.historial] == [False, False] and paso.fallas == paso.historial[1]["fallas"]
+    assert inv.reintentos_por_tipo()[0] == 1
+
+
+@pytest.mark.parametrize("falla, tipo", [
+    ("hallazgos[1].numeros[3] ('x': 168/2558): no aparece como grupo ni como total en TD-d248798d. …",
+     "numero_sin_respaldo"),
+    ("causas[0].numeros[0] ('x': 99/340): no coincide con ningún número de los hallazgos …", "numero_sin_respaldo"),
+    ("«13 de 340» en «- Sube…»: no aparece en los resultados de [TD-1a2b3c4d]. …", "numero_sin_respaldo"),
+    ("«13 de 340» en «- Sube…»: no tiene un [fuente_id] en la misma oración o viñeta. …", "cita"),
+    ("hallazgos[0].fuentes[0]: el fuente_id 'TD-00000000' no lo devolvió ninguna herramienta", "cita"),
+    ("no_cubierto[3]: faltan fuentes", "cita"),
+    ("hallazgos[0]: un número declarado necesita citar la fuente que lo declara (informes_calidad o buscar_tickets)",
+     "cita"),
+    ("salida: faltan no_cubierto", "formato"),
+    ("la respuesta no es JSON (ni un bloque ```json)", "formato"),
+    ("hallazgos[0].numeros[0]: la tasa 0.1 no cuadra con 12/340 = 0.0353", "formato"),
+])
+def test_tipo_de_falla(falla, tipo):
+    from investigacion.salidas import tipo_de_falla
+    assert tipo_de_falla(falla) == tipo
+
+
 def test_si_vuelve_a_fallar_sigue_sin_ella_y_lo_anota(tmp_path):
     invalida = ("no es JSON", {})
     falso = Falso(respuestas={"tickets": [invalida, invalida]})

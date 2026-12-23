@@ -171,6 +171,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 81 | 2026-12-23 | 5 | 🏛️ | El coordinador: flujo en código y un modelo que solo decide la segunda vuelta |
 | 82 | 2026-12-23 | 5 | 🧪 | Primera investigación con el coordinador: las dos causas, el control, la trampa y la contradicción, por 0,086 USD |
 | 83 | 2026-12-23 | 5 | 🏛️ | Cada número sale de su fuente: verificación en código contra los resultados de las herramientas |
+| 84 | 2026-12-23 | 5 | 🧪 | Primera investigación con la verificación de números, y el historial de intentos que faltaba |
 
 ---
 
@@ -6184,5 +6185,72 @@ por números y si el informe queda sin pares sin respaldo.
   entiende de significado, pero atrapa las sumas mal hechas y las citas cruzadas sin falsos positivos ni costo.
 - **El mensaje de la falla es parte del diseño.** Decir qué número, dónde, contra qué fuentes y qué hacer convierte el
   reintento de la 5.3 en una corrección dirigida, no en "inténtalo otra vez".
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 84. 🧪 Primera investigación con la verificación de números, y el historial de intentos que faltaba
+
+**Contexto:** primera corrida del coordinador con la verificación de la 5.4 (#83): `2026-12-23_110207-coordinador`, del
+usuario, con la pregunta y el período de prueba.
+
+**Resultado:**
+- **Pasos:** 8, todos válidos, sin nada en la cobertura.
+- **Reintentos:** 2, en `datos·que_cambio` y en `redaccion`. El `resumen.json` de la investigación decía `fallas: []`
+  en los dos: no se podía ver por qué se reintentó (ver "Qué se rompió").
+- **Costo:** **0,094 USD**, frente a 0,086 USD sin verificación (#82). La diferencia son, sobre todo, los dos
+  reintentos.
+- **Causa B, exacta:**
+  - "llegó tarde" de Ceiba en Sierra Clara: **25/197 = 12,7 %** desde el 15 de octubre, frente a **1/146 = 0,7 %**
+    antes;
+  - el **inicio, el 15 de octubre**, también exacto. En la #82 había salido "25–30 de septiembre", a partir de conteos
+    pequeños.
+- **Lo que faltó esta vez:** el **control con Audio Ficticio Global** y la **exclusión combinada** (sin Acústica y sin
+  Ceiba × Sierra Clara a la vez), que en la #82 sí estuvieron. Con el mismo encargo cambia lo que se mide: es la
+  variación de la #76, no algo que la 5.4 rompió. Medirla con varias corridas por pregunta va a la **5.6**.
+
+**Por qué fueron los reintentos** (estaba en el `resumen.json` de la carpeta de cada primer intento, no en el de la
+investigación). Los dos son **números sin respaldo**, la verificación nueva funcionando:
+- **`datos·que_cambio`:** "5/389 devoluciones por *ya no lo quiere* de Acústica, noviembre–diciembre" no aparecía como
+  grupo ni como total en `TD-adb68bba` ni en `TD-2e25eb57`.
+- **`redaccion`:**
+  - "19 de 220" no estaba en los resultados de `[TD-6e764e9b]` y `[TD-211d9848]`;
+  - "8 de 23 textos" no estaba en `[BT-7b269999]`: era un conteo hecho leyendo textos, que no se puede verificar. En el
+    reintento, el informe lo cambió por "aparece en varios textos… el conteo exacto no se pudo verificar".
+
+**Limitaciones de la verificación que se vieron** (se anotan, no se corrigen ahora):
+- **Los porcentajes sueltos no se verifican.** "20 % [TD-1fa61f3a]" pasa porque no es un par "X de Y". Ya estaba
+  previsto en la #83.
+- **El informe se contradice sobre la comparación entre transportadoras.** En la causa B da las entregas tarde de Envíos
+  Colibrí (26 de 227) y Logística Arrayán (15 de 154) en Sierra Clara, con `[ET-ec21074e]`. En "lo que no se pudo
+  comprobar" dice que no hay pedidos por transportadora para comparar a Ceiba con las demás. Los dos pares están
+  respaldados: la verificación mira números contra fuentes, no la coherencia entre secciones.
+- **Se perdió el resultado de `verificacion-1`.** La segunda vuelta lo midió y el informe no lo recoge. El código
+  comprueba que lo que se dice tenga fuente, no que se diga todo lo que se midió.
+
+**Qué se rompió:** la observabilidad. `coordinador.py` hacía `paso.fallas = []` cuando el segundo intento salía bien.
+El `resumen.json` de la investigación mostraba 2 intentos y ninguna falla.
+
+**Qué se hizo (ajuste de observabilidad):**
+- **Historial por paso.** Cada paso guarda `historial`, con un elemento por intento: `{intento, valida, fallas}`.
+  `fallas` sigue siendo la del último intento.
+- **La salida del primer intento**, cuando hay reintento, queda en la carpeta del paso como `salida_intento1.json`
+  (`.md` en redacción y `.txt` si no era JSON), para comparar con la del reintento.
+- **La consola** dice cuántos reintentos hubo y por qué tipo de falla. `tipo_de_falla()`, en `salidas.py`, clasifica
+  cada falla como número sin respaldo, cita (fuente_id inválido, no devuelto o ausente, o un par sin `[ID]`) o formato.
+- **Pruebas sin API** (`test_coordinador.py`):
+  - un paso que falla por 168/2558 y luego pasa conserva en `historial` las fallas del primer intento, también en
+    `resumen.json`, y deja `salida_intento1.json`;
+  - un paso sin reintento no deja ese archivo;
+  - `salida_intento1` en texto y en Markdown;
+  - un paso que falla dos veces cuenta un solo reintento;
+  - la clasificación de cada tipo de falla.
+
+**Lo aprendido:**
+- **Registrar solo el estado final borra la historia.** Un paso que se corrigió parecía igual que uno que salió bien a
+  la primera. Para saber si la verificación sirve, hay que ver lo que atrapó, no solo que todo terminó válido.
+- **La verificación sí atrapó lo que tenía que atrapar.** Una cifra sin consulta que la respalde y un conteo hecho
+  leyendo textos: los dos se corrigieron en el reintento, sin que nadie los mirara.
+- **Que cada número tenga fuente no hace bueno al informe.** Un informe con todos sus números respaldados todavía puede
+  contradecirse, omitir una medición o dejar fuera el control. Eso pide revisar el significado, y va a la 5.6.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

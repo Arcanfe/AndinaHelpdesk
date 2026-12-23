@@ -201,7 +201,8 @@ tests/
                            # verificación y revisión (#81)
   test_coordinador.py      # 5.3 sin API, con subagentes falsos: paralelo, reintento en la misma conversación, revisión
                            # (0 a 2, subagente que existe), segunda vuelta con el encargo de la revisión, topes y registro;
-                           # suma a mano reintentada y cadena verificada (5.4)
+                           # suma a mano reintentada y cadena verificada (5.4); historial de intentos, salida_intento1
+                           # y tipo de cada falla (#84)
   test_verificar_numeros.py # 5.4 sin API, con resultados falsos: suma a mano, cita que no respalda, grupo o total,
                            # tickets (contar y buscar), declarados, síntesis, redacción ("1.546", [ID] equivocado o ausente)
 pytest.ini        # testpaths = tests, pythonpath = .
@@ -739,6 +740,10 @@ usuario la inicie.
   miles como `1.546`) debe estar en los resultados de los `[ID]` de su oración o viñeta (sin `[ID]` también es falla; la
   sección final de fuentes no se revisa). Las fallas van en el mismo `ErrorSalidaSubagente` que las de formato, así que
   usan el reintento de la 5.3. Sin `resultados`, `validar` no verifica números (pruebas de formato).
+- Coordinador (#84): cada paso guarda **`historial`**, un elemento por intento `{intento, valida, fallas}` (en
+  `resumen.json`); `fallas` es la del último intento. Si hubo reintento, la salida del primero queda en la carpeta del paso
+  como `salida_intento1.json` (`.md` en redacción, `.txt` si no era JSON). La consola dice cuántos reintentos hubo y por qué
+  tipo de falla (`tipo_de_falla()` en `salidas.py`: número sin respaldo, cita o formato).
 - Números (5.4): el código **no** garantiza las etiquetas (un número de "todos los motivos" presentado como de un motivo
   pasa si el par está en la fuente; va a la 5.6), los porcentajes sueltos del informe ni los números en `no_cubierto`.
 

@@ -30,7 +30,7 @@ from . import probar
 from .encargos import (EN_QUE_FIJARSE_ENFOQUE, EN_QUE_FIJARSE_PRUEBA, EN_QUE_FIJARSE_VERIFICACION, PERIODO_PRUEBA,
                        PREGUNTA_PRUEBA, Encargo, armar_encargo)
 from .probar import REGISTROS, Corrida
-from .salidas import ErrorSalidaSubagente, validar
+from .salidas import NOMBRE_TIPO, TIPOS_FALLA, ErrorSalidaSubagente, extraer_json, tipo_de_falla, validar
 from .subagentes import INVESTIGADORES, SUBAGENTES, TOPE_COSTO_USD, comprobar_herramientas, opciones
 
 TOPE_INVESTIGACION_USD = 1.0  # Toda la investigación; cada corrida además tiene su max_budget_usd
@@ -59,7 +59,9 @@ class Paso:
     salida: Any = None
     intentos: int = 0
     costo_usd: float = 0.0
-    fallas: list[str] = field(default_factory=list)
+    fallas: list[str] = field(default_factory=list)  # Las del último intento
+    # #84: un elemento por intento ({"intento", "valida", "fallas"}): las fallas de un intento que se corrigió no se pierden
+    historial: list[dict] = field(default_factory=list)
     fuentes_vistas: dict[str, str] = field(default_factory=dict)
     resultados_vistos: dict[str, dict] = field(default_factory=dict)  # 5.4: fuente_id → resultado de la herramienta
     llamadas_modelo: int = 0
@@ -73,7 +75,7 @@ class Paso:
         return {"clave": self.clave, "subagente": self.subagente, "vuelta": self.vuelta, "enfoque": self.enfoque,
                 "verificacion": self.verificacion, "valida": self.valida, "intentos": self.intentos,
                 "costo_usd": round(self.costo_usd, 6), "llamadas_modelo": self.llamadas_modelo, "fin": self.fin,
-                "fallas": self.fallas}
+                "fallas": self.fallas, "historial": self.historial}
 
 
 @dataclass
@@ -91,6 +93,17 @@ class Investigacion:
     @property
     def costo_total(self) -> float:
         return sum(p.costo_usd for p in self.pasos)
+
+    def reintentos_por_tipo(self) -> tuple[int, dict[str, int]]:
+        """Cuántos reintentos hubo y, por tipo de falla, en cuántos de ellos apareció (#84)."""
+        reintentos, tipos = 0, {t: 0 for t in TIPOS_FALLA}
+        for p in self.pasos:
+            for h in p.historial:
+                if not h["valida"] and h["intento"] < p.intentos:  # Un intento fallido al que siguió otro
+                    reintentos += 1
+                    for t in {tipo_de_falla(f) for f in h["fallas"]}:
+                        tipos[t] += 1
+        return reintentos, tipos
 
     def resumen(self) -> dict:
         return {"pregunta": self.pregunta, "periodo": list(self.periodo), "hoy": self.hoy, "tope_usd": self.tope_usd,
@@ -110,11 +123,26 @@ class _Coordinador:
         return armar_encargo(Encargo(subagente=subagente, pregunta=self.inv.pregunta, desde=desde, hasta=hasta,
                                      en_que_fijarse=en_que_fijarse, hoy=self.inv.hoy, **extra))
 
+    def _carpeta(self, paso: Paso, sufijo: str = "") -> Path:
+        numero = self.inv.pasos.index(paso) + 1
+        return self.inv.carpeta / f"{numero:02d}-{paso.clave.replace('·', '-')}{sufijo}"
+
     def _guardar(self, paso: Paso, sufijo: str, encargo: str, corrida: Corrida, salida: Any, error: str | None,
                  fuentes: dict[str, str], resultados: dict[str, dict] | None) -> None:
-        numero = self.inv.pasos.index(paso) + 1
-        carpeta = self.inv.carpeta / f"{numero:02d}-{paso.clave.replace('·', '-')}{sufijo}"
-        probar._guardar(carpeta, paso.subagente, encargo, corrida, salida, error, fuentes, resultados)
+        probar._guardar(self._carpeta(paso, sufijo), paso.subagente, encargo, corrida, salida, error, fuentes,
+                        resultados)
+
+    def _guardar_intento1(self, paso: Paso, texto: str) -> None:
+        """#84: la salida del primer intento, junto al paso, para comparar con la del reintento."""
+        if paso.subagente == "redaccion":
+            nombre, contenido = "salida_intento1.md", texto
+        else:
+            try:
+                nombre, contenido = "salida_intento1.json", json.dumps(extraer_json(paso.subagente, texto),
+                                                                       ensure_ascii=False, indent=2)
+            except ErrorSalidaSubagente:
+                nombre, contenido = "salida_intento1.txt", texto
+        (self._carpeta(paso) / nombre).write_text(contenido, encoding="utf-8")
 
     async def _paso(self, paso: Paso, encargo: str, tope_corrida: float, recibidos: dict | None = None,
                     fuentes_recibidas: dict[str, str] | None = None,
@@ -139,6 +167,7 @@ class _Coordinador:
                 paso.fallas = []
             except ErrorSalidaSubagente as e:
                 paso.fallas, error = e.fallas, e.a_json()
+            paso.historial.append({"intento": paso.intentos, "valida": paso.valida, "fallas": list(paso.fallas)})
             self._guardar(paso, sufijo, texto, corrida, paso.salida, error,
                           paso.fuentes_vistas if investigador else fuentes_recibidas or {},
                           None if investigador else resultados)
@@ -146,6 +175,7 @@ class _Coordinador:
                 break
             if not corrida.sesion or self.inv.costo_total >= self.inv.tope_usd:
                 break  # Sin sesión no hay conversación que seguir; sin presupuesto, no se reintenta
+            self._guardar_intento1(paso, corrida.texto_final)
             texto = MENSAJE_REINTENTO.format(fallas="\n".join(f"- {f}" for f in paso.fallas))
             reanudar, sufijo = corrida.sesion, "-reintento"
         if not paso.valida:
@@ -312,8 +342,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     inv = asyncio.run(investigar(args.pregunta, periodo, hoy=hoy))
     print("\n" + (inv.informe or "(sin informe)"))
+    reintentos, tipos = inv.reintentos_por_tipo()
+    por_tipo = ", ".join(f"{NOMBRE_TIPO[t]}: {n}" for t, n in tipos.items() if n)
     print(f"\nCosto total: {inv.costo_total:.4f} USD · pasos: {len(inv.pasos)} · verificaciones: "
-          f"{len(inv.verificaciones)}")
+          f"{len(inv.verificaciones)} · reintentos: {reintentos}" + (f" ({por_tipo})" if por_tipo else ""))
     for v in inv.verificaciones:
         print(f"  - {v['subagente']}: {v['motivo']}")
     if inv.cobertura:

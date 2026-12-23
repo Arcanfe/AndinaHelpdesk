@@ -457,6 +457,23 @@ def verificar_pares_informe(texto: str, resultados: dict[str, dict]) -> list[str
     return fallas
 
 
+# ---- Tipo de cada falla (observabilidad de los reintentos, #84) ----
+
+TIPOS_FALLA = ("numero_sin_respaldo", "cita", "formato")
+NOMBRE_TIPO = {"numero_sin_respaldo": "número sin respaldo", "cita": "cita", "formato": "formato"}
+_FALLA_NUMERO = re.compile(r"no aparece (?:como grupo|en los resultados)|no coincide con ningún número")
+_FALLA_CITA = re.compile(r"fuente_id|\.fuentes\[|necesita citar|faltan\b.*\bfuentes\b")
+
+
+def tipo_de_falla(falla: str) -> str:
+    """número sin respaldo (5.4), cita (fuente_id inválido, no devuelto, ausente o un par sin [ID]) o formato (lo demás)."""
+    if _FALLA_NUMERO.search(falla):
+        return "numero_sin_respaldo"
+    if _FALLA_CITA.search(falla):
+        return "cita"
+    return "formato"
+
+
 def validar(subagente: str, texto: str, *, fuentes_vistas: set[str] | None = None,
             hallazgos_recibidos: dict | None = None, resultados: dict[str, dict] | None = None) -> Any:
     """Punto único: valida la respuesta final de cualquier subagente según su tipo. Con `resultados` (5.4), además
