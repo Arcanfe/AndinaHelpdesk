@@ -1,0 +1,192 @@
+"""Validación en código de lo que devuelve cada subagente (etapa 5.2, bitácora #72).
+
+El SDK documenta la salida estructurada (`output_format`) para la consulta principal, no para un subagente: lo que
+recibe el coordinador es el texto final del subagente. Por eso se valida aquí, como en la extracción (4.7): forma,
+tipos, que cada tasa cuadre con su conteo y su base, y que cada fuente sea de una herramienta del subagente y la haya
+devuelto de verdad en esa corrida. Si falla, ErrorSalidaSubagente con todas las fallas, en JSON estructurado.
+"""
+
+import json
+import re
+from typing import Any
+
+from .subagentes import PREFIJO, SUBAGENTES
+
+# Redondear a 3 decimales se acepta; más no. Con ±0,001 pasó "1 de 500 = 0,003" (1/500 = 0,002), un conteo inventado
+# desde el "0,3 %" de un texto (primera corrida de datos, bitácora #72).
+TOLERANCIA_TASA = 0.0005
+_BLOQUE_JSON = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
+
+
+class ErrorSalidaSubagente(Exception):
+    """La salida de un subagente no cumple su formato. Mismo esquema de error que las herramientas (2.3), con fallas."""
+
+    tipo = "salida_invalida"
+    reintentable = True  # Otra corrida puede responder bien; el reintento es de la 5.5
+
+    def __init__(self, subagente: str, mensaje: str, fallas: list[str]):
+        super().__init__(mensaje)
+        self.subagente, self.mensaje, self.fallas = subagente, mensaje, fallas
+
+    def a_json(self) -> str:
+        return json.dumps({"error": {"tipo": self.tipo, "subagente": self.subagente,
+                                     "reintentable": self.reintentable, "mensaje": self.mensaje,
+                                     "fallas": self.fallas}}, ensure_ascii=False)
+
+
+def extraer_json(subagente: str, texto: str) -> Any:
+    """El JSON de la respuesta: el texto completo o un bloque ```json. Si no hay, ErrorSalidaSubagente."""
+    texto = (texto or "").strip()
+    candidatos = [texto] + [m.group(1) for m in _BLOQUE_JSON.finditer(texto)]
+    for candidato in candidatos:
+        try:
+            return json.loads(candidato)
+        except ValueError:
+            continue
+    raise ErrorSalidaSubagente(subagente, "La respuesta no es un JSON válido.",
+                               ["la respuesta no es JSON (ni un bloque ```json)"])
+
+
+def _claves(objeto: Any, donde: str, esperadas: tuple[str, ...], fallas: list[str]) -> bool:
+    if not isinstance(objeto, dict):
+        fallas.append(f"{donde}: debe ser un objeto")
+        return False
+    if faltan := [c for c in esperadas if c not in objeto]:
+        fallas.append(f"{donde}: faltan {', '.join(faltan)}")
+    if sobran := sorted(set(objeto) - set(esperadas)):
+        fallas.append(f"{donde}: claves que no van: {', '.join(sobran)}")
+    return not faltan
+
+
+def _texto(valor: Any, donde: str, fallas: list[str]) -> None:
+    if not isinstance(valor, str) or not valor.strip():
+        fallas.append(f"{donde}: debe ser texto no vacío")
+
+
+def _lista_textos(valor: Any, donde: str, fallas: list[str], minimo: int = 0) -> list[str]:
+    if not isinstance(valor, list):
+        fallas.append(f"{donde}: debe ser una lista")
+        return []
+    if len(valor) < minimo:
+        fallas.append(f"{donde}: necesita al menos {minimo}")
+    for i, v in enumerate(valor):
+        _texto(v, f"{donde}[{i}]", fallas)
+    return [v for v in valor if isinstance(v, str)]
+
+
+def _entero(valor: Any) -> bool:
+    return isinstance(valor, int) and not isinstance(valor, bool)
+
+
+def _numeros(valor: Any, donde: str, fallas: list[str]) -> None:
+    if not isinstance(valor, list) or not valor:
+        fallas.append(f"{donde}: necesita al menos un número con su conteo")
+        return
+    for i, n in enumerate(valor):
+        aqui = f"{donde}[{i}]"
+        if not _claves(n, aqui, ("descripcion", "conteo", "base", "tasa"), fallas):
+            continue
+        _texto(n["descripcion"], f"{aqui}.descripcion", fallas)
+        conteo, base, tasa = n["conteo"], n["base"], n["tasa"]
+        if not _entero(conteo) or conteo < 0:
+            fallas.append(f"{aqui}.conteo: debe ser un entero ≥ 0 (llegó {conteo!r})")
+        if base is not None and (not _entero(base) or base <= 0):
+            fallas.append(f"{aqui}.base: debe ser un entero > 0 o null (llegó {base!r})")
+        if tasa is None:
+            continue
+        if not isinstance(tasa, (int, float)) or isinstance(tasa, bool):
+            fallas.append(f"{aqui}.tasa: debe ser un número o null (llegó {tasa!r})")
+        elif base is None:
+            fallas.append(f"{aqui}: una tasa necesita su base (el denominador)")
+        elif _entero(conteo) and _entero(base) and base > 0 and abs(tasa - conteo / base) > TOLERANCIA_TASA:
+            fallas.append(f"{aqui}: la tasa {tasa} no cuadra con {conteo}/{base} = {conteo / base:.4f}")
+
+
+def _fuentes(valor: Any, donde: str, fallas: list[str], *, permitidas: tuple[str, ...] | None,
+             vistas: set[str] | None, minimo: int = 1) -> None:
+    for i, f in enumerate(_lista_textos(valor, donde, fallas, minimo)):
+        herramienta = f.split("(", 1)[0]
+        if permitidas is not None and (herramienta not in permitidas or not f.endswith(")")):
+            fallas.append(f"{donde}[{i}]: '{f}' no es una fuente de {', '.join(permitidas)}")
+        elif vistas is not None and f not in vistas:
+            fallas.append(f"{donde}[{i}]: la fuente '{f}' no la devolvió ninguna herramienta")
+
+
+def _lanzar_si_hay(subagente: str, fallas: list[str]) -> None:
+    if fallas:
+        raise ErrorSalidaSubagente(subagente, f"La salida de {subagente} no cumple su formato ({len(fallas)} fallas).",
+                                   fallas)
+
+
+def validar_investigador(subagente: str, datos: Any, fuentes_vistas: set[str] | None = None) -> dict:
+    """Salida de datos o tickets. Con `fuentes_vistas`, cada fuente citada debe estar entre las devueltas."""
+    permitidas = tuple(h.removeprefix(PREFIJO) for h in SUBAGENTES[subagente].herramientas)
+    if not permitidas:
+        raise ValueError(f"{subagente} no es un investigador: no tiene herramientas.")
+    fallas: list[str] = []
+    if _claves(datos, "salida", ("hallazgos", "no_cubierto"), fallas):
+        if not isinstance(datos["hallazgos"], list):
+            fallas.append("hallazgos: debe ser una lista")
+        else:
+            for i, h in enumerate(datos["hallazgos"]):
+                aqui = f"hallazgos[{i}]"
+                if _claves(h, aqui, ("afirmacion", "numeros", "fuentes"), fallas):
+                    _texto(h["afirmacion"], f"{aqui}.afirmacion", fallas)
+                    _numeros(h["numeros"], f"{aqui}.numeros", fallas)
+                    _fuentes(h["fuentes"], f"{aqui}.fuentes", fallas, permitidas=permitidas, vistas=fuentes_vistas)
+        _lista_textos(datos["no_cubierto"], "no_cubierto", fallas)
+    _lanzar_si_hay(subagente, fallas)
+    return datos
+
+
+def fuentes_de(hallazgos: dict) -> set[str]:
+    """Todas las fuentes citadas en las salidas de los investigadores ({investigador: salida})."""
+    return {f for salida in hallazgos.values() for h in salida.get("hallazgos", []) for f in h.get("fuentes", [])}
+
+
+def validar_sintesis(datos: Any, fuentes_recibidas: set[str]) -> dict:
+    """Salida de síntesis: toda fuente debe venir de los hallazgos que recibió."""
+    fallas: list[str] = []
+    if _claves(datos, "salida", ("causas", "contradicciones", "no_cubierto"), fallas):
+        for clave, campos in (("causas", ("causa", "periodo", "numeros", "fuentes")),
+                              ("contradicciones", ("descripcion", "fuentes"))):
+            if not isinstance(datos[clave], list):
+                fallas.append(f"{clave}: debe ser una lista")
+                continue
+            for i, x in enumerate(datos[clave]):
+                aqui = f"{clave}[{i}]"
+                if not _claves(x, aqui, campos, fallas):
+                    continue
+                for campo in campos:
+                    if campo == "numeros":
+                        _numeros(x[campo], f"{aqui}.numeros", fallas)
+                    elif campo == "fuentes":
+                        _fuentes(x[campo], f"{aqui}.fuentes", fallas, permitidas=None, vistas=fuentes_recibidas,
+                                 minimo=2 if clave == "contradicciones" else 1)
+                    else:
+                        _texto(x[campo], f"{aqui}.{campo}", fallas)
+        _lista_textos(datos["no_cubierto"], "no_cubierto", fallas)
+    _lanzar_si_hay("sintesis", fallas)
+    return datos
+
+
+def validar_informe(texto: Any) -> str:
+    """Salida de redacción: Markdown no vacío con al menos un título."""
+    fallas = []
+    if not isinstance(texto, str) or not texto.strip():
+        fallas.append("el informe está vacío")
+    elif not re.search(r"^#{1,3} \S", texto, re.MULTILINE):
+        fallas.append("el informe no tiene ningún título de Markdown (# …)")
+    _lanzar_si_hay("redaccion", fallas)
+    return texto.strip()
+
+
+def validar(subagente: str, texto: str, *, fuentes_vistas: set[str] | None = None,
+            hallazgos_recibidos: dict | None = None) -> Any:
+    """Punto único: valida la respuesta final de cualquier subagente según su tipo."""
+    if subagente == "redaccion":
+        return validar_informe(texto)
+    datos = extraer_json(subagente, texto)
+    if subagente == "sintesis":
+        return validar_sintesis(datos, fuentes_de(hallazgos_recibidos or {}))
+    return validar_investigador(subagente, datos, fuentes_vistas)

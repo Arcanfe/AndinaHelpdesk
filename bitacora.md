@@ -159,6 +159,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 69 | 2026-12-22 | 5 | 🏛️ | Datos históricos con causas plantadas: una base aparte, un generador local y una semilla elegida con criterio |
 | 70 | 2026-12-23 | 5 | 🏛️ | Servidor MCP de investigación: solo lectura, sin SQL libre y con una fuente para citar |
 | 71 | 2026-12-23 | 5 | 🧪 | "Lo que no pude comprobar": el informe del agente como lista de límites de las herramientas |
+| 72 | 2026-12-23 | 5 | 🏛️ | Cuatro subagentes con su encargo y su salida validada en código; datos y tickets, uno por uno |
 
 ---
 
@@ -5062,5 +5063,132 @@ ruido plantado con intención: con ellas, "llegó tarde" no es exclusivo de los 
   error, se cuenta (`total`) antes de decidir si importa.
 - **Un generador por registro hace barato arreglar los datos:** un arreglo con el mismo número de opciones no mueve
   nada más, y se puede demostrar comparando con la base anterior.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 72. 🏛️ Cuatro subagentes con su encargo y su salida validada en código; datos y tickets, uno por uno
+
+**Contexto:** la 5.1 dejó el servidor `andina_investigacion` (#70, #71). La 5.2 crea los subagentes que usará el
+coordinador de la 5.3: cada uno con su prompt, sus herramientas y Haiku, el **encargo** que los alimenta y la
+**validación** de lo que devuelven. Sin coordinador todavía: se prueban uno por uno.
+
+**Lo que dice la documentación vigente** (Agent SDK, páginas de subagentes y de salida estructurada; SDK 0.2.200):
+- Un subagente es un `AgentDefinition(description, prompt, tools, disallowedTools, model, maxTurns, …)`. El padre lo
+  lanza con la herramienta `Agent`.
+- **Recibe solo su prompt y el encargo** que le escribe el padre: no ve la conversación ni el prompt del padre. La
+  documentación lo dice así: lo que necesite saber tiene que ir en el encargo.
+- **Hereda los servidores MCP del padre.** Con `tools` recibe solo esas; `disallowedTools` acepta `mcp__*`.
+- Devuelve **su último mensaje** al padre.
+- La salida estructurada (`output_format`) está documentada para la consulta principal, **no para un subagente**.
+- Cada subagente gasta por su cuenta, y suma en el `total_cost_usd` de la consulta.
+
+**Decisión / Cambio:** carpeta `investigacion/`.
+- **`subagentes.py`, una sola fuente.** Cuatro definiciones, todas con `claude-haiku-5-5` (#68):
+
+| Subagente | Herramientas | Qué hace | Máx. turnos |
+|---|---|---|---|
+| `datos` | `tasa_devoluciones`, `entregas_tarde`, `informes_calidad` | Investiga con números | 20 |
+| `tickets` | `buscar_tickets` | Lee lo que escribieron los clientes | 15 |
+| `sintesis` | ninguna | Cruza hallazgos, junta causas, señala contradicciones | 3 |
+| `redaccion` | ninguna | Escribe el informe en Markdown | 3 |
+
+  Las herramientas salen de `consultas.NOMBRES`. Ninguno tiene integradas (Bash, Read, Agent…) ni nada de `andina`.
+  Como un subagente hereda los MCP del padre, cada definición **prohíbe** lo que no le toca: los investigadores, las
+  otras herramientas del servidor; síntesis y redacción, `mcp__*`.
+- **`probar` corre cada subagente como agente principal** (decisión del usuario): `opciones()` arma las opciones del SDK
+  desde la **misma** definición (prompt, herramientas, modelo, turnos), con el mínimo privilegio del agente de clientes
+  (#46): `tools=[]`, `strict_mcp_config`, solo `andina_investigacion` y solo si usa herramientas, sin configuraciones de
+  archivos, carpeta de trabajo fuera del proyecto, tope de 0,50 USD. Antes de gastar, comprueba **sin costo**
+  (`inspeccionar()` con llave inválida, #46) que ve exactamente sus herramientas: los cuatro pasaron (datos 3, tickets
+  1, síntesis y redacción 0, sin servidor). Para eso `servidor_andina()` se generalizó a `servidor_mcp(nombre)`.
+- **El encargo** (`encargos.py`): `armar_encargo()` escribe siempre las mismas secciones: pregunta, período, en qué
+  fijarse, formato de salida (con un ejemplo de JSON) y, para síntesis y redacción, los hallazgos que reciben. Si falta
+  una, o si un investigador recibe hallazgos o un receptor no, no se arma. Cada prompt dice "**No sabes nada más que lo
+  que trae el encargo**". El encargo de prueba es la pregunta de diciembre, **sin pistas** (lo revisa una prueba).
+- **La salida, validada en código** (`salidas.py`), como la extracción (4.7):
+  - Investigadores: `{"hallazgos": [{afirmacion, numeros, fuentes}], "no_cubierto": [...]}`. Cada número trae `conteo`
+    (entero), `base` (entero o null) y `tasa` (o null); una tasa sin base, o que no cuadra con conteo/base, falla. Cada
+    fuente debe ser de una herramienta **de ese subagente** y estar entre las que **devolvieron las herramientas en esa
+    corrida** (`probar` las recoge del stream): una fuente inventada falla.
+  - Síntesis: `causas`, `contradicciones` (cada una con 2 fuentes o más) y `no_cubierto`; toda fuente debe venir de los
+    hallazgos que recibió.
+  - Redacción: Markdown con al menos un título.
+  - Lo inválido da `ErrorSalidaSubagente`: `{"error": {"tipo": "salida_invalida", "subagente", "reintentable",
+    "mensaje", "fallas"}}`, el esquema de la 2.3 con la lista de fallas. Sin reintento: eso es de la 5.5.
+- **Los prompts no enseñan la trampa.** El primer borrador decía "una cantidad mayor no es una tasa mayor". Lo quité:
+  si el prompt trae la respuesta de la trampa, la evaluación de la 5.6 no mide nada. Queda la regla general (comparar
+  con otro período o grupo antes de afirmar).
+
+**Alternativas descartadas:**
+- **Probar con un padre mínimo** que solo lance al subagente con `Agent`: prueba el camino real, pero cuesta un modelo
+  más y el padre puede resumir o cambiar la salida. Eso ya es coordinador (5.3).
+- **`output_format`** en `probar`: no está documentado para subagentes. En la 5.3 el coordinador recibirá texto, y
+  `probar` debe medir lo mismo que verá.
+- **Validar con jsonschema:** la forma sí, pero no que la tasa cuadre ni que la fuente haya existido. Ya había
+  validación a mano en `extraccion/validar.py`, y no agrega una dependencia.
+
+**Resultados: una corrida de cada investigador, comparada con `causas_esperadas.json`**
+
+| | datos | tickets |
+|---|---|---|
+| Llamadas a herramientas / `num_turns` | 18 / 19 (máximo configurado: 20) | 16 / 17 (máximo configurado: 15) |
+| Tokens de salida / lectura de caché | 12.195 / 40.771 | 15.106 / 155.898 |
+| Costo | **0,0092 USD** | **0,0168 USD** |
+| Salida | válida (después: inválida, ver abajo) | válida |
+
+Juntas costaron **0,026 USD**. Tickets cuesta casi el doble con menos llamadas: lee listas de hasta 50 tickets, y cada
+turno vuelve a cargar lo leído.
+
+**datos frente a la respuesta correcta:**
+- **Causa A, encontrada y exacta:** audífonos de Acústica, defectuoso en noviembre y diciembre: **83/389 = 21,3 %**,
+  como el JSON; con todos los motivos, 104/389. Nombró Brisa Pro y Brisa Lite y vio el inicio en noviembre (mes por mes).
+  Pero el "antes" lo dio con todos los motivos (31/442 = 7,0 %), no con defectuoso (8/442 = 1,8 %).
+- **Control, no lo hizo:** no comparó los otros audífonos. Dejó en `no_cubierto` que Cumbre Mini tenía 12,3 % (todos
+  los motivos) y no lo revisó.
+- **Causa B en entregas, a medias:** vio que Ceiba y Sierra Clara concentran los retrasos y, con `excluir`, que Ceiba
+  fuera de Sierra Clara tiene 10,3 % (98/954): es la combinación. Pero el número de la combinación lo **restó a mano**
+  para todo julio-diciembre (120/215 = 55,8 %), sin separar desde cuándo; el JSON dice 106/125 = 84,8 % desde el 15 de
+  octubre. Dijo "desde octubre".
+- **Causa B en devoluciones, mal leída:** concluyó que "llegó tarde explica muy poco" con la tasa de toda la tienda
+  (33/2.153 = 1,5 %), sin medirla en Ceiba × Sierra Clara, donde pasa de 0,7 % a 12,7 %. Es pequeña en cantidad, pero
+  es una causa.
+- **Trampa, no cayó:** sin Acústica (con `excluir`), diciembre queda en 79/1.261 = 6,3 %, "dentro del rango de todo el
+  período".
+- **Contradicción, encontrada:** el informe del lote L-BR-2610 (aprobado, 0,3 %) frente al 21,3 % de defectuosos.
+  Pero ahí **inventó un número:** escribió "1 de 500, tasa 0,003" a partir del "0,3 % en una muestra de 500" del
+  texto. El 0,3 % de 500 son 1,5, no 1, y 1/500 = 0,002. Pasó la validación porque la tolerancia era ±0,001.
+  **Cambio:** tolerancia ±0,0005 (redondear a 3 decimales se acepta) y una prueba con ese caso. Con la regla nueva, esta
+  corrida de datos es **inválida** justo por ese número. No la volví a correr: la consigna era una corrida de cada uno.
+- **Corte:** lo usó (`cobertura`): dejó dicho que los pedidos de fin de diciembre tuvieron 20 días para devolverse.
+
+**tickets frente a la respuesta correcta** (verifiqué cada conteo con la herramienta: todos exactos):
+- **Causa A, confirmada con palabras:** 27 tickets de defectuoso que nombran Brisa en diciembre, frente a 14 de julio a
+  noviembre (9 en noviembre), con los síntomas ("no cargan", "se desconectan del Bluetooth"). Además vio que vienen de
+  las 3 transportadoras y las 5 regiones: no es un problema de envío.
+- **Causa B, confirmada:** 40 tickets de envío retrasado en diciembre, 29 de Ceiba en Sierra Clara, frente a 8 de 25 en
+  julio-octubre.
+- **Sobreinterpretó:** "los reclamos de Brisa aparecen desde agosto y suben de forma sostenida". Los 3 de agosto son el
+  nivel normal de fallas, no el comienzo de la causa.
+- **Números sin sentido que la validación no ve:** varias veces puso `base` igual al conteo (34 de 34). La validación
+  revisa que la tasa cuadre, no que la base signifique algo.
+- **Lo no cubierto, bien:** sin base no hay tasa; filtra por fecha del ticket, no del pedido; y leyó solo 50 de 78
+  tickets de devolución. Es lo que se esperaba de un investigador de tickets.
+
+**Qué se rompió:** nada de lo anterior. La regla de la tasa se ajustó después de ver la corrida (ver arriba).
+
+**Concepto para aprender:**
+- **El encargo es todo el contexto.** Un subagente no ve la conversación del coordinador: lo que no esté en el encargo
+  no existe para él. Por eso lo arma el código, con secciones fijas.
+- **Validar la cita, no solo la forma.** Una fuente con la forma correcta puede ser inventada. Compararla con las
+  fuentes que de verdad devolvieron las herramientas en esa corrida la vuelve comprobable.
+- **Una validación se calibra con datos reales.** La tolerancia de la tasa parecía razonable hasta que el primer
+  número inventado cupo justo dentro de ella.
+- **Separar investigadores muestra los puntos ciegos de cada uno:** datos midió bien A, y B a medias; tickets confirmó
+  A y B con palabras, pero no puede medir tasas. Cruzar los dos es el trabajo de síntesis (5.3).
+- **Pendiente para la 5.5 (turnos):** tickets reportó `num_turns` = 17 con `max_turns` = 15 y terminó en `success`, y
+  datos, 19 de 20. O el SDK no cuenta los dos igual, o el límite no se aplicó como se esperaba: no lo sé todavía. Hay que
+  medirlo antes de confiar en `maxTurns` para cortar un subagente que no termina (fallos de subagentes, 5.5).
 
 <!-- Apuntes del usuario sobre esta entrada: -->

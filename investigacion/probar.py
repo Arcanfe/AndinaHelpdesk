@@ -1,0 +1,194 @@
+"""Corre UN subagente solo, con un encargo de prueba (etapa 5.2, bitácora #72). Usa la API: cuesta.
+
+Uso: python -m investigacion.probar {datos|tickets|sintesis|redaccion} [--hallazgos CARPETA ...] [--si]
+
+El subagente corre como agente principal, con las opciones armadas desde su misma definición (decisión del usuario):
+sin coordinador. Antes de gastar, comprueba sin costo que vea exactamente sus herramientas. Recoge las fuentes que
+devolvieron las herramientas para validar que las citadas existan. Guarda todo en registros/investigacion/ (fuera de
+git). Síntesis toma los hallazgos de las últimas corridas válidas de datos y tickets (o de --hallazgos); redacción,
+la última síntesis válida.
+"""
+
+import argparse
+import asyncio
+import json
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+from claude_agent_sdk import (AssistantMessage, ClaudeSDKClient, ResultMessage, TextBlock, ToolResultBlock,
+                              ToolUseBlock, UserMessage)
+
+from agente.configuracion import inspeccionar
+from mcp_investigacion.consultas import ErrorArranqueInvestigacion, comprobar_base
+
+from .encargos import armar_encargo, encargo_de_prueba
+from .salidas import ErrorSalidaSubagente, validar
+from .subagentes import SUBAGENTES, TOPE_COSTO_USD, comprobar_herramientas, opciones
+
+RAIZ = Path(__file__).resolve().parent.parent
+REGISTROS = RAIZ / "registros" / "investigacion"
+
+
+@dataclass
+class Corrida:
+    texto_final: str = ""
+    fuentes_vistas: set[str] = field(default_factory=set)
+    llamadas: list[str] = field(default_factory=list)  # Herramientas llamadas, en orden
+    errores_herramienta: int = 0
+    costo_usd: float | None = None
+    turnos: int | None = None
+    uso: dict[str, Any] | None = None
+    fin: str | None = None  # subtype del ResultMessage (success, error_max_turns, error_max_budget_usd, …)
+
+
+def _textos_resultado(bloque: ToolResultBlock) -> list[str]:
+    if isinstance(bloque.content, str):
+        return [bloque.content]
+    return [c.get("text", "") for c in bloque.content or [] if isinstance(c, dict)]
+
+
+def procesar(mensaje: Any, corrida: Corrida) -> None:
+    """Acumula lo que importa de un mensaje del stream. Puro: lo prueban sin CLI."""
+    if isinstance(mensaje, AssistantMessage):
+        for bloque in mensaje.content:
+            if isinstance(bloque, ToolUseBlock):
+                corrida.llamadas.append(bloque.name)
+            elif isinstance(bloque, TextBlock) and bloque.text.strip():
+                corrida.texto_final = bloque.text
+    elif isinstance(mensaje, UserMessage) and isinstance(mensaje.content, list):
+        for bloque in mensaje.content:
+            if not isinstance(bloque, ToolResultBlock):
+                continue
+            if bloque.is_error:
+                corrida.errores_herramienta += 1
+                continue
+            for texto in _textos_resultado(bloque):
+                try:
+                    datos = json.loads(texto)
+                except ValueError:
+                    continue
+                if isinstance(datos, dict) and isinstance(datos.get("fuente"), str):
+                    corrida.fuentes_vistas.add(datos["fuente"])
+    elif isinstance(mensaje, ResultMessage):
+        corrida.costo_usd, corrida.turnos, corrida.uso, corrida.fin = (mensaje.total_cost_usd, mensaje.num_turns,
+                                                                       mensaje.usage, mensaje.subtype)
+        if mensaje.result:
+            corrida.texto_final = mensaje.result
+
+
+def recoger(mensajes: Iterable[Any]) -> Corrida:
+    corrida = Corrida()
+    for m in mensajes:
+        procesar(m, corrida)
+    return corrida
+
+
+async def correr(nombre: str, encargo: str) -> Corrida:
+    corrida = Corrida()
+    async with ClaudeSDKClient(options=opciones(nombre)) as cliente:
+        await cliente.query(encargo)
+        async for mensaje in cliente.receive_response():
+            procesar(mensaje, corrida)
+    return corrida
+
+
+# ---- Hallazgos de corridas anteriores (síntesis y redacción) ----
+
+def _ultima_valida(subagente: str) -> Path:
+    carpetas = sorted(REGISTROS.glob(f"*-{subagente}"), reverse=True) if REGISTROS.exists() else []
+    for carpeta in carpetas:
+        if (carpeta / "salida.json").exists():
+            return carpeta
+    raise SystemExit(f"No hay una corrida válida de {subagente} en {REGISTROS}: corre antes "
+                     f"python -m investigacion.probar {subagente}")
+
+
+def _leer_salida(carpeta: Path) -> tuple[str, Any]:
+    resumen = json.loads((carpeta / "resumen.json").read_text(encoding="utf-8"))
+    return resumen["subagente"], json.loads((carpeta / "salida.json").read_text(encoding="utf-8"))
+
+
+def hallazgos_para(subagente: str, carpetas: list[Path] | None) -> dict | None:
+    if subagente == "sintesis":
+        carpetas = carpetas or [_ultima_valida("datos"), _ultima_valida("tickets")]
+        return dict(_leer_salida(c) for c in carpetas)
+    if subagente == "redaccion":
+        return _leer_salida((carpetas or [_ultima_valida("sintesis")])[0])[1]
+    return None
+
+
+# ---- Principal ----
+
+def _guardar(carpeta: Path, nombre: str, encargo: str, corrida: Corrida, salida: Any, error: str | None,
+             hallazgos: dict | None) -> None:
+    carpeta.mkdir(parents=True)
+    (carpeta / "encargo.md").write_text(encargo, encoding="utf-8")
+    (carpeta / "respuesta.txt").write_text(corrida.texto_final, encoding="utf-8")
+    if salida is not None:
+        contenido = salida if isinstance(salida, str) else json.dumps(salida, ensure_ascii=False, indent=2)
+        (carpeta / ("informe.md" if nombre == "redaccion" else "salida.json")).write_text(contenido, encoding="utf-8")
+        if nombre == "redaccion":  # Para que _ultima_valida la encuentre como las demás
+            (carpeta / "salida.json").write_text(json.dumps(salida, ensure_ascii=False), encoding="utf-8")
+    resumen = {"subagente": nombre, "valida": salida is not None, "error": json.loads(error) if error else None,
+               "costo_usd": corrida.costo_usd, "turnos": corrida.turnos, "fin": corrida.fin, "uso": corrida.uso,
+               "llamadas": corrida.llamadas, "errores_herramienta": corrida.errores_herramienta,
+               "fuentes_vistas": sorted(corrida.fuentes_vistas)}
+    (carpeta / "resumen.json").write_text(json.dumps(resumen, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Corre un subagente de investigación solo (usa la API: cuesta).")
+    parser.add_argument("subagente", choices=list(SUBAGENTES))
+    parser.add_argument("--hallazgos", nargs="+", type=Path,
+                        help="Carpetas de corridas anteriores (síntesis: datos y tickets; redacción: síntesis).")
+    parser.add_argument("--si", action="store_true", help="No pedir confirmación.")
+    args = parser.parse_args(argv)
+    nombre = args.subagente
+
+    if SUBAGENTES[nombre].herramientas:
+        try:
+            comprobar_base()
+        except ErrorArranqueInvestigacion as e:
+            print(e, file=sys.stderr)
+            return 1
+    hallazgos = hallazgos_para(nombre, args.hallazgos)
+    encargo = armar_encargo(encargo_de_prueba(nombre, hallazgos))
+
+    print(f"Comprobando sin costo las herramientas de {nombre}…")
+    herramientas, servidores = asyncio.run(inspeccionar(opciones(nombre)))
+    if problemas := comprobar_herramientas(nombre, herramientas, servidores):
+        print(f"{nombre} no corre: " + "; ".join(problemas), file=sys.stderr)
+        return 1
+    print(f"Ve exactamente sus herramientas: {', '.join(herramientas) or 'ninguna'}.\n")
+    print(encargo)
+    if not args.si:
+        respuesta = input(f"Esto llama a la API ({SUBAGENTES[nombre].max_turnos} turnos como máximo, tope "
+                          f"{TOPE_COSTO_USD} USD). ¿Correr {nombre}? (s/n) ").strip().lower()
+        if respuesta != "s":
+            print("No se corrió.")
+            return 0
+
+    corrida = asyncio.run(correr(nombre, encargo))
+    salida, error = None, None
+    try:
+        salida = validar(nombre, corrida.texto_final, fuentes_vistas=corrida.fuentes_vistas,
+                         hallazgos_recibidos=hallazgos)
+    except ErrorSalidaSubagente as e:
+        error = e.a_json()
+    carpeta = REGISTROS / f"{datetime.now():%Y-%m-%d_%H%M%S}-{nombre}"
+    _guardar(carpeta, nombre, encargo, corrida, salida, error, hallazgos)
+
+    print(corrida.texto_final if nombre == "redaccion" or salida is None
+          else json.dumps(salida, ensure_ascii=False, indent=2))
+    print(f"\nFin: {corrida.fin} · turnos: {corrida.turnos} · llamadas: {len(corrida.llamadas)} · "
+          f"costo: {corrida.costo_usd} USD")
+    print("Salida válida." if salida is not None else f"Salida inválida: {error}")
+    print(f"Guardado en {carpeta.relative_to(RAIZ)}")
+    return 0 if salida is not None else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

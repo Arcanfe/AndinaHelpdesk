@@ -74,7 +74,12 @@ def _expandir(valor: str) -> str:
 
 def servidor_andina() -> dict[str, Any]:
     """La definición del servidor `andina` de .mcp.json (la misma que usa Claude Code), lista para el SDK."""
-    entrada = json.loads(MCP_JSON.read_text(encoding="utf-8"))["mcpServers"][SERVIDOR]
+    return servidor_mcp(SERVIDOR)
+
+
+def servidor_mcp(nombre: str) -> dict[str, Any]:
+    """La definición de un servidor de .mcp.json, lista para el SDK (también andina_investigacion, 5.2)."""
+    entrada = json.loads(MCP_JSON.read_text(encoding="utf-8"))["mcpServers"][nombre]
     comando = _expandir(entrada["command"])
     if comando == "python":
         # Sin ANDINA_PYTHON: el Python que corre el agente, que es el que tiene las dependencias instaladas.

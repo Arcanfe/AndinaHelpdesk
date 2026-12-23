@@ -61,6 +61,11 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   está en `.mcp.json` como `andina_investigacion` (mismo `ANDINA_PYTHON` que `andina`) y sus 4 herramientas están en
   `allow`. Abre `analitica.db` **en solo lectura**; si falta o tiene el esquema viejo, no arranca (correr
   `python scripts/generar_analitica.py`). `ANDINA_RUTA_ANALITICA` (opcional) cambia la base; la usan las pruebas.
+- Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|redaccion}
+  [--hallazgos CARPETA ...] [--si]`. ⚠️ **Llama a la API y cuesta** (datos ~0,01 USD, tickets ~0,02 USD con Haiku; tope
+  0,50 USD por corrida): comprueba sin costo que vea exactamente sus herramientas, muestra el encargo y pide
+  confirmación (`s`). Guarda encargo, respuesta, salida validada y costo en `registros/investigacion/<fecha-hora>-<subagente>/`
+  (fuera de git). Síntesis usa las últimas salidas válidas de datos y tickets; redacción, la última síntesis. No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -114,7 +119,8 @@ asistente/
   chat.py         # AsistenteHelpdesk: conversación + bucle de herramientas (independiente de la interfaz);
                   # pedir_respuesta(): la única definición de la llamada a Claude (la usan el chat y evals/)
 agente/           # Agente con el Claude Agent SDK (python -m agente); se conecta al MCP andina
-  configuracion.py # crear_opciones(): mínimo privilegio y hooks; comprobar_herramientas() e inspeccionar() al arrancar
+  configuracion.py # crear_opciones(): mínimo privilegio y hooks; comprobar_herramientas() e inspeccionar() al arrancar;
+                  # servidor_mcp(nombre): un servidor de .mcp.json para el SDK (también lo usa investigacion/)
   hooks.py        # PreToolUse: confirmación del reembolso en la consola, resources solo de andina y reverificación al reanudar; PostToolUse(Failure): auditoría (lista blanca)
   sesiones.py     # RegistroSesiones: nombre corto → session_id (registros/sesiones.json, fuera de git)
   consola.py      # Chat de consola del agente: conversaciones, /reanudar y /bifurcar; enviar() también la usa evals/
@@ -131,6 +137,12 @@ mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre
                   # validación en código, fuente citable, `excluir` (segmentos) y `cobertura` (corte) en cada
                   # resultado (#71), conectar_lectura() y comprobar_base() (fallar rápido)
   servidor.py     # Publica las 4 herramientas por stdio (sin resources); errores con isError, como andina
+investigacion/    # Subagentes de investigación (5.2, bitácora #72); el coordinador es de la 5.3
+  subagentes.py   # Las 4 definiciones (datos, tickets, sintesis, redaccion), Haiku: definicion() → AgentDefinition;
+                  # opciones() para correr uno solo; comprobar_herramientas()
+  encargos.py     # Encargo y armar_encargo(): pregunta, período, en qué fijarse, formato y hallazgos; encargos de prueba
+  salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas)
+  probar.py       # python -m investigacion.probar: corre un subagente solo, recoge fuentes y costo del stream. Usa la API
 tests/
   conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos/_repo_tickets; vigila andina.db
   test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
@@ -163,6 +175,8 @@ tests/
   test_mcp_investigacion.py # 5.1 sin API: mismos números que causas_esperadas.json, solo lectura, límite de tickets,
                            # validacion, fuente, descripciones sin pistas, stdio (las 4, nada de andina), arranque y permisos;
                            # excluir (diciembre y cada mes sin A ni B = JSON, combinación, validación) y cobertura (#71)
+  test_investigacion_subagentes.py # 5.2 sin API: cada subagente con exactamente sus herramientas (síntesis y redacción
+                           # ninguna), mínimo privilegio, prompts sin pistas, encargo completo, validación de salidas
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -316,7 +330,7 @@ usuario la inicie.
 |-------|---------|--------|
 | 5.0 | Datos históricos con causas plantadas: `analitica.db` aparte y `analitica/causas_esperadas.json` (2.935 pedidos; A: defectuoso 1,8 % → 21,3 %; B: llegó tarde 0,7 % → 12,7 %; diciembre sin A ni B: 5,4 %, bitácora #69) | ✅ Terminada |
 | 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70). Tras la prueba con un agente: `excluir`, `cobertura` y tickets sin "0 días" (#71) | ✅ Terminada |
-| 5.2 | Subagentes | ⏳ Pendiente |
+| 5.2 | Subagentes: `investigacion/` con datos, tickets, síntesis y redacción (Haiku), encargo armado en código, salida validada en código y `probar` para correr uno solo; datos y tickets corridos una vez (0,026 USD, bitácora #72) | ✅ Terminada |
 | 5.3 | Coordinador con subagentes en paralelo | ⏳ Pendiente |
 | 5.4 | Fuentes y contradicciones | ⏳ Pendiente |
 | 5.5 | Fallos de subagentes y cobertura parcial | ⏳ Pendiente |
@@ -618,6 +632,22 @@ usuario la inicie.
 - Datos históricos (#71): una devolución por "llegó tarde" de un pedido entregado a tiempo (ruido plantado) tiene ticket
   **sin cifra de días** (`CUERPOS_TARDE_A_TIEMPO`, con tantas plantillas como las de "llegó tarde" para no correr la
   secuencia). Ningún ticket de envío dice más días de los que se atrasó su pedido (lo revisa una prueba).
+- Subagentes (5.2, bitácora #72): cuatro, todos con **Haiku** (`MODELO` en `investigacion/subagentes.py`): **datos**
+  (`tasa_devoluciones`, `entregas_tarde`, `informes_calidad`), **tickets** (`buscar_tickets`), **sintesis** y
+  **redaccion** (ninguna). Ninguna integrada ni de `andina`; solo `andina_investigacion` para quien la usa. Como un
+  subagente hereda los MCP del padre, la definición prohíbe lo demás (`disallowedTools`; `mcp__*` en síntesis y
+  redacción). Una sola fuente: `definicion()` para el coordinador (5.3) y `opciones()` para `probar`.
+- Subagentes (5.2, decisión del usuario): `probar` corre cada subagente **como agente principal**, con opciones armadas
+  desde su misma definición, sin coordinador. Antes de gastar comprueba sin costo que vea exactamente sus herramientas.
+- Subagentes (5.2): el **encargo** lo arma el código con secciones fijas (pregunta, período, en qué fijarse, formato de
+  salida y, para síntesis y redacción, los hallazgos que reciben). Cada prompt dice que el subagente **no sabe nada más
+  que lo que trae el encargo**. Los prompts no traen cifras, nombres de las causas ni la regla de la trampa.
+- Subagentes (5.2): la salida se **valida en código** (`investigacion/salidas.py`), porque `output_format` no está
+  documentado para subagentes. Investigadores: `hallazgos` [`afirmacion`, `numeros` (`conteo`, `base`, `tasa`), `fuentes`]
+  y `no_cubierto`; la tasa debe cuadrar con conteo/base (±0,0005) y cada fuente debe ser de una herramienta del subagente
+  y haber salido de verdad en esa corrida. Síntesis: `causas`, `contradicciones` (2 fuentes o más) y `no_cubierto`, con
+  fuentes solo de los hallazgos recibidos. Redacción: Markdown con título. Lo inválido da `salida_invalida` con las fallas,
+  sin reintento (5.5).
 
 ## Pendientes para fases futuras
 
