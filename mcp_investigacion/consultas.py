@@ -61,6 +61,15 @@ def conectar_lectura(ruta: Path):
     return conectar(ruta, solo_lectura=True)
 
 
+def fecha_de_corte(ruta: Path | None = None) -> str:
+    """La fecha de corte de los datos (tabla metadatos, #71), AAAA-MM-DD: la "fecha del análisis" de los encargos
+    (#77). La dice la base, no el código. Comprueba antes la base (fallar rápido)."""
+    ruta = ruta or config.RUTA_ANALITICA
+    comprobar_base(ruta)
+    with conectar_lectura(ruta) as con:
+        return con.execute("SELECT valor FROM metadatos WHERE clave = 'corte'").fetchone()[0]
+
+
 # ---- Dimensiones: columnas fijas, nunca texto de quien llama ----
 
 # Dimensión -> expresión SQL (alias: p pedidos, pr productos, pv proveedores, d devoluciones).

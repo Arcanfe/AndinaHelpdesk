@@ -164,6 +164,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 74 | 2026-12-23 | 5 | 💥 | Fuentes reordenadas al copiarlas y un tope de turnos que sí se cumplía: fuente_id y llamadas al modelo |
 | 75 | 2026-12-23 | 5 | 🧪 | contar_tickets y prácticas para tickets: conteos completos, pero "se multiplicaron" sin base |
 | 76 | 2026-12-23 | 5 | 🧪 | Datos con el mismo encargo, dos veces: lo que se arregló y la causa B que aparece y desaparece |
+| 77 | 2026-12-23 | 5 | 🧪 | Síntesis: A bien sostenida, B perdida aguas arriba; fecha del análisis y solo las fuentes citadas |
 
 ---
 
@@ -5555,5 +5556,82 @@ dos causas abiertas, a veces se queda con la primera respuesta que le cierra la 
   (como las fuentes reordenadas, que se arreglaron con un id, no con una instrucción).
 - **Revisar los `no_cubierto`, no solo los hallazgos.** Un límite falso es una conclusión equivocada escrita como
   modestia.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 77. 🧪 Síntesis: A bien sostenida, B perdida aguas arriba; fecha del análisis y solo las fuentes citadas
+
+**Contexto:** primera corrida de **síntesis** (083445, del usuario), con las últimas salidas válidas de datos (080715,
+la de la #76) y de tickets (082840). Válida, **0,0095 USD**, 1 llamada al modelo de 3, sin herramientas (no tiene).
+
+**Lo que hizo bien:**
+- **Causa A con dos fuentes de tipo distinto.** Una sola causa: los audífonos de Acústica por defectuoso, de 6,5-7,6 %
+  a 28,9 % y 26,0 % (defectuoso: 24,0 % y 20,4 %), con el control del otro proveedor de audífonos (Audio Ficticio,
+  defectuoso 1,9 % en diciembre). La sostiene con consultas de **datos** (`TD-…`) y conteos de **tickets** (`CT-…`,
+  Brisa Lite 4 → 16), más la muestra de textos (`BT-…`) para el tipo de falla. Es lo que pide el JSON.
+- **Trampa evitada.** "El resto de proveedores queda en 6,3 % en noviembre y diciembre, por debajo del 6,7 % de julio
+  a octubre". Y resolvió bien una contradicción que le llegó armada: tickets de tienda subieron "141 frente a 66" en el
+  hallazgo de tickets, pero los de categoría devolución no saltan en diciembre. Dijo "no hay contradicción real: no
+  todas las devoluciones generan ticket y los tickets no están normalizados por pedidos; tiene más respaldo la tasa
+  medida". No se dejó llevar por el conteo.
+- **Contradicción del informe bien resuelta.** Pone las dos fuentes (`IC-58ba8567` y `TD-adb68bba`), dice cuál tiene más
+  respaldo y **por qué** (devoluciones registradas, en dos meses, empieza la misma semana y coincide con los tickets;
+  el informe es una muestra del proveedor sin conteo de fallas) y no descarta el informe en silencio. Agrega que el lote
+  no queda confirmado como causa, porque las devoluciones no traen el lote: correcto y prudente.
+
+**Lo que falta: la causa B.** No aparece como causa; está solo en `no_cubierto`: "Las herramientas no cruzan el retraso
+de cada pedido con su devolución… Los datos de retraso sugieren que no explican el salto (motivo 'llego_tarde': 1,0 %
+de las líneas en todo el período)". Es, casi palabra por palabra, el `no_cubierto` falso y el "no explica" de datos
+080715 (#76). La síntesis **no tiene herramientas**: solo puede creerle a lo que recibe. Un error de un subagente se
+**propaga** al siguiente, y con mejor redacción, lo que lo hace más creíble. No es un error de la síntesis.
+
+- Se ataca en la **5.3**: la **segunda vuelta** del coordinador. Un `no_cubierto` del tipo "las herramientas no
+  permiten X" se vuelve un encargo nuevo y concreto para datos ("mide las devoluciones por llegó tarde de esta
+  transportadora en esta región, por mes"); si se puede, se cae. La síntesis no debería ser la que lo descubra.
+
+**Dos ajustes, hechos ahora:**
+
+1. **Fecha del análisis.** El último punto de `no_cubierto` decía: "Inconsistencia de fechas: la fecha de hoy es
+   2026-12-23, antes del último día del período (2026-12-31) y del corte (2027-01-20). Las cifras de diciembre completo
+   no pueden estar cerradas hoy". Lo mismo había hecho tickets en la #75. El CLI le pasa al modelo la **fecha real del
+   entorno**, y los datos (inventados) llegan a 2027. Ahora **todo encargo** trae la sección **"Fecha del análisis"**:
+   "haz la investigación como si hoy fuera el {corte}… no compares las fechas con la fecha real del sistema". La fecha
+   la lee `probar` de la tabla `metadatos` (`consultas.fecha_de_corte()`), no está escrita en el código (lo revisa una
+   prueba); el encargo rechaza una fecha del análisis anterior al fin del período. El coordinador de la 5.3 la pasará
+   igual.
+   - Alternativa descartada: quitarle la fecha al CLI. No hay una opción documentada para eso, y el entorno real sí
+     tendrá una fecha; mejor que el encargo diga cuál vale.
+2. **Solo las fuentes citadas.** La sección "Fuentes citadas" del encargo de síntesis traía **todas** las consultas de
+   las dos corridas (41), y los hallazgos citaban 30. Síntesis leyó las otras 11 como información perdida: "Las
+   consultas TD-d8f00fab (motivo en toda la tienda), TD-88143fb2 (…) y TD-2e25eb57 (…) no aparecen con resultados en
+   los hallazgos, así que no se sabe qué peso tienen otros motivos". Una consulta que el investigador hizo y no usó no
+   es un hallazgo, y mostrarla invita a especular. Ahora `armar_encargo` filtra: síntesis recibe solo los `fuente_id`
+   citados en los hallazgos de datos y tickets; redacción, solo los de las causas y contradicciones de la síntesis
+   (`fuentes_citadas()`). `probar` guarda también solo esas. Dos pruebas lo verifican (síntesis y redacción) con una
+   fuente no citada que no debe aparecer.
+
+**El detalle del 6/27 frente a 1/11.** El período de la causa dice: "entre el 29 de octubre y el 5 de noviembre hubo 6
+devoluciones 'defectuoso' sobre 27 líneas, frente a 1 sobre 11 del 29 al 31 de octubre". La ventana del 29 de octubre
+al 5 de noviembre **contiene** la del 29 al 31: compara una ventana con una parte de sí misma. La comparación correcta
+es la resta: del 1 al 5 de noviembre, 5 de 16 (31 %), contra 1 de 11 (9 %) antes. Datos 080715 sí escribió "5 sobre 16"
+en la afirmación, pero puso como número 6/27 (la consulta que tenía); la síntesis copió el número. La conclusión no
+cambia (el salto empieza alrededor del 1 de noviembre, como dice el JSON), pero con 11 y 16 líneas es una comparación
+débil, y el error no lo atrapa la validación: 6/27 = 0,2222 cuadra. Se medirá en la **5.6**: si en varias corridas
+aparecen ventanas solapadas, o si el inicio se reporta con muestras tan chicas.
+
+**Clasificación:**
+- Agente aguas arriba (propagado): B perdida por el "no explica" y el `no_cubierto` falso de datos 080715. Se ataca en
+  la 5.3 (segunda vuelta).
+- Configuración (corregido): la fecha real del entorno contra datos con corte en 2027. Fecha del análisis en el encargo.
+- Configuración (corregido): fuentes no citadas en el encargo, leídas como faltantes. Solo las citadas.
+- Agente (anotado, para la 5.6): ventana comparada con una parte de sí misma, sobre muestras chicas.
+
+**Lo aprendido:**
+- **Un subagente sin herramientas hereda los errores de los que tienen.** La síntesis no puede comprobar nada; su
+  calidad tiene techo en la de sus hallazgos. Por eso la corrección va en el coordinador, no en el prompt de síntesis.
+- **Todo lo que va en el encargo se lee como información.** Las 11 fuentes de más eran "contexto útil" para quien
+  programa; para el modelo eran preguntas sin respuesta. Darle solo lo que debe usar.
+- **El entorno también le habla al modelo.** La fecha del sistema no estaba en el encargo y aun así entró en el
+  razonamiento. Si un dato del entorno no aplica, el encargo tiene que decir cuál vale.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

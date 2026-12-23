@@ -3,12 +3,16 @@
 Un subagente no sabe nada más que lo que trae su encargo (no ve la conversación del coordinador), así que el encargo
 lleva todo: la pregunta, el período, en qué fijarse, el formato de salida y, para síntesis y redacción, los hallazgos
 que reciben. Lo arma el código, siempre con las mismas secciones, para que nunca falte una.
+
+Desde la #77, todo encargo trae la fecha del análisis (la fecha de corte de los datos, leída de la base) y la sección
+de fuentes de síntesis y redacción trae solo los fuente_id citados en lo que reciben.
 """
 
 import json
 from dataclasses import dataclass, field
 from datetime import date
 
+from .salidas import fuentes_de
 from .subagentes import SUBAGENTES
 
 INVESTIGADORES = ("datos", "tickets")
@@ -61,7 +65,7 @@ _REGLA_ORIGEN = (
     "herramienta va con `origen: \"medido\"`, con su conteo y, si das una tasa, su base."
 )
 
-SECCIONES = ("## Pregunta", "## Período", "## En qué fijarte", "## Formato de salida")
+SECCIONES = ("## Pregunta", "## Período", "## Fecha del análisis", "## En qué fijarte", "## Formato de salida")
 SECCION_HALLAZGOS = "## Hallazgos que recibes"
 SECCION_FUENTES = "## Fuentes citadas"  # fuente_id → consulta completa, para síntesis y redacción (#74)
 SECCION_PRACTICAS = "## Cómo investigar"
@@ -101,6 +105,7 @@ class Encargo:
     desde: str  # AAAA-MM-DD
     hasta: str
     en_que_fijarse: tuple[str, ...]
+    hoy: str  # Fecha del análisis (#77): la de corte de los datos, leída de metadatos (consultas.fecha_de_corte)
     hallazgos: dict | None = field(default=None)  # Síntesis: {investigador: salida}; redacción: la salida de síntesis
     fuentes: dict | None = field(default=None)  # fuente_id → consulta completa de lo citado (síntesis y redacción)
 
@@ -116,6 +121,12 @@ def _validar(e: Encargo) -> None:
         raise ValueError(f"El período debe ir en AAAA-MM-DD; llegó {e.desde!r} a {e.hasta!r}.") from None
     if desde > hasta:
         raise ValueError(f"El período empieza ({e.desde}) después de terminar ({e.hasta}).")
+    try:
+        hoy = date.fromisoformat(e.hoy)
+    except (TypeError, ValueError):
+        raise ValueError(f"La fecha del análisis debe ir en AAAA-MM-DD; llegó {e.hoy!r}.") from None
+    if hoy < hasta:
+        raise ValueError(f"La fecha del análisis ({e.hoy}) es anterior al fin del período ({e.hasta}).")
     if not e.en_que_fijarse or not all(p.strip() for p in e.en_que_fijarse):
         raise ValueError("El encargo necesita al menos un punto en qué fijarse.")
     if e.subagente in RECEPTORES and not e.hallazgos:
@@ -126,6 +137,25 @@ def _validar(e: Encargo) -> None:
         raise ValueError(f"{e.subagente} cita los fuente_id que le devuelven sus herramientas: no recibe fuentes.")
 
 
+def citadas(subagente: str, hallazgos: dict | None) -> set[str]:
+    """Los fuente_id que cita lo que recibe un subagente (#77): síntesis, los de los hallazgos de los investigadores;
+    redacción, los de las causas y contradicciones de la síntesis."""
+    if not hallazgos:
+        return set()
+    if subagente == "sintesis":
+        return fuentes_de(hallazgos)
+    if subagente == "redaccion":
+        return {f for clave in ("causas", "contradicciones") for x in hallazgos.get(clave, [])
+                for f in x.get("fuentes", [])}
+    return set()
+
+
+def fuentes_citadas(e: Encargo) -> dict[str, str]:
+    """La sección "Fuentes citadas": solo lo citado, no todas las consultas de las corridas (#77)."""
+    ids = citadas(e.subagente, e.hallazgos)
+    return {i: f for i, f in (e.fuentes or {}).items() if i in ids}
+
+
 def armar_encargo(e: Encargo) -> str:
     """El texto del encargo, en Markdown, con todas las secciones. Lanza ValueError si falta algo."""
     _validar(e)
@@ -134,7 +164,10 @@ def armar_encargo(e: Encargo) -> str:
         "Todo lo que sabes de esta investigación está en este encargo.",
         f"{SECCIONES[0]}\n{e.pregunta.strip()}",
         f"{SECCIONES[1]}\nDel {e.desde} al {e.hasta} (fecha del pedido, ambos incluidos).",
-        f"{SECCIONES[2]}\n" + "\n".join(f"- {p.strip()}" for p in e.en_que_fijarse),
+        # #77: el modelo contrastaba las fechas de los datos con la fecha real del entorno
+        f"{SECCIONES[2]}\nHaz la investigación como si hoy fuera el {e.hoy}, la fecha de corte de los datos: no "
+        f"compares las fechas con la fecha real del sistema. Para esta investigación, hoy es {e.hoy}.",
+        f"{SECCIONES[3]}\n" + "\n".join(f"- {p.strip()}" for p in e.en_que_fijarse),
     ]
     if e.subagente in PRACTICAS:
         partes.append(f"{SECCION_PRACTICAS}\n" + "\n".join(f"- {p}" for p in PRACTICAS[e.subagente]))
@@ -142,11 +175,11 @@ def armar_encargo(e: Encargo) -> str:
     if e.subagente in _FORMATO:
         formato += "\n\n```json\n" + json.dumps(_FORMATO[e.subagente], ensure_ascii=False, indent=2) + "\n```"
         formato += "\n\n" + _REGLA_ORIGEN
-    partes.append(f"{SECCIONES[3]}\n{formato}")
+    partes.append(f"{SECCIONES[4]}\n{formato}")
     if e.hallazgos:
         partes.append(f"{SECCION_HALLAZGOS}\n```json\n{json.dumps(e.hallazgos, ensure_ascii=False, indent=2)}\n```")
-    if e.fuentes:
-        partes.append(f"{SECCION_FUENTES}\n" + "\n".join(f"- {i}: `{f}`" for i, f in sorted(e.fuentes.items())))
+    if fuentes := fuentes_citadas(e):
+        partes.append(f"{SECCION_FUENTES}\n" + "\n".join(f"- {i}: `{f}`" for i, f in sorted(fuentes.items())))
     return "\n\n".join(partes) + "\n"
 
 
@@ -179,6 +212,8 @@ EN_QUE_FIJARSE_PRUEBA: dict[str, tuple[str, ...]] = {
 }
 
 
-def encargo_de_prueba(subagente: str, hallazgos: dict | None = None, fuentes: dict | None = None) -> Encargo:
+def encargo_de_prueba(subagente: str, hallazgos: dict | None = None, fuentes: dict | None = None, *,
+                      hoy: str) -> Encargo:
+    """`hoy` es la fecha de corte de la base (consultas.fecha_de_corte()): no se escribe a mano."""
     return Encargo(subagente=subagente, pregunta=PREGUNTA_PRUEBA, desde=PERIODO_PRUEBA[0], hasta=PERIODO_PRUEBA[1],
-                   en_que_fijarse=EN_QUE_FIJARSE_PRUEBA[subagente], hallazgos=hallazgos, fuentes=fuentes)
+                   en_que_fijarse=EN_QUE_FIJARSE_PRUEBA[subagente], hoy=hoy, hallazgos=hallazgos, fuentes=fuentes)

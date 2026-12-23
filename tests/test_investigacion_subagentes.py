@@ -144,16 +144,24 @@ def test_el_prompt_dice_que_solo_sabe_lo_del_encargo_y_no_da_pistas(nombre):
 
 # ---- El encargo ----
 
+HOY = g.CORTE.isoformat()  # La fecha del análisis es el corte de los datos (#77); probar la lee de metadatos
+
+
+def _prueba(nombre, hallazgos=None, fuentes=None):
+    return enc.encargo_de_prueba(nombre, hallazgos, fuentes, hoy=HOY)
+
+
 HALLAZGOS = {"datos": {"hallazgos": [], "no_cubierto": []}, "tickets": {"hallazgos": [], "no_cubierto": []}}
 
 
 @pytest.mark.parametrize("nombre", list(ESPERADAS))
 def test_el_encargo_incluye_todos_los_campos(nombre):
-    e = enc.encargo_de_prueba(nombre, HALLAZGOS if nombre in enc.RECEPTORES else None)
+    e = _prueba(nombre, HALLAZGOS if nombre in enc.RECEPTORES else None)
     texto = enc.armar_encargo(e)
     for seccion in enc.SECCIONES:
         assert seccion in texto, seccion
     assert e.pregunta in texto and e.desde in texto and e.hasta in texto
+    assert f"como si hoy fuera el {HOY}" in texto and "fecha real del sistema" in texto  # #77, en todos
     assert all(p in texto for p in e.en_que_fijarse)
     assert (enc.SECCION_HALLAZGOS in texto) == (nombre in enc.RECEPTORES)
     if nombre in ("datos", "tickets"):
@@ -167,7 +175,7 @@ def test_el_encargo_incluye_todos_los_campos(nombre):
 def test_los_hallazgos_van_completos_en_el_encargo():
     hallazgos = {"datos": {"hallazgos": [{"afirmacion": "x", "numeros": [], "fuentes": ["TD-00000000"]}],
                            "no_cubierto": ["y"]}}
-    texto = enc.armar_encargo(enc.encargo_de_prueba("sintesis", hallazgos))
+    texto = enc.armar_encargo(_prueba("sintesis", hallazgos))
     assert json.dumps(hallazgos, ensure_ascii=False, indent=2) in texto
 
 
@@ -176,30 +184,32 @@ def test_los_hallazgos_van_completos_en_el_encargo():
     ({"pregunta": "  "}, "pregunta"),
     ({"desde": "01/07/2026"}, "AAAA-MM-DD"),
     ({"desde": "2026-12-31", "hasta": "2026-07-01"}, "después"),
+    ({"hoy": "20/01/2027"}, "fecha del análisis"),
+    ({"hoy": "2026-12-23"}, "anterior al fin del período"),
     ({"en_que_fijarse": ()}, "fijarse"),
     ({"hallazgos": HALLAZGOS}, "no lleva hallazgos"),
     ({"subagente": "sintesis"}, "debe traerlos"),
     ({"subagente": "redaccion"}, "debe traerlos"),
 ])
 def test_un_encargo_incompleto_no_se_arma(cambios, en_error):
-    e = enc.Encargo(**{**enc.encargo_de_prueba("datos").__dict__, **cambios})
+    e = enc.Encargo(**{**_prueba("datos").__dict__, **cambios})
     with pytest.raises(ValueError, match=en_error):
         enc.armar_encargo(e)
 
 
 def test_el_encargo_de_datos_trae_las_practicas_y_sintesis_no():
     """#73: medir el motivo dentro del grupo, comparar con un grupo parecido, buscar desde cuándo, combinar filtros."""
-    texto = enc.armar_encargo(enc.encargo_de_prueba("datos"))
+    texto = enc.armar_encargo(_prueba("datos"))
     assert enc.SECCION_PRACTICAS in texto and all(p in texto for p in enc.PRACTICAS["datos"])
     for clave in ("dentro del grupo", "grupo parecido", "desde cuándo", "excluir"):
         assert clave in texto, clave
-    assert enc.SECCION_PRACTICAS not in enc.armar_encargo(enc.encargo_de_prueba("sintesis", HALLAZGOS))
+    assert enc.SECCION_PRACTICAS not in enc.armar_encargo(_prueba("sintesis", HALLAZGOS))
     assert '"origen"' in texto and "declarado" in texto
 
 
 def test_el_encargo_de_tickets_trae_sus_practicas():
     """#75: un conteo no es una tasa, normalizar con el volumen, períodos del mismo largo, el nivel normal."""
-    texto = enc.armar_encargo(enc.encargo_de_prueba("tickets"))
+    texto = enc.armar_encargo(_prueba("tickets"))
     assert enc.SECCION_PRACTICAS in texto and all(p in texto for p in enc.PRACTICAS["tickets"])
     for clave in ("no es una tasa", "normalizarlos con el volumen", "mismo largo", "nivel bajo y constante"):
         assert clave in texto, clave
@@ -212,7 +222,7 @@ def test_datos_tiene_30_turnos():
 
 @pytest.mark.parametrize("nombre", list(ESPERADAS))
 def test_los_encargos_de_prueba_no_dan_pistas(nombre):
-    e = enc.encargo_de_prueba(nombre)
+    e = _prueba(nombre)
     texto = " ".join(e.en_que_fijarse + enc.PRACTICAS.get(nombre, ()))
     for pista in PISTAS:
         assert pista not in texto, (nombre, pista)
@@ -417,14 +427,49 @@ def test_el_tope_de_turnos_llega_al_cli(nombre):
 
 def test_el_encargo_de_sintesis_y_redaccion_trae_las_fuentes_completas():
     fuentes = {F_TASA: FUENTE_TASA}
-    texto = enc.armar_encargo(enc.encargo_de_prueba("redaccion", SINTESIS_OK, fuentes))
+    texto = enc.armar_encargo(_prueba("redaccion", SINTESIS_OK, fuentes))
     assert enc.SECCION_FUENTES in texto and f"- {F_TASA}: `{FUENTE_TASA}`" in texto
     with pytest.raises(ValueError, match="no recibe fuentes"):
-        enc.armar_encargo(enc.encargo_de_prueba("datos", None, fuentes))
+        enc.armar_encargo(_prueba("datos", None, fuentes))
 
 
 @pytest.mark.parametrize("nombre", ["datos", "tickets", "sintesis"])
 def test_el_formato_pide_fuente_id(nombre):
-    texto = enc.armar_encargo(enc.encargo_de_prueba(nombre, HALLAZGOS if nombre in enc.RECEPTORES else None))
+    texto = enc.armar_encargo(_prueba(nombre, HALLAZGOS if nombre in enc.RECEPTORES else None))
     assert "fuente_id" in texto
     assert "fuente_id" in sub.SUBAGENTES[nombre].prompt
+
+
+# ---- Fecha del análisis y fuentes citadas (#77) ----
+
+def test_la_fecha_del_analisis_sale_de_metadatos(tmp_path):
+    from mcp_investigacion.consultas import fecha_de_corte
+    ruta = tmp_path / "analitica.db"
+    g.escribir(g.construir(), ruta)
+    assert fecha_de_corte(ruta) == g.CORTE.isoformat()
+
+
+def test_la_fecha_del_analisis_no_esta_escrita_a_mano_en_el_codigo():
+    for archivo in ("encargos.py", "probar.py", "subagentes.py"):
+        assert g.CORTE.isoformat() not in (RAIZ / "investigacion" / archivo).read_text(encoding="utf-8"), archivo
+
+
+def test_sintesis_recibe_solo_las_fuentes_citadas_en_los_hallazgos():
+    """#77: la corrida 083445 recibió las 41 consultas de las corridas, y leyó como faltantes las no citadas."""
+    no_citada = fuente_id("tasa_devoluciones(agrupar_por='motivo')")
+    fuentes = {F_TASA: FUENTE_TASA, F_INFORME: "informes_calidad()", no_citada: "tasa_devoluciones(agrupar_por='motivo')"}
+    hallazgos = {"datos": {"hallazgos": [{"afirmacion": "x", "numeros": [NUM], "fuentes": [F_TASA, F_INFORME]}],
+                           "no_cubierto": []},
+                 "tickets": {"hallazgos": [], "no_cubierto": []}}
+    e = _prueba("sintesis", hallazgos, fuentes)
+    assert enc.fuentes_citadas(e) == {F_TASA: FUENTE_TASA, F_INFORME: "informes_calidad()"}
+    seccion = enc.armar_encargo(e).split(enc.SECCION_FUENTES, 1)[1]
+    assert F_TASA in seccion and F_INFORME in seccion and no_citada not in seccion
+
+
+def test_redaccion_recibe_solo_las_fuentes_de_la_sintesis():
+    no_citada = fuente_id("tasa_devoluciones(agrupar_por='motivo')")
+    citadas = enc.citadas("redaccion", SINTESIS_OK)
+    fuentes = {i: f"consulta {i}" for i in citadas} | {no_citada: "otra"}
+    assert set(enc.fuentes_citadas(_prueba("redaccion", SINTESIS_OK, fuentes))) == citadas and citadas
+    assert no_citada not in enc.armar_encargo(_prueba("redaccion", SINTESIS_OK, fuentes))

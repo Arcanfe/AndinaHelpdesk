@@ -23,9 +23,9 @@ from claude_agent_sdk import (AssistantMessage, ClaudeSDKClient, ResultMessage, 
                               ToolUseBlock, UserMessage)
 
 from agente.configuracion import inspeccionar
-from mcp_investigacion.consultas import ErrorArranqueInvestigacion, comprobar_base
+from mcp_investigacion.consultas import ErrorArranqueInvestigacion, fecha_de_corte
 
-from .encargos import armar_encargo, encargo_de_prueba
+from .encargos import armar_encargo, encargo_de_prueba, fuentes_citadas
 from .salidas import ErrorSalidaSubagente, validar
 from .subagentes import SUBAGENTES, TOPE_COSTO_USD, comprobar_herramientas, opciones
 
@@ -159,14 +159,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     nombre = args.subagente
 
-    if SUBAGENTES[nombre].herramientas:
-        try:
-            comprobar_base()
-        except ErrorArranqueInvestigacion as e:
-            print(e, file=sys.stderr)
-            return 1
-    hallazgos, fuentes_recibidas = hallazgos_para(nombre, args.hallazgos)
-    encargo = armar_encargo(encargo_de_prueba(nombre, hallazgos, fuentes_recibidas))
+    try:
+        hoy = fecha_de_corte()  # Todos la necesitan (#77): comprueba la base y lee el corte de metadatos
+    except ErrorArranqueInvestigacion as e:
+        print(e, file=sys.stderr)
+        return 1
+    hallazgos, fuentes_corridas = hallazgos_para(nombre, args.hallazgos)
+    pedido_encargo = encargo_de_prueba(nombre, hallazgos, fuentes_corridas, hoy=hoy)
+    fuentes_recibidas = fuentes_citadas(pedido_encargo)  # Solo lo citado en los hallazgos (#77)
+    encargo = armar_encargo(pedido_encargo)
 
     print(f"Comprobando sin costo las herramientas de {nombre}…")
     herramientas, servidores = asyncio.run(inspeccionar(opciones(nombre)))
@@ -191,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         error = e.a_json()
     carpeta = REGISTROS / f"{datetime.now():%Y-%m-%d_%H%M%S}-{nombre}"
     _guardar(carpeta, nombre, encargo, corrida, salida, error,
-             corrida.fuentes_vistas if SUBAGENTES[nombre].herramientas else (fuentes_recibidas or {}))
+             corrida.fuentes_vistas if SUBAGENTES[nombre].herramientas else fuentes_recibidas)
 
     print(corrida.texto_final if nombre == "redaccion" or salida is None
           else json.dumps(salida, ensure_ascii=False, indent=2))

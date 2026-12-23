@@ -141,8 +141,8 @@ mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre
 investigacion/    # Subagentes de investigación (5.2, bitácora #72); el coordinador es de la 5.3
   subagentes.py   # Las 4 definiciones (datos, tickets, sintesis, redaccion), Haiku: definicion() → AgentDefinition;
                   # opciones() para correr uno solo; comprobar_herramientas()
-  encargos.py     # Encargo y armar_encargo(): pregunta, período, en qué fijarse, prácticas (datos, #73), formato y
-                  # hallazgos; encargos de prueba
+  encargos.py     # Encargo y armar_encargo(): pregunta, período, fecha del análisis (#77), en qué fijarse, prácticas
+                  # (datos #73, tickets #75), formato, hallazgos y solo las fuentes citadas (#77); encargos de prueba
   salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas)
   probar.py       # python -m investigacion.probar: corre un subagente solo; recoge del stream los fuente_id, las llamadas
                   # al modelo (lo que limita max_turns, #74) y el costo. Usa la API
@@ -184,7 +184,8 @@ tests/
   test_investigacion_subagentes.py # 5.2 sin API: cada subagente con exactamente sus herramientas (síntesis y redacción
                            # ninguna), mínimo privilegio, prompts sin pistas, encargo completo, validación de salidas
                            # (origen medido/declarado y los números inválidos de las corridas reales, #73); citas por
-                           # fuente_id y el tope de turnos en el comando del CLI (#74)
+                           # fuente_id y el tope de turnos en el comando del CLI (#74); fecha del análisis
+                           # desde metadatos y solo las fuentes citadas (#77)
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -679,6 +680,12 @@ usuario la inicie.
 - Subagentes (#75): el encargo de **tickets** trae su sección "Cómo investigar": un conteo no es una tasa (sin volumen
   no se concluye que algo sube); reportar los conteos y dejar en `no_cubierto` que hay que normalizarlos; comparar
   períodos del mismo largo o decirlo; el problema empieza cuando el conteo se separa de un nivel bajo y constante.
+- Subagentes (#77): todo encargo trae la **fecha del análisis** = la **fecha de corte** de los datos, leída de
+  `metadatos` (`consultas.fecha_de_corte()`, nunca escrita a mano): el modelo investiga como si hoy fuera esa fecha y no
+  la compara con la fecha real del entorno. El encargo rechaza una fecha anterior al fin del período.
+- Subagentes (#77): la sección "Fuentes citadas" del encargo trae **solo los `fuente_id` citados** en lo que recibe
+  (síntesis: los de los hallazgos; redacción: los de causas y contradicciones), no todas las consultas de las corridas
+  (`fuentes_citadas()` en `investigacion/encargos.py`).
 - Subagentes (#74): **`max_turns` cuenta llamadas al modelo** (medido: con 3, el CLI cortó tras 3 llamadas y 10
   herramientas pedidas en paralelo), no herramientas. `num_turns` del resultado cuenta otra cosa (≈ herramientas + 1):
   no se compara con el tope. `probar` cuenta las llamadas al modelo (`message_id` distintos). Datos usa unas 8 de 30.
