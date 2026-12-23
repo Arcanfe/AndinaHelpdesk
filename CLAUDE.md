@@ -57,6 +57,10 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   `analitica.db` (base aparte, fuera de git; **no toca `andina.db`** y se niega a escribir en ella) con pedidos de julio a
   diciembre de 2026 y las causas plantadas, y reescribe `analitica/causas_esperadas.json` (en git). Determinista, sin API.
   Después de cambiar el generador, regenerar y subir el JSON (si no, falla `tests/test_generar_analitica.py`).
+- Servidor MCP de investigación (5.1): `python -m mcp_investigacion` (stdio; sin llaves). Lo arranca un cliente MCP;
+  está en `.mcp.json` como `andina_investigacion` (mismo `ANDINA_PYTHON` que `andina`) y sus 4 herramientas están en
+  `allow`. Abre `analitica.db` **en solo lectura**; si falta o tiene el esquema viejo, no arranca (correr
+  `python scripts/generar_analitica.py`). `ANDINA_RUTA_ANALITICA` (opcional) cambia la base; la usan las pruebas.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -90,7 +94,8 @@ pedidos/
   servicio.py     # obtener_pedido(numero), consultar_pedidos(texto, estado, desde, hasta)
 base_datos/
   esquema.sql     # Tablas de andina.db (desde la 4.8, también facturas_extraidas, devoluciones_extraidas y sus líneas/productos)
-  conexion.py     # conectar(ruta), verificar(ruta) y diferencias_de_esquema(ruta) (contra esquema.sql), a_pesos(monto)
+  conexion.py     # conectar(ruta, solo_lectura=), verificar(ruta, esquema=) y diferencias_de_esquema(ruta, esquema=)
+                  # (por defecto contra esquema.sql; solo lee), a_pesos(monto)
   esquema_analitica.sql # Tablas de analitica.db (5.0): proveedores, productos, pedidos, items_pedido, devoluciones,
                   # tickets e informes_calidad. Aparte de esquema.sql: no es la base del agente de clientes
 scripts/
@@ -119,6 +124,11 @@ mcp_server/
   recursos/       # Textos de los resources (text/markdown):
     politica_reembolsos.md # andina://politica-reembolsos (solo reglas que el código aplica hoy)
     faqs.md       # andina://faqs (preguntas frecuentes; no prometer nada que el sistema no haga)
+mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre analitica.db, aparte de andina
+  __main__.py     # Entrada: python -m mcp_investigacion
+  consultas.py    # DEFINICIONES y ejecutar(): tasa_devoluciones, entregas_tarde, buscar_tickets, informes_calidad;
+                  # validación en código, fuente citable, conectar_lectura() y comprobar_base() (fallar rápido)
+  servidor.py     # Publica las 4 herramientas por stdio (sin resources); errores con isError, como andina
 tests/
   conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos/_repo_tickets; vigila andina.db
   test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
@@ -147,6 +157,8 @@ tests/
                            # lote de reintentos, guardar dos veces sin duplicar, CHECK y cascada, muestra estratificada, main
   test_generar_analitica.py # 5.0 sin API: determinista y local (cambiar un mes o una probabilidad), causas A y B con SQL
                            # (y que el control y el resto no suban), trampa, contradicción, JSON igual a git, nada real
+  test_mcp_investigacion.py # 5.1 sin API: mismos números que causas_esperadas.json, solo lectura, límite de tickets,
+                           # validacion, fuente, descripciones sin pistas, stdio (las 4, nada de andina), arranque y permisos
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -299,7 +311,7 @@ usuario la inicie.
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
 | 5.0 | Datos históricos con causas plantadas: `analitica.db` aparte y `analitica/causas_esperadas.json` (2.935 pedidos; A: defectuoso 1,8 % → 21,3 %; B: llegó tarde 0,7 % → 12,7 %; diciembre sin A ni B: 5,4 %, bitácora #69) | ✅ Terminada |
-| 5.1 | Herramientas de solo lectura para investigar | ⏳ Pendiente |
+| 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70) | ✅ Terminada |
 | 5.2 | Subagentes | ⏳ Pendiente |
 | 5.3 | Coordinador con subagentes en paralelo | ⏳ Pendiente |
 | 5.4 | Fuentes y contradicciones | ⏳ Pendiente |
@@ -571,6 +583,26 @@ usuario la inicie.
 - Datos históricos (5.0): la **semilla se eligió con un criterio** (`SEMILLA = 5002`): con la 5000, "llegó tarde" fuera
   de B pasaba de 2 a 26 casos solo por azar, un patrón falso que imitaba una causa. Las pruebas exigen que el ruido no
   imite las causas (control, resto de combinaciones, trampa).
+- Investigación (5.1, bitácora #70): servidor MCP **`andina_investigacion`** (`mcp_investigacion/`), aparte de `andina`:
+  no expone ninguna herramienta del agente de clientes, no abre `andina.db` ni necesita llaves. Abre `analitica.db` con
+  **`mode=ro` + `query_only`** (`conectar(ruta, solo_lectura=True)`). Al arrancar comprueba que la base exista y tenga
+  todo `esquema_analitica.sql` (fallar rápido, #57).
+- Investigación (5.1): **sin SQL libre**. Cuatro herramientas con parámetros de listas cerradas: `tasa_devoluciones`
+  y `entregas_tarde` (`agrupar_por`, `filtros`, `desde`, `hasta`), `buscar_tickets` (`texto`, `categoria`, `desde`,
+  `hasta`, `limite` de 1 a 50, por defecto 20) e `informes_calidad` (`proveedor`, `lote`). El SQL lo arma el código con
+  columnas fijas y valores con `?`. Cada valor de filtro se compara con los que existen en la base (sin distinguir
+  mayúsculas ni tildes) y, si no existe, `validacion` con la lista de los válidos.
+- Investigación (5.1): `tasa_devoluciones` mide por **línea de pedido** y `entregas_tarde` por **pedido**; las fechas
+  son las del pedido (en `buscar_tickets`, las del ticket). El **motivo** (filtro o agrupación) solo separa el
+  numerador: las líneas son todas las del grupo. Las tasas van **siempre con sus conteos** y con 4 decimales, como el JSON.
+- Investigación (5.1): cada resultado trae **`fuente`**: la herramienta y sus parámetros normalizados (ordenados, sin
+  vacíos, con los valores por defecto y los nombres como están en la base), por ejemplo
+  `tasa_devoluciones(agrupar_por='mes', filtros={'categoria': 'audifonos'})`. Mismos parámetros, misma fuente: se puede
+  citar y repetir.
+- Investigación (5.1): mismos errores que la 2.3 (#31): se **reusan** `ErrorHerramienta`, `ErrorTransitorio` y
+  `ErrorInterno` de `asistente/herramientas.py`, con su `a_json()`. Una lista vacía (un lote sin informes) no es error.
+- Investigación (5.1): las descripciones dicen para qué sirve cada herramienta, qué devuelve y cómo leerlo, **sin cifras
+  ni nombres de las causas** (lo revisa una prueba). Permisos: las 4 en `allow` (solo leen).
 
 ## Pendientes para fases futuras
 

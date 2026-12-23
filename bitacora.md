@@ -157,6 +157,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 67 | 2026-12-22 | 4 | 💡 | Cierre de la Fase 4 |
 | 68 | 2026-12-22 | 5 | 🏛️ | Inicio de la Fase 5: etapas y tres decisiones |
 | 69 | 2026-12-22 | 5 | 🏛️ | Datos históricos con causas plantadas: una base aparte, un generador local y una semilla elegida con criterio |
+| 70 | 2026-12-23 | 5 | 🏛️ | Servidor MCP de investigación: solo lectura, sin SQL libre y con una fuente para citar |
 
 ---
 
@@ -4672,5 +4673,92 @@ entre 0,25 % y 0,58 %, sin saltos de 10 veces.
 - **Censura por la derecha:** medir antes de que los hechos alcancen a ocurrir hace que el último periodo parezca mejor.
 - **Tasas bajas y conteos chicos:** de 2 a 26 casos es "10 veces más" y sigue siendo ruido. Un reporte debe dar los
   conteos, no solo los porcentajes.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 70. 🏛️ Servidor MCP de investigación: solo lectura, sin SQL libre y con una fuente para citar
+
+**Contexto:** la 5.0 dejó `analitica.db` con las causas plantadas (#69). Los agentes de investigación de las etapas
+siguientes necesitan leer esos datos, y la #68 decidió que lo hagan por un servidor MCP aparte, de solo lectura y sin las
+herramientas del agente de clientes. La 5.1 construye esa puerta. Todavía no hay agentes.
+
+**Decisión / Cambio:**
+- **Servidor `andina_investigacion`** (`mcp_investigacion/`, stdio), registrado en `.mcp.json` junto a `andina`. El
+  agente de clientes no lo ve: solo toma la entrada `andina` y usa `strict_mcp_config` (#46).
+- **Solo lectura en dos capas:** `conectar(ruta, solo_lectura=True)` abre con `mode=ro` (SQLite rechaza cualquier
+  escritura en el archivo) y además `PRAGMA query_only` (rechaza también lo que no toca el archivo, como una tabla
+  temporal). La comprobación de esquema de `base_datos` ahora también abre en solo lectura, para `andina` y para
+  `analitica`: comprobar no tiene por qué poder escribir.
+- **Fallar rápido** (#57): al arrancar, la base debe existir y tener todo `esquema_analitica.sql`. Si no, mensaje a
+  stderr ("corre `python scripts/generar_analitica.py`") y código 1. `diferencias_de_esquema()` recibe ahora el `.sql`
+  contra el cual comparar, en vez de copiar la función.
+- **Cuatro herramientas con parámetros:**
+
+| Herramienta | Unidad | Parámetros | Devuelve |
+|---|---|---|---|
+| `tasa_devoluciones` | Línea de pedido | `agrupar_por` (mes, proveedor, categoría, producto, transportadora, región, motivo), `filtros`, `desde`, `hasta` | Por grupo y total: líneas, devoluciones, tasa |
+| `entregas_tarde` | Pedido | `agrupar_por` (mes, transportadora, región), `filtros`, `desde`, `hasta` | Pedidos, pedidos tarde, tasa, días de retraso promedio |
+| `buscar_tickets` | Ticket | `texto`, `categoria`, `desde`, `hasta`, `limite` (1 a 50, por defecto 20) | `total`, `devueltos` y los tickets |
+| `informes_calidad` | Informe | `proveedor`, `lote` | `total` y los informes |
+
+- **El motivo solo separa el numerador:** "tasa de defectuoso de los audífonos del proveedor A" son las devoluciones por
+  defectuoso sobre **todas** las líneas de esos audífonos. Si el motivo filtrara también las líneas, la tasa por motivo
+  sería siempre 100 %.
+- **Fuente citable** en cada resultado: `tasa_devoluciones(agrupar_por='mes', filtros={'categoria': 'audifonos'})`.
+  Parámetros ordenados, sin los vacíos, con los valores por defecto (`limite=20`) y los nombres como están en la base
+  (quien escribe "puerto ambar" recibe la fuente con "Puerto Ámbar"). Con la misma fuente se repite la misma consulta.
+- **Errores iguales a los de la 2.3** (#31): se reusan las clases de `asistente/herramientas.py`. Un dato mal escrito
+  da `validacion` con lo que se esperaba (las agrupaciones, los filtros o los valores válidos: la lección de la #32); una
+  base que no responde, `transitorio`; cualquier otra cosa, `interno`. Un lote sin informes es una lista vacía, no un error.
+- **Descripciones** que dicen para qué sirve cada herramienta, qué devuelve y cómo leerlo, **sin pistas**: una prueba
+  revisa que no nombren el proveedor, la transportadora, la región, el lote ni los meses de las causas.
+- **Permisos:** las 4 herramientas en `allow` de `.claude/settings.json`, porque solo leen. Una prueba exige que sean
+  exactamente esas 4 y que ninguna esté en `ask` ni en `deny`.
+- **48 pruebas nuevas** (`tests/test_mcp_investigacion.py`, sin API), 822 en total. Las principales: las herramientas
+  dan **los mismos números que `causas_esperadas.json`** (A, control, B por motivo y por entregas, y los 6 meses); la
+  base no se puede escribir y no cambia después de usar las 4; el límite de tickets se respeta; 17 entradas inválidas
+  dan `validacion`; y el servidor por stdio lista exactamente 4 herramientas, ninguna de `andina`. Una llamada a
+  `procesar_reembolso` responde que no existe.
+
+**Alternativa descartada: una herramienta de SQL libre** (`consultar_sql(sql)`), que era la opción más flexible y la más
+corta de escribir.
+- *Seguridad:* aunque la base esté en `mode=ro`, el SQL libre abre todo lo demás: leer cualquier tabla, `ATTACH` de otro
+  archivo (por ejemplo `andina.db`, con datos de clientes) o consultas pesadas que dejan el servidor ocupado. Con
+  parámetros de listas cerradas, lo que se puede pedir es lo que está en el schema.
+- *Validación:* con SQL libre, un error del modelo llega como un error de SQLite ("no such column: provedor"), sin la
+  lista de lo válido. Con parámetros, el error dice qué agrupaciones, filtros y valores existen, y el modelo se corrige
+  en el siguiente intento (#32).
+- *Conteos y tasas:* con SQL libre, el modelo decide qué dividir. Puede dar una tasa sin su conteo, o filtrar el motivo
+  también en el denominador y obtener 100 %. Aquí la definición de la tasa está en el código, igual en todas las
+  llamadas, y los conteos van siempre al lado (#69: de 2 a 26 casos es "10 veces más").
+- *Fuente:* "una consulta SQL" no es una cita que un lector pueda revisar ni comparar con otra. "tasa_devoluciones con
+  estos filtros" sí: la 5.4 necesita contrastar fuentes, y para eso tienen que ser comparables.
+- *Lo que se pierde:* preguntas que las herramientas no cubren (por ejemplo, la tasa por producto **y** región a la
+  vez). Si un agente lo necesita, se agrega una agrupación o un filtro, a propósito y con prueba, no una puerta abierta.
+
+**Otras alternativas descartadas:**
+- *Reusar `herramientas.ejecutar()` de andina.* Exige una `Sesion` de cliente y verificación de identidad (#45) que aquí
+  no tienen sentido, y mezclaría las dos puertas en un solo registro de herramientas. Se reusa solo el formato de errores.
+- *Abrir la base sin `mode=ro` y confiar en que las herramientas solo hacen `SELECT`.* La garantía quedaría en el código
+  de cada consulta. Con `mode=ro` la da SQLite, aunque mañana alguien agregue una consulta con un error (#9: las reglas
+  van donde no se pueden saltar).
+- *Resultados sin fuente, citados por el agente con sus palabras.* El agente podría citar una consulta que no hizo, o
+  describirla distinto cada vez. La fuente la escribe el servidor.
+- *Un `limite` sin máximo en `buscar_tickets`.* Con 443 tickets se llenaría el contexto del agente. Con un máximo de 50
+  y el `total` al lado, el agente sabe cuándo está viendo solo una parte (eso es de la 5.5: cobertura parcial).
+- *Buscar el texto con `LOWER` de SQLite.* Solo entiende mayúsculas del ASCII: "ÁMBAR" no encontraría "Ámbar". El texto
+  se compara en Python, sin mayúsculas ni tildes, igual que los filtros.
+
+**Concepto para aprender:**
+- **Herramientas con parámetros en vez de una puerta general:** el modelo elige entre opciones que el código entiende y
+  valida. Es la misma idea de los `enum` con "otro" de la extracción (#62), aplicada a una consulta.
+- **Mínimo privilegio en capas:** servidor aparte (sin herramientas de clientes), base aparte, `mode=ro` y
+  `query_only`, sin SQL libre, y permisos en `allow` solo porque nada de esto escribe.
+- **Fuente citable:** si cada número llega con la consulta que lo produjo, después se pueden comparar dos fuentes o
+  repetir una. Es la base de "fuentes y contradicciones" (5.4).
+- **La definición de la métrica vive en el código,** no en cada pregunta del modelo: la tasa es la misma en todas las
+  llamadas y coincide con la de la respuesta correcta.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

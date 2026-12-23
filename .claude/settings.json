@@ -5,7 +5,11 @@
       "mcp__andina__buscar_pedidos",
       "mcp__andina__obtener_detalle_pedido",
       "mcp__andina__contar_pedidos_por_estado",
-      "mcp__andina__escalar_a_humano"
+      "mcp__andina__escalar_a_humano",
+      "mcp__andina_investigacion__tasa_devoluciones",
+      "mcp__andina_investigacion__entregas_tarde",
+      "mcp__andina_investigacion__buscar_tickets",
+      "mcp__andina_investigacion__informes_calidad"
     ],
     "ask": [
       "mcp__andina__procesar_reembolso",

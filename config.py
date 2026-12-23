@@ -18,6 +18,14 @@ RUTA_BD: Path = (
     Path(os.environ["ANDINA_RUTA_BD"]) if os.getenv("ANDINA_RUTA_BD") else Path(__file__).resolve().parent / "andina.db"
 )
 
+# Base de la investigación (Fase 5, 5.1): analitica.db en la raíz, de solo lectura para el servidor andina_investigacion.
+# ANDINA_RUTA_ANALITICA (opcional) la cambia; la usan las pruebas para arrancar el servidor con una base temporal.
+RUTA_ANALITICA: Path = (
+    Path(os.environ["ANDINA_RUTA_ANALITICA"])
+    if os.getenv("ANDINA_RUTA_ANALITICA")
+    else Path(__file__).resolve().parent / "analitica.db"
+)
+
 
 # Llave secreta para el hash (HMAC) de los emails en los intentos fallidos de verificación (etapa 4.2, bitácora #56).
 CLAVE_INTENTOS: str | None = os.getenv("ANDINA_CLAVE_INTENTOS") or None

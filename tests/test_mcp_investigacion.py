@@ -1,0 +1,318 @@
+"""Servidor MCP de investigación, de solo lectura (etapa 5.1, bitácora #70). Sin API.
+
+Usa una base temporal generada con scripts/generar_analitica.py (la misma semilla que analitica/causas_esperadas.json),
+nunca analitica.db ni andina.db. Revisa que las herramientas den los mismos números que la respuesta correcta, que la
+base no se pueda escribir, el límite de tickets, los errores de validación, la fuente, y que el servidor por stdio no
+exponga nada de andina.
+"""
+
+import asyncio
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from mcp import ClientSession, StdioServerParameters, stdio_client
+
+from asistente.herramientas import ErrorHerramienta
+from mcp_investigacion import consultas
+from mcp_server.servidor import HERRAMIENTAS_EXPUESTAS
+from scripts import generar_analitica as g
+
+RAIZ = Path(__file__).resolve().parent.parent
+ESPERADO = json.loads((RAIZ / "analitica" / "causas_esperadas.json").read_text(encoding="utf-8"))
+CAUSA = {c["id"]: c for c in ESPERADO["causas"]}
+PREFIJO = "mcp__andina_investigacion__"
+
+PROVEEDOR_A = dict(g.PROVEEDORES)[g.PROVEEDOR_A]
+PROVEEDOR_CONTROL = dict(g.PROVEEDORES)[g.PROVEEDOR_CONTROL]
+FILTRO_B = {"transportadora": g.TRANSPORTADORA_B, "region": g.REGION_B}
+ANTES_A, DESDE_A = "2026-10-31", "2026-11-01"
+ANTES_B, DESDE_B = "2026-10-14", "2026-10-15"
+
+
+@pytest.fixture(scope="module")
+def base(tmp_path_factory) -> Path:
+    ruta = tmp_path_factory.mktemp("investigacion") / "analitica.db"
+    g.escribir(g.construir(), ruta)
+    return ruta
+
+
+def _llamar(base: Path, nombre: str, **entrada) -> dict:
+    return json.loads(consultas.ejecutar(nombre, entrada, base))
+
+
+def _error(base: Path, nombre: str, **entrada) -> dict:
+    with pytest.raises(ErrorHerramienta) as info:
+        consultas.ejecutar(nombre, entrada, base)
+    return json.loads(info.value.a_json())["error"]
+
+
+def _antes_despues(base, herramienta, filtros, hasta_antes, desde_despues, **extra) -> tuple[dict, dict]:
+    antes = _llamar(base, herramienta, agrupar_por="mes", filtros=filtros, hasta=hasta_antes, **extra)["total"]
+    despues = _llamar(base, herramienta, agrupar_por="mes", filtros=filtros, desde=desde_despues, **extra)["total"]
+    return antes, despues
+
+
+# ---- Los mismos números que causas_esperadas.json ----
+
+def test_causa_a_antes_y_despues(base):
+    filtros = {"proveedor": PROVEEDOR_A, "categoria": "audifonos", "motivo": "defectuoso"}
+    antes, despues = _antes_despues(base, "tasa_devoluciones", filtros, ANTES_A, DESDE_A)
+    c = CAUSA["A"]["cuanto"]
+    assert (antes["lineas"], antes["devoluciones"], antes["tasa"]) == (
+        c["lineas_antes"], c["devoluciones_antes"], c["tasa_antes"])
+    assert (despues["lineas"], despues["devoluciones"], despues["tasa"]) == (
+        c["lineas_despues"], c["devoluciones_despues"], c["tasa_despues"])
+
+
+def test_control_antes_y_despues(base):
+    filtros = {"proveedor": PROVEEDOR_CONTROL, "categoria": "audifonos", "motivo": "defectuoso"}
+    antes, despues = _antes_despues(base, "tasa_devoluciones", filtros, ANTES_A, DESDE_A)
+    c = ESPERADO["control"]["cuanto"]
+    assert (antes["lineas"], antes["tasa"], despues["lineas"], despues["tasa"]) == (
+        c["lineas_antes"], c["tasa_antes"], c["lineas_despues"], c["tasa_despues"])
+
+
+def test_causa_b_llego_tarde_antes_y_despues(base):
+    antes, despues = _antes_despues(base, "tasa_devoluciones", {**FILTRO_B, "motivo": "llego_tarde"}, ANTES_B,
+                                    DESDE_B)
+    c = CAUSA["B"]["cuanto"]
+    assert (antes["lineas"], antes["devoluciones"], antes["tasa"]) == (
+        c["lineas_antes"], c["devoluciones_antes"], c["tasa_antes"])
+    assert (despues["lineas"], despues["devoluciones"], despues["tasa"]) == (
+        c["lineas_despues"], c["devoluciones_despues"], c["tasa_despues"])
+
+
+def test_causa_b_entregas_tarde_antes_y_despues(base):
+    antes, despues = _antes_despues(base, "entregas_tarde", FILTRO_B, ANTES_B, DESDE_B)
+    c = CAUSA["B"]["cuanto"]
+    assert (antes["pedidos"], antes["tasa_tarde"]) == (c["pedidos_antes"], c["tasa_tarde_antes"])
+    assert (despues["pedidos"], despues["tasa_tarde"]) == (c["pedidos_despues"], c["tasa_tarde_despues"])
+
+
+def test_por_mes_igual_que_la_trampa(base):
+    grupos = _llamar(base, "tasa_devoluciones", agrupar_por="mes")["grupos"]
+    por_mes = ESPERADO["trampa"]["cuanto"]["por_mes"]
+    assert [x["grupo"] for x in grupos] == list(por_mes)
+    for x in grupos:
+        m = por_mes[x["grupo"]]
+        assert (x["lineas"], x["devoluciones"], x["tasa"]) == (m["lineas"], m["devoluciones"], m["tasa_general"])
+    pedidos = {x["grupo"]: x["pedidos"] for x in _llamar(base, "entregas_tarde", agrupar_por="mes")["grupos"]}
+    assert pedidos == {mes: m["pedidos"] for mes, m in por_mes.items()}
+
+
+def test_agrupar_por_motivo_usa_las_mismas_lineas(base):
+    r = _llamar(base, "tasa_devoluciones", agrupar_por="motivo")
+    assert [x["grupo"] for x in r["grupos"]] == list(consultas.MOTIVOS)
+    assert {x["lineas"] for x in r["grupos"]} == {r["total"]["lineas"]}
+    assert sum(x["devoluciones"] for x in r["grupos"]) == r["total"]["devoluciones"]
+
+
+def test_motivos_iguales_a_los_del_generador_y_el_esquema():
+    assert consultas.MOTIVOS == g.MOTIVOS
+
+
+def test_contradiccion_con_informes_calidad(base):
+    r = _llamar(base, "informes_calidad", proveedor=PROVEEDOR_A, lote=ESPERADO["contradiccion"]["lote"])
+    assert [i["id"] for i in r["informes"]] == ESPERADO["contradiccion"]["informes"]
+    assert {i["resultado"] for i in r["informes"]} == {"aprobado"}
+    assert _llamar(base, "informes_calidad", lote="NO-EXISTE") == {
+        "fuente": "informes_calidad(lote='NO-EXISTE')", "total": 0, "informes": []}
+    assert _llamar(base, "informes_calidad")["total"] == len(g.INFORMES)
+
+
+# ---- Conteos junto a las tasas ----
+
+@pytest.mark.parametrize(("herramienta", "agrupar", "conteos"), [
+    ("tasa_devoluciones", "region", {"lineas", "devoluciones", "tasa"}),
+    ("entregas_tarde", "region", {"pedidos", "pedidos_tarde", "tasa_tarde"}),
+])
+def test_cada_tasa_va_con_sus_conteos(base, herramienta, agrupar, conteos):
+    r = _llamar(base, herramienta, agrupar_por=agrupar)
+    for fila in [*r["grupos"], r["total"]]:
+        assert conteos <= set(fila)
+
+
+# ---- Solo lectura ----
+
+def test_la_base_no_se_puede_escribir(base):
+    with consultas.conectar_lectura(base) as con:
+        with pytest.raises(sqlite3.OperationalError):
+            con.execute("INSERT INTO proveedores (id, nombre) VALUES (99, 'Intruso')")
+        with pytest.raises(sqlite3.OperationalError):
+            con.execute("CREATE TEMP TABLE x (a)")  # query_only: tampoco lo que no toca el archivo
+
+
+def test_las_herramientas_no_cambian_la_base(base):
+    antes = (base.stat().st_mtime_ns, base.stat().st_size)
+    _llamar(base, "tasa_devoluciones", agrupar_por="proveedor")
+    _llamar(base, "entregas_tarde", agrupar_por="region")
+    _llamar(base, "buscar_tickets", texto="retraso")
+    _llamar(base, "informes_calidad")
+    assert (base.stat().st_mtime_ns, base.stat().st_size) == antes
+
+
+# ---- Límite de tickets ----
+
+def test_el_limite_de_tickets_se_respeta(base):
+    r = _llamar(base, "buscar_tickets", categoria="envio_retrasado", limite=3)
+    assert r["devueltos"] == len(r["tickets"]) == 3 and r["total"] > 3
+    assert len(_llamar(base, "buscar_tickets")["tickets"]) == consultas.LIMITE_POR_DEFECTO
+
+
+@pytest.mark.parametrize("limite", [0, consultas.LIMITE_MAXIMO + 1, -5])
+def test_limite_fuera_de_rango_es_validacion(base, limite):
+    assert _error(base, "buscar_tickets", limite=limite)["tipo"] == "validacion"
+
+
+def test_buscar_tickets_sin_distinguir_mayusculas_ni_tildes(base):
+    assert _llamar(base, "buscar_tickets", texto="SIERRA CLARA")["total"] == \
+           _llamar(base, "buscar_tickets", texto="sierra clara")["total"] > 0
+    assert _llamar(base, "buscar_tickets", texto="audifonos")["total"] == \
+           _llamar(base, "buscar_tickets", texto="Audífonos")["total"] > 0
+
+
+# ---- Validación ----
+
+@pytest.mark.parametrize(("nombre", "entrada", "en_mensaje"), [
+    ("tasa_devoluciones", {"agrupar_por": "dia"}, "mes, proveedor"),
+    ("tasa_devoluciones", {}, "Falta el parámetro 'agrupar_por'"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "sql": "DROP TABLE pedidos"}, "Parámetros desconocidos: sql"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "filtros": {"color": "rojo"}}, "Filtros no permitidos: color"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "filtros": {"region": "Narnia"}}, "Sierra Clara"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "filtros": {"motivo": "aburrido"}}, "llego_tarde"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "desde": "01/11/2026"}, "AAAA-MM-DD"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "desde": "2026-02-30"}, "AAAA-MM-DD"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "desde": "2026-12-01", "hasta": "2026-11-01"}, "posterior"),
+    ("tasa_devoluciones", {"agrupar_por": "mes", "filtros": "audifonos"}, "objeto"),
+    ("entregas_tarde", {"agrupar_por": "proveedor"}, "mes, transportadora, region"),
+    ("entregas_tarde", {"agrupar_por": "mes", "filtros": {"proveedor": PROVEEDOR_A}}, "Filtros no permitidos"),
+    ("buscar_tickets", {"categoria": "queja"}, "envio_retrasado"),
+    ("buscar_tickets", {"limite": "diez"}, "entero"),
+    ("buscar_tickets", {"limite": True}, "entero"),
+    ("informes_calidad", {"proveedor": "Proveedor Inventado"}, PROVEEDOR_A),
+    ("ejecutar_sql", {}, "no existe"),
+])
+def test_parametro_invalido_es_validacion(base, nombre, entrada, en_mensaje):
+    error = _error(base, nombre, **entrada)
+    assert error["tipo"] == "validacion" and error["reintentable"] is False
+    assert en_mensaje in error["mensaje"]
+
+
+def test_filtro_sin_mayusculas_ni_tildes_se_normaliza(base):
+    r = _llamar(base, "tasa_devoluciones", agrupar_por="mes", filtros={"region": "puerto ambar"})
+    assert "'Puerto Ámbar'" in r["fuente"] and r["total"]["lineas"] > 0
+
+
+def test_base_que_falla_es_transitorio(tmp_path):
+    error = _error(tmp_path / "no_existe.db", "informes_calidad")
+    assert (error["tipo"], error["reintentable"]) == ("transitorio", True)
+
+
+# ---- Fuente ----
+
+def test_cada_resultado_trae_fuente_determinista(base):
+    llamadas = [("tasa_devoluciones", {"agrupar_por": "mes", "filtros": {"categoria": "audifonos"}}),
+                ("entregas_tarde", {"agrupar_por": "region"}),
+                ("buscar_tickets", {"texto": "retraso"}),
+                ("informes_calidad", {})]
+    for nombre, entrada in llamadas:
+        uno, dos = _llamar(base, nombre, **entrada), _llamar(base, nombre, **entrada)
+        assert uno["fuente"] == dos["fuente"] and uno["fuente"].startswith(f"{nombre}(")
+    assert _llamar(base, "buscar_tickets", texto="retraso")["fuente"] == \
+           "buscar_tickets(limite=20, texto='retraso')"  # Con el valor por defecto: la cita dice qué se vio
+    a = _llamar(base, "tasa_devoluciones", agrupar_por="mes", desde=DESDE_A)["fuente"]
+    b = _llamar(base, "tasa_devoluciones", agrupar_por="mes", desde=DESDE_B)["fuente"]
+    assert a != b
+
+
+# ---- Descripciones ----
+
+@pytest.mark.parametrize("definicion", consultas.DEFINICIONES, ids=lambda d: d["name"])
+def test_descripciones_claras_y_sin_pistas(definicion):
+    descripcion = definicion["description"]
+    assert "Devuelve" in descripcion and "fuente" in descripcion
+    for pista in ("Acústica", "Ceiba", "Sierra Clara", "Brisa", "L-BR", "noviembre", "octubre", "diciembre", "%"):
+        assert pista not in descripcion, f"{definicion['name']} da una pista de las causas: {pista}"
+    assert definicion["input_schema"]["additionalProperties"] is False
+
+
+# ---- Servidor por stdio ----
+
+async def _sesion_stdio(ruta: Path) -> dict:
+    params = StdioServerParameters(command=sys.executable, args=["-m", "mcp_investigacion"], cwd=str(RAIZ),
+                                   env={"ANDINA_RUTA_ANALITICA": str(ruta)})
+    async with stdio_client(params) as (lectura, escritura):
+        async with ClientSession(lectura, escritura) as sesion:
+            await sesion.initialize()
+            herramientas = (await sesion.list_tools()).tools
+            ok = await sesion.call_tool("tasa_devoluciones", {"agrupar_por": "mes"})
+            mal = await sesion.call_tool("tasa_devoluciones", {"agrupar_por": "dia"})
+            andina = await sesion.call_tool("procesar_reembolso", {"numero": "PED-0001", "monto": 1, "motivo": "x"})
+    return {"herramientas": herramientas, "ok": ok, "mal": mal, "andina": andina}
+
+
+@pytest.fixture(scope="module")
+def stdio(base) -> dict:
+    return asyncio.run(_sesion_stdio(base))
+
+
+def test_servidor_lista_exactamente_las_4(stdio):
+    assert {h.name for h in stdio["herramientas"]} == {"tasa_devoluciones", "entregas_tarde", "buscar_tickets",
+                                                       "informes_calidad"}
+
+
+def test_servidor_no_expone_ninguna_herramienta_de_andina(stdio):
+    assert not {h.name for h in stdio["herramientas"]} & set(HERRAMIENTAS_EXPUESTAS)
+    assert stdio["andina"].is_error
+    assert json.loads(stdio["andina"].content[0].text)["error"]["tipo"] == "validacion"
+
+
+def test_servidor_llamada_valida_e_invalida(stdio):
+    assert not stdio["ok"].is_error
+    assert json.loads(stdio["ok"].content[0].text)["fuente"] == "tasa_devoluciones(agrupar_por='mes')"
+    assert stdio["mal"].is_error
+    error = json.loads(stdio["mal"].content[0].text)["error"]
+    assert error["tipo"] == "validacion" and "mes" in error["mensaje"]
+
+
+def _arrancar(ruta: Path) -> subprocess.CompletedProcess:
+    env = {**os.environ, "ANDINA_RUTA_ANALITICA": str(ruta), "PYTHONIOENCODING": "utf-8"}
+    return subprocess.run([sys.executable, "-m", "mcp_investigacion"], cwd=RAIZ, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+
+def test_arranque_sin_base_se_detiene(tmp_path):
+    proceso = _arrancar(tmp_path / "no_existe.db")
+    assert proceso.returncode == 1
+    assert "generar_analitica.py" in proceso.stderr and proceso.stdout == ""
+
+
+def test_arranque_con_esquema_viejo_se_detiene(tmp_path):
+    ruta = tmp_path / "vieja.db"
+    with sqlite3.connect(ruta) as con:
+        con.execute("CREATE TABLE proveedores (id INTEGER PRIMARY KEY, nombre TEXT)")
+    con.close()
+    proceso = _arrancar(ruta)
+    assert proceso.returncode == 1
+    assert "esquema viejo" in proceso.stderr and "tabla tickets" in proceso.stderr
+
+
+# ---- Configuración de Claude Code ----
+
+def test_registrado_en_mcp_json():
+    servidores = json.loads((RAIZ / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert servidores["andina_investigacion"]["args"] == ["-m", "mcp_investigacion"]
+    assert servidores["andina"]["args"] == ["-m", "mcp_server"]  # andina no cambia
+
+
+def test_settings_permite_las_4_y_nada_mas():
+    permisos = json.loads((RAIZ / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]
+    reglas = {lista: {r.removeprefix(PREFIJO) for r in reglas if r.startswith(PREFIJO)}
+              for lista, reglas in permisos.items()}
+    assert reglas["allow"] == set(consultas.NOMBRES)
+    assert not reglas.get("ask") and not reglas.get("deny")
