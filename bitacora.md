@@ -169,6 +169,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 79 | 2026-12-23 | 5 | 🧪 | Primer informe: números sin fuente por no_cubierto, citas válidas pero incorrectas y errores que llegan más firmes |
 | 80 | 2026-12-23 | 5 | 💡 | La cadena completa (datos, tickets, síntesis, redacción) y el cierre de la 5.2 |
 | 81 | 2026-12-23 | 5 | 🏛️ | El coordinador: flujo en código y un modelo que solo decide la segunda vuelta |
+| 82 | 2026-12-23 | 5 | 🧪 | Primera investigación con el coordinador: las dos causas, el control, la trampa y la contradicción, por 0,086 USD |
 
 ---
 
@@ -6004,5 +6005,89 @@ aquí cuando se corra (¿la revisión pidió medir "llegó tarde" dentro del gru
 - **Un modelo que decide, con su salida validada como cualquier otra.** La revisión no puede pedir tres vueltas, ni
   llamar a redacción, ni gastar más: puede pedir hasta dos mediciones a quien tiene herramientas.
 - **En paralelo, el tope se reparte.** Un tope por corrida no limita la suma si se lanzan varias a la vez.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 82. 🧪 Primera investigación con el coordinador: las dos causas, el control, la trampa y la contradicción, por 0,086 USD
+
+**Contexto:** primera corrida real del coordinador de la #81 (`2026-12-23_095556-coordinador`, del usuario), con la
+pregunta y el período de prueba. Ocho pasos, todos válidos, sin nada en la cobertura:
+
+| Paso | Vuelta | Intentos | Llamadas al modelo | Costo |
+|---|---|---|---|---|
+| datos·que_cambio | 1 | 1 | 6 | 0,0074 USD |
+| datos·entregas | 1 | 1 | 9 | 0,0123 USD |
+| tickets | 1 | 1 | 7 | 0,0072 USD |
+| revisión | — | 1 | 1 | 0,0097 USD |
+| datos·verificacion-1 | 2 | **2** | 6 | 0,0194 USD |
+| datos·verificacion-2 | 2 | 1 | 3 | 0,0043 USD |
+| síntesis | — | 1 | 1 | 0,0161 USD |
+| redacción | — | 1 | 1 | 0,0095 USD |
+| **Total** | | | | **0,086 USD** (tope: 1 USD) |
+
+**Comparación con `causas_esperadas.json`:**
+
+| Qué se espera | JSON | Informe | |
+|---|---|---|---|
+| Causa A | defectuoso 8/442 = 1,8 % → 83/389 = 21,3 %, desde el 1 de nov | 83/389 = 21,3 % en nov–dic; nov 24,0 %, dic 20,3 %; inicio entre el 20 de oct y el 5 de nov (1 de 40 → 5 de 16) | ✅ exacto |
+| Control de A | Audio Ficticio 1,7 % → 1,5 % | Audio Ficticio por defectuoso, 8/526 = 1,5 % en nov–dic: "el defecto no es general a toda la categoría" | ✅ |
+| Causa B, entregas | 84,8 % tarde desde el 15 de oct | 72 de 85 tarde en dic (84,7 %), 22 de 26 en nov | ✅ |
+| Causa B, devoluciones **dentro del grupo** | "llegó tarde" 1/146 = 0,7 % → 25/197 = 12,7 % (desde el 15 de oct) | 1/113 = 0,9 % en jul–sep → 25/230 = 10,9 % en oct–dic (13,5 % en dic) | ✅ mismas 25 devoluciones; la base cambia porque usa octubre entero |
+| Control de B | la combinación, no cada una | Ceiba en otras regiones: 74/931 = 7,9 % en oct–dic, "no sube" | ✅ |
+| Trampa | dic sin A ni B: 62/1.156 = 5,4 % | "al excluir también a Ceiba en Sierra Clara, la tasa del resto baja a 5,4 %" (62/1.156) | ✅ exacto |
+| Contradicción | informe L-BR-2610 "0,3 %" frente a 21,3 % | contradicción 5: informes 0,3 % y 0,4 % frente a 24,0 % y 20,3 %; tienen más respaldo las devoluciones, y el lote queda sin vincular | ✅ |
+
+**Frente a la línea base de un solo agente** (Claude Code con el servidor, tabla de los apuntes de la #70): ese agente
+logró **7 de 7**, pero la trampa le dio **5,0 %** (57/1.135). Restó dos veces el solapamiento: las líneas que son de
+Acústica **y** de Ceiba en Sierra Clara a la vez. El coordinador da **5,4 %** exacto, porque `excluir` (#71) quita los dos
+grupos en una sola consulta, como una O, sin contar dos veces. Las dos investigaciones encuentran lo mismo. La
+diferencia es que esta vez lo hizo una cadena de subagentes con Haiku, con salidas validadas en código y sin que
+nadie la guiara a mano, y que el número de la trampa es exacto.
+
+**Lecciones:**
+
+1. **Los encargos enfocados resolvieron la causa B a la primera.** Con el encargo grande ("¿por qué subieron las
+   devoluciones?"), datos midió "llegó tarde" dentro de Ceiba × Sierra Clara una vez en tres corridas (080100 sí;
+   080715 y 090714 no, #76 y #80). Con el enfoque `entregas`, que pide medirlo dentro del grupo frente a antes,
+   `datos·entregas` lo hizo en la primera vuelta (`TD-b6795bc0`: 1 → 25 devoluciones). No hizo falta una regla nueva
+   en el prompt: el mismo pedido, hecho como encargo concreto y no como una práctica entre cuatro, se cumplió.
+2. **La revisión encontró la trampa sola.** Nadie le dijo que había una. Leyó que "sin Acústica, la tasa queda plana"
+   (`TD-cae7cf08`) dejaba dentro de la base a Ceiba en Sierra Clara, que en el hallazgo de entregas subía. Pidió medir
+   "la tienda excluyendo Acústica y Ceiba en Sierra Clara a la vez", y la verificación dio el 5,4 %. Es justo lo que
+   la #81 esperaba de ella: el juicio de qué medir otra vez. Su segunda verificación (si Brisa Lite y Brisa Pro suben
+   los dos en nov–dic, o solo uno) también fue útil: los dos suben igual (21,4 % y 21,3 %), y el informe lo usa para
+   resolver la contradicción con los tickets, que concentraban los casos en Brisa Lite.
+3. **El reintento con las fallas concretas funcionó.** `datos·verificacion-1` falló la validación con una sola falla
+   (`no_cubierto[3]: faltan fuentes`, el formato de la #79). El reintento en la misma conversación la corrigió, y el
+   paso quedó válido con sus resultados intactos. Costó 0,0194 USD los dos intentos.
+
+**Pendientes:**
+
+- **El inicio de B en "fines de septiembre".** El informe dice que las entregas a tiempo "empezaron a empeorar entre el
+  25 y el 30 de septiembre": `datos·entregas` vio 4 pedidos tarde en la segunda quincena de septiembre y los fechó.
+  Lo plantado es el **15 de octubre**, y antes había una línea base de alrededor del 12 % tarde. Con conteos tan chicos,
+  4 tardíos son ruido de esa línea base, no el inicio. Es el mismo problema de la #77 (ventanas con muy pocas líneas),
+  del lado de las entregas. Se mide en la 5.6.
+- **"79 devoluciones por defecto" que son de todos los motivos.** El informe dice "tienda sin Acústica: en diciembre
+  hubo 79 devoluciones **por defecto** sobre 1.261 líneas (6,3 %)", pero `TD-cae7cf08` mide **todos** los motivos. La
+  cita existe y el número está en su resultado; lo que no coincide es la **descripción**. Va a la **5.4**: comprobar
+  que el número esté en el resultado de su `fuente_id` (#79, #80) y que la consulta mida lo que dice la descripción
+  (motivo, grupo, período).
+- **Es una sola corrida.** El 7 de 7 puede ser suerte: la #76 mostró que con el mismo encargo cambia lo que se mide.
+  Varias corridas por pregunta, contra el JSON, van a la **5.6**.
+
+**Costo:** **0,086 USD**, menos de la décima parte del tope y unas 2,4 veces la cadena de la #80 (0,036 USD). La
+diferencia son la segunda vuelta, la revisión y dos encargos de datos en vez de uno.
+
+**Lo aprendido:**
+- **Lo que una regla no lograba, lo logró un encargo.** La práctica "mide el motivo dentro del grupo" estaba en el
+  prompt desde la #73 y se cumplía a veces. Como encargo de un paso, se cumplió. Repartir la pregunta en encargos chicos
+  es una manera de bajar la variación de la #76 sin escribir reglas que nombren la causa.
+- **Un revisor sin herramientas puede ver lo que el investigador no vio.** Mirando solo las consultas citadas, la
+  revisión vio qué grupo quedaba dentro de una base, lo que el subagente de datos, que tenía las herramientas, no
+  revisó.
+- **Exacto no es lo mismo que correcto en todo.** Los números de las causas, del control y de la trampa son exactos. Aun
+  así, el informe trae un inicio de B mal fechado y una descripción que no corresponde a su número. La 5.4 y la 5.6
+  existen por eso.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
