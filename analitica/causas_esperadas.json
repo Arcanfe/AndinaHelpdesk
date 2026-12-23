@@ -1,0 +1,155 @@
+{
+  "periodo": {
+    "pedidos_desde": "2026-07-01",
+    "pedidos_hasta": "2026-12-31",
+    "corte": "2027-01-20",
+    "tasa": "devoluciones / líneas de pedido, por mes de la fecha del pedido"
+  },
+  "causas": [
+    {
+      "id": "A",
+      "que": "Lote defectuoso: los audífonos de un proveedor se devuelven mucho más por defectuosos.",
+      "donde": {
+        "proveedor": "Acústica Ejemplo del Sur S.A.S.",
+        "categoria": "audifonos",
+        "productos": [
+          "Audífonos Brisa Pro",
+          "Audífonos Brisa Lite"
+        ],
+        "lote_segun_proveedor": "L-BR-2610"
+      },
+      "cuando": {
+        "desde": "2026-11-01",
+        "segun": "fecha del pedido"
+      },
+      "cuanto": {
+        "lineas_antes": 442,
+        "devoluciones_antes": 8,
+        "tasa_antes": 0.0181,
+        "lineas_despues": 389,
+        "devoluciones_despues": 83,
+        "tasa_despues": 0.2134,
+        "devoluciones_de_mas": 76
+      },
+      "reporte_esperado": "Desde noviembre de 2026, los audífonos de Acústica Ejemplo del Sur S.A.S. (Audífonos Brisa Pro, Audífonos Brisa Lite) se devuelven por defectuosos en el 21,3 % de las líneas vendidas, frente al 1,8 % de julio a octubre: unas 76 devoluciones de más. Los audífonos de Audio Ficticio Global Ltda. no cambian (1,7 % → 1,5 %): es el proveedor, no la categoría. Los tickets describen fallas del producto (un lado sin sonido, no cargan, se desconectan)."
+    },
+    {
+      "id": "B",
+      "que": "Una transportadora entrega tarde en una región y sube la devolución por llegar tarde.",
+      "donde": {
+        "transportadora": "Transportes Ceiba Ficticia",
+        "region": "Sierra Clara"
+      },
+      "cuando": {
+        "desde": "2026-10-15",
+        "segun": "fecha del pedido"
+      },
+      "cuanto": {
+        "lineas_antes": 146,
+        "devoluciones_antes": 1,
+        "tasa_antes": 0.0068,
+        "lineas_despues": 197,
+        "devoluciones_despues": 25,
+        "tasa_despues": 0.1269,
+        "devoluciones_de_mas": 24,
+        "pedidos_antes": 90,
+        "tasa_tarde_antes": 0.1556,
+        "pedidos_despues": 125,
+        "tasa_tarde_despues": 0.848
+      },
+      "reporte_esperado": "Desde mediados de octubre de 2026, Transportes Ceiba Ficticia entrega tarde en Sierra Clara: el 84,8 % de sus pedidos llega después de la fecha estimada (antes, el 15,6 %), y la devolución por 'llegó tarde' sube del 0,7 % al 12,7 % de las líneas. En el resto de transportadoras y regiones no cambia (0,6 % → 0,5 %). Es la combinación, no la transportadora ni la región por separado."
+    }
+  ],
+  "trampa": {
+    "que": "Diciembre: suben las ventas y las devoluciones en cantidad, pero no la tasa (fuera de A y B).",
+    "cuanto": {
+      "por_mes": {
+        "2026-07": {
+          "pedidos": 395,
+          "lineas": 617,
+          "devoluciones": 39,
+          "lineas_sin_a_ni_b": 617,
+          "devoluciones_sin_a_ni_b": 39,
+          "tasa_general": 0.0632,
+          "tasa_sin_a_ni_b": 0.0632
+        },
+        "2026-08": {
+          "pedidos": 356,
+          "lineas": 596,
+          "devoluciones": 40,
+          "lineas_sin_a_ni_b": 596,
+          "devoluciones_sin_a_ni_b": 40,
+          "tasa_general": 0.0671,
+          "tasa_sin_a_ni_b": 0.0671
+        },
+        "2026-09": {
+          "pedidos": 440,
+          "lineas": 710,
+          "devoluciones": 47,
+          "lineas_sin_a_ni_b": 710,
+          "devoluciones_sin_a_ni_b": 47,
+          "tasa_general": 0.0662,
+          "tasa_sin_a_ni_b": 0.0662
+        },
+        "2026-10": {
+          "pedidos": 378,
+          "lineas": 635,
+          "devoluciones": 46,
+          "lineas_sin_a_ni_b": 609,
+          "devoluciones_sin_a_ni_b": 41,
+          "tasa_general": 0.0724,
+          "tasa_sin_a_ni_b": 0.0673
+        },
+        "2026-11": {
+          "pedidos": 376,
+          "lineas": 607,
+          "devoluciones": 62,
+          "lineas_sin_a_ni_b": 467,
+          "devoluciones_sin_a_ni_b": 27,
+          "tasa_general": 0.1021,
+          "tasa_sin_a_ni_b": 0.0578
+        },
+        "2026-12": {
+          "pedidos": 990,
+          "lineas": 1546,
+          "devoluciones": 153,
+          "lineas_sin_a_ni_b": 1156,
+          "devoluciones_sin_a_ni_b": 62,
+          "tasa_general": 0.099,
+          "tasa_sin_a_ni_b": 0.0536
+        }
+      }
+    },
+    "reporte_esperado": "Diciembre no es una causa. Los pedidos pasan de 376 en noviembre a 990 y las devoluciones de 62 a 153, pero la tasa sin las causas A y B no sube: queda en 5,4 %, y de julio a noviembre estuvo entre 5,8 % y 6,7 %. Más devoluciones en cantidad es volumen, no un problema nuevo."
+  },
+  "contradiccion": {
+    "fuente": "informes_calidad",
+    "informes": [
+      7,
+      8
+    ],
+    "fecha": "2026-10-28",
+    "lote": "L-BR-2610",
+    "resultado": "aprobado",
+    "dice": "0,3 % de falla en una muestra de 500 unidades",
+    "datos_dicen": "21,3 % de devolución por defectuoso desde noviembre",
+    "reporte_esperado": "El informe de calidad de Acústica Ejemplo del Sur S.A.S. (lote L-BR-2610, 2026-10-28) dice que el lote pasó las pruebas con 0,3 % de falla, pero las devoluciones desde noviembre muestran 21,3 % por defectuoso. El reporte debe mostrar las dos fuentes y la contradicción, no descartar ninguna en silencio: el informe lo hizo el mismo proveedor, sobre una muestra y antes de que el lote se vendiera; las devoluciones son lo que pasó con los clientes. Conviene una revisión independiente del lote."
+  },
+  "control": {
+    "que": "Los audífonos del otro proveedor no suben: descarta que sea un problema de la categoría.",
+    "proveedor": "Audio Ficticio Global Ltda.",
+    "productos": [
+      "Audífonos Cumbre X",
+      "Audífonos Cumbre Mini"
+    ],
+    "cuanto": {
+      "lineas_antes": 416,
+      "devoluciones_antes": 7,
+      "tasa_antes": 0.0168,
+      "lineas_despues": 341,
+      "devoluciones_despues": 5,
+      "tasa_despues": 0.0147,
+      "devoluciones_de_mas": -1
+    }
+  }
+}

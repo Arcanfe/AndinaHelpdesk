@@ -156,6 +156,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 66 | 2026-12-22 | 4 | 🏛️ | Message Batches API y guardado en la base: mitad de precio, diez veces más lento y sin duplicar al retomar |
 | 67 | 2026-12-22 | 4 | 💡 | Cierre de la Fase 4 |
 | 68 | 2026-12-22 | 5 | 🏛️ | Inicio de la Fase 5: etapas y tres decisiones |
+| 69 | 2026-12-22 | 5 | 🏛️ | Datos históricos con causas plantadas: una base aparte, un generador local y una semilla elegida con criterio |
 
 ---
 
@@ -4571,5 +4572,105 @@ demás se evalúa contra ella. Después las herramientas, un subagente solo, var
   diferencia.
 - **Mínimo privilegio por rol:** cada agente se conecta a un servidor con solo lo que su rol necesita, no a uno que lo
   tiene todo.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 69. 🏛️ Datos históricos con causas plantadas: una base aparte, un generador local y una semilla elegida con criterio
+
+**Contexto:** la 5.0 abre la Fase 5 (#68). Los agentes de investigación todavía no existen. Antes de construirlos hacen
+falta datos en los que la respuesta se sepa de antemano: dos causas plantadas, una trampa y una contradicción. Sin eso,
+la evaluación de la 5.6 no tendría contra qué calificar.
+
+**Decisión / Cambio:**
+- **Base aparte, `analitica.db`** (fuera de git), con su esquema `base_datos/esquema_analitica.sql`: `proveedores`,
+  `productos` (categoría y proveedor), `pedidos` (fecha, región, transportadora, entrega estimada y real),
+  `items_pedido`, `devoluciones` (fecha y motivo, una por línea), `tickets` (fecha, categoría y texto) e
+  `informes_calidad`. No se tocó `andina.db` ni su esquema, y el generador se niega a escribir en `andina.db`.
+- **`scripts/generar_analitica.py`**, determinista y sin API: `construir()` arma todo en memoria, `escribir()` lo guarda y
+  `causas_esperadas()` escribe la respuesta correcta en `analitica/causas_esperadas.json` (en git).
+- **Lo plantado:**
+
+| | Qué | Dónde | Desde | Antes → después |
+|---|---|---|---|---|
+| Causa A | Defectuoso | Audífonos Brisa Pro y Lite de Acústica Ejemplo del Sur | 2026-11-01 | 1,8 % → 21,3 % (76 devoluciones de más) |
+| Control | Defectuoso | Audífonos Cumbre de Audio Ficticio Global | — | 1,7 % → 1,5 % (no cambia) |
+| Causa B | Llegó tarde | Transportes Ceiba Ficticia en Sierra Clara | 2026-10-15 | 0,7 % → 12,7 %; entregas tarde 15,6 % → 84,8 % |
+| Resto | Llegó tarde | Todas las demás combinaciones | — | 0,6 % → 0,5 % (no cambia) |
+
+- **La trampa, por mes** (tasa = devoluciones / líneas de pedido, según el mes del pedido):
+
+| Mes | Pedidos | Devoluciones | Tasa general | Tasa sin A ni B |
+|---|---|---|---|---|
+| Julio | 395 | 39 | 6,3 % | 6,3 % |
+| Agosto | 356 | 40 | 6,7 % | 6,7 % |
+| Septiembre | 440 | 47 | 6,6 % | 6,6 % |
+| Octubre | 378 | 46 | 7,2 % | 6,7 % |
+| Noviembre | 376 | 62 | 10,2 % | 5,8 % |
+| Diciembre | 990 | 153 | 9,9 % | 5,4 % |
+
+  Diciembre vende 2,6 veces más que noviembre y tiene 2,5 veces más devoluciones, pero su tasa sin A ni B no sube. Ojo:
+  la tasa **general** sí sube, desde octubre y no en diciembre, por A y B. Un reporte que mire solo el total verá un
+  problema "desde noviembre" sin saber de dónde viene.
+- **La contradicción:** en `informes_calidad`, el proveedor A reporta el lote `L-BR-2610` (2026-10-28) como `aprobado`,
+  con "0,3 % de falla en una muestra de 500 unidades". Las devoluciones dicen 21,3 %. Hay otros 7 informes, uno
+  `rechazado`, para que este no sea el único.
+- **Tickets:** 443, armados con plantillas combinadas (saludo × cuerpo según el motivo × detalle × cierre). Los de A
+  nombran el producto y el síntoma; los de B, los días de retraso, la transportadora o la región. Hay ruido normal
+  (pagos, facturas, consultas, retrasos leves de cualquier transportadora) y consultas sin pedido. No llevan emails,
+  teléfonos ni nombres de personas.
+- **Corte el 2027-01-20** (decisión del usuario): pedidos hasta el 31 de diciembre, y devoluciones y tickets hasta el corte.
+- **Informe en una tabla** (decisión del usuario), no en un `.md`.
+- **19 pruebas nuevas** (`tests/test_generar_analitica.py`, sin API), 774 en total. Las causas se revisan con **SQL sobre
+  la base generada**, no con el código que calcula el JSON. Así, si el cálculo se equivoca, las pruebas no se equivocan
+  con él.
+
+**El generador local (el pendiente de la #64):** en la 4.4, una palabra de más en una frase movía 28 documentos, porque
+todo salía de un solo `random.Random`. Aquí cada mes tiene su generador (`"5002:2026-12"`) para decidir cuántos pedidos
+y cuáles, y cada pedido los suyos (`"5002:H-2612-0001:entrega"`, `…:<producto>:devolucion`, `…:ticket`) para la entrega,
+las devoluciones y los tickets. Cada línea saca **siempre los mismos números**, aunque no se devuelva. Dos pruebas lo
+fijan: con otro volumen para diciembre, julio a noviembre quedan idénticos; con otra probabilidad para la causa A, los
+pedidos y las devoluciones fuera de A no cambian. Los números de pedido también son por mes (`H-2612-0001`), para que
+un mes más largo no renumere los siguientes.
+
+**Lo que se rompió: la semilla 5000 inventó una causa.** Con la primera semilla, "llegó tarde" **fuera** de la causa B
+pasaba de 0,1 % a 1,1 % desde octubre: de 2 casos a 26, solo por azar. La tasa base es tan baja (0,3 % en una entrega a
+tiempo) que unos pocos casos de más ya parecen un aumento de 10 veces. Para confirmar que no era un error del generador
+se midió la dispersión: 60 meses simulados (30 semillas × 2 meses) de 640 líneas dan una desviación de 0,9 puntos, la
+misma que da la teoría (binomial), con semillas de texto o con un hash. Con las semillas 5001 a 5004, el resto queda
+entre 0,25 % y 0,58 %, sin saltos de 10 veces.
+- *Decisión:* `SEMILLA = 5002`, elegida con un **criterio escrito**: el ruido no debe imitar una causa plantada. Las
+  pruebas lo exigen (el control no sube; el resto, la región con otras transportadoras y la transportadora en otras
+  regiones no suben; la trampa se mantiene). Si un cambio futuro rompe eso, falla una prueba, no pasa en silencio.
+- *Alternativa descartada: quedarse con la 5000.* El JSON habría dicho "en el resto no cambia" con datos que muestran un
+  aumento de 10 veces. Un agente que lo reportara estaría leyendo bien los datos y la evaluación lo calificaría mal.
+- *Alternativa descartada: subir las tasas base para que el ruido pese menos.* Funcionaría, pero cambia el caso: en la
+  realidad, "llegó tarde" es un motivo raro, y lo que hace visible a B es justamente el salto desde una base baja.
+
+**Alternativas descartadas en el diseño:**
+- *Tablas nuevas en `andina.db`.* Mezclaría los datos del agente de clientes con los de investigación, cambiaría el
+  esquema que el arranque comprueba (#57) y obligaría a regenerar la base de pruebas.
+- *Un solo generador aleatorio.* Es el problema de la #64: cualquier ajuste movería todo y no se podrían comparar dos
+  versiones de los datos.
+- *Corte el 31 de diciembre.* Un pedido del 28 de diciembre todavía no habría tenido tiempo de devolverse, y la tasa de
+  diciembre bajaría por **censura** (casos que aún no ocurrieron), no por la realidad. La trampa diría "la tasa bajó",
+  que también es falso.
+- *Informe como `.md` aparte.* Sería una fuente de otro tipo para la 5.4, pero haría falta otra forma de leerla. En una
+  tabla, con otros informes, se lee igual que lo demás y la contradicción está entre dos fuentes de datos.
+- *El JSON escrito a mano.* Los números se desincronizan con el primer cambio del generador. Medidos en los datos y
+  escritos por el script, son siempre los de la base.
+- *Poner en el JSON las probabilidades configuradas (25 %, 12 %).* Un buen reporte dice lo que muestran los datos (21,3 %,
+  12,7 %), no los parámetros que nadie fuera del script conoce.
+
+**Concepto para aprender:**
+- **Respuesta conocida por construcción** (#61): las causas se deciden en código antes de generar los datos, y la
+  respuesta correcta se mide en los mismos datos.
+- **Un grupo de control** separa "es este proveedor" de "es esta categoría": sin los audífonos de control, A podría
+  leerse como un problema de todos los audífonos.
+- **Volumen frente a tasa,** y **la tasa sin las causas**: la trampa solo se ve si se quita lo que sí cambió.
+- **Censura por la derecha:** medir antes de que los hechos alcancen a ocurrir hace que el último periodo parezca mejor.
+- **Tasas bajas y conteos chicos:** de 2 a 26 casos es "10 veces más" y sigue siendo ruido. Un reporte debe dar los
+  conteos, no solo los porcentajes.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

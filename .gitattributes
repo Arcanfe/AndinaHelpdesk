@@ -1,3 +1,5 @@
 # Documentos de prueba de la extracción (4.4): siempre con LF, también en Windows. El generador los escribe con LF y
 # tests/test_documentos_extraccion.py los compara byte a byte; con core.autocrlf, git los dejaría con CRLF al clonar.
 extraccion/docs/** text eol=lf
+# Respuesta correcta de la Fase 5 (5.0): la escribe scripts/generar_analitica.py con LF y la prueba la compara byte a byte.
+analitica/** text eol=lf

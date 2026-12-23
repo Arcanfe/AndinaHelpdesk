@@ -53,6 +53,10 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   confirmación (`s`). **Escribe en `andina.db`** (tablas `*_extraidas`), sin duplicar. El estado de la corrida queda en
   `registros/extraccion/lotes/`; `--retomar` con el id de cualquiera de sus lotes la sigue sin reenviar nada ni
   preguntar. Salida en `registros/extraccion/lote-<fecha-hora>/`, con `revision_humana.md`.
+- Datos históricos de la Fase 5 (5.0): `python scripts/generar_analitica.py [--ruta analitica.db]`. **Borra** y recrea
+  `analitica.db` (base aparte, fuera de git; **no toca `andina.db`** y se niega a escribir en ella) con pedidos de julio a
+  diciembre de 2026 y las causas plantadas, y reescribe `analitica/causas_esperadas.json` (en git). Determinista, sin API.
+  Después de cambiar el generador, regenerar y subir el JSON (si no, falla `tests/test_generar_analitica.py`).
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -87,9 +91,15 @@ pedidos/
 base_datos/
   esquema.sql     # Tablas de andina.db (desde la 4.8, también facturas_extraidas, devoluciones_extraidas y sus líneas/productos)
   conexion.py     # conectar(ruta), verificar(ruta) y diferencias_de_esquema(ruta) (contra esquema.sql), a_pesos(monto)
+  esquema_analitica.sql # Tablas de analitica.db (5.0): proveedores, productos, pedidos, items_pedido, devoluciones,
+                  # tickets e informes_calidad. Aparte de esquema.sql: no es la base del agente de clientes
 scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles; sembrar(ruta, hoy=) desplaza las fechas desde FECHA_REFERENCIA
   entorno_pruebas.py # HOY_PRUEBAS y ARRANQUE_CON_HOY_FIJO: fecha fija para tests/ y evals/ (la app no lo usa)
+  generar_analitica.py # 5.0: analitica.db con causas plantadas (A, B), la trampa de diciembre y la contradicción;
+                  # construir() en memoria, escribir(datos, ruta), causas_esperadas(datos) con los números medidos
+analitica/
+  causas_esperadas.json # 5.0: la respuesta correcta (causas, trampa, contradicción, control); la escribe el script; en git, con LF
 asistente/
   herramientas.py # Funciones de la app expuestas a Claude como herramientas (tools)
   sesion.py       # Sesion: cliente verificado, intentos fallidos y casos ya escalados (una por conversación o por proceso MCP)
@@ -135,6 +145,8 @@ tests/
                            # son documentos de prueba, su estructura en la petición, criterio de fechas y comparar_corridas
   test_lote.py             # 4.8 sin API, con una Batches API falsa: desorden, reenvíos y su límite, retomar (fase 1 y 2),
                            # lote de reintentos, guardar dos veces sin duplicar, CHECK y cascada, muestra estratificada, main
+  test_generar_analitica.py # 5.0 sin API: determinista y local (cambiar un mes o una probabilidad), causas A y B con SQL
+                           # (y que el control y el resto no suban), trampa, contradicción, JSON igual a git, nada real
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -151,7 +163,7 @@ extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   repositorio.py  # 4.8: guardar_resultado() (upsert por documento_id + líneas/productos de nuevo), leer_resultado(), contar_por_estado()
   lote.py         # 4.8: Message Batches API en dos fases (extracción; reintentos), reenvío de fallidas, estado para --retomar,
                   # guardado en la base, revision_humana.md con muestra estratificada. Usa la API
-.gitattributes    # extraccion/docs/** con LF siempre (la prueba compara byte a byte)
+.gitattributes    # extraccion/docs/** y analitica/** con LF siempre (las pruebas comparan byte a byte)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
   conversaciones.py # 23 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
@@ -286,7 +298,7 @@ usuario la inicie.
 
 | Etapa | Alcance | Estado |
 |-------|---------|--------|
-| 5.0 | Datos históricos con causas plantadas | ⏳ Pendiente |
+| 5.0 | Datos históricos con causas plantadas: `analitica.db` aparte y `analitica/causas_esperadas.json` (2.935 pedidos; A: defectuoso 1,8 % → 21,3 %; B: llegó tarde 0,7 % → 12,7 %; diciembre sin A ni B: 5,4 %, bitácora #69) | ✅ Terminada |
 | 5.1 | Herramientas de solo lectura para investigar | ⏳ Pendiente |
 | 5.2 | Subagentes | ⏳ Pendiente |
 | 5.3 | Coordinador con subagentes en paralelo | ⏳ Pendiente |
@@ -536,6 +548,29 @@ usuario la inicie.
 - Investigación (Fase 5): los agentes de investigación usan un **servidor MCP aparte, de solo lectura**, sin las
   herramientas del agente de clientes (`andina`).
 - Investigación (Fase 5): **todo empieza con Haiku**; Sonnet se prueba después como **experimento medido**.
+- Datos históricos (5.0, bitácora #69): **base aparte**, `analitica.db` (fuera de git, como `andina.db`), con su esquema
+  `base_datos/esquema_analitica.sql`. No comparte tablas ni esquema con `andina.db`, y el generador se niega a escribir en
+  ella. La genera `scripts/generar_analitica.py` (borra y recrea).
+- Datos históricos (5.0, decisión del usuario): pedidos del **2026-07-01 al 2026-12-31** y **corte el 2027-01-20**:
+  devoluciones y tickets hasta el corte, para que los pedidos de fin de diciembre alcancen a devolverse y su tasa no baje
+  por censura. Fechas fijas (no relativas a hoy). La tasa es **devoluciones / líneas de pedido, por mes del pedido**.
+- Datos históricos (5.0): **generador local** (cierra el pendiente de la #64 para estos datos): catálogo, proveedores,
+  regiones y transportadoras son constantes; un `random.Random` **por mes** decide los pedidos y uno **por pedido** (y por
+  línea) la entrega, las devoluciones y los tickets, con semillas de texto. Cada línea saca siempre los mismos números,
+  así que cambiar una probabilidad no corre la secuencia. Los números de pedido son por mes (`H-2612-0001`).
+- Datos históricos (5.0): causa A = audífonos de **Acústica Ejemplo del Sur** (Brisa Pro y Lite) desde el **2026-11-01**
+  (defectuoso al 25 %); causa B = **Transportes Ceiba Ficticia** en **Sierra Clara** desde el **2026-10-15** (80 % llega
+  4-9 días tarde; "llegó tarde" depende del retraso real). Hay un **control**: los audífonos de Audio Ficticio Global no
+  cambian (la causa es el proveedor, no la categoría).
+- Datos históricos (5.0, decisión del usuario): el **informe de calidad** va en la tabla `informes_calidad`, junto a otros
+  7 informes de varios proveedores (uno `rechazado`), para que el de la contradicción no sea el único: lote `L-BR-2610`,
+  2026-10-28, `aprobado` ("0,3 % de falla en 500 unidades"), en 2 filas (ids 7 y 8: Brisa Pro y Brisa Lite).
+- Datos históricos (5.0): `causas_esperadas.json` trae los **números medidos** en los datos generados (no las
+  probabilidades configuradas) y un `reporte_esperado` por causa, trampa y contradicción. Lo escribe el script: una
+  sola fuente.
+- Datos históricos (5.0): la **semilla se eligió con un criterio** (`SEMILLA = 5002`): con la 5000, "llegó tarde" fuera
+  de B pasaba de 2 a 26 casos solo por azar, un patrón falso que imitaba una causa. Las pruebas exigen que el ruido no
+  imite las causas (control, resto de combinaciones, trampa).
 
 ## Pendientes para fases futuras
 
@@ -550,7 +585,8 @@ El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la
   formatos no ve. Un proveedor que no esté en el catálogo iría a revisión humana, no a rechazo (puede ser nuevo).
 - **Generador aleatorio por documento** (bitácora #64): hoy los 50 documentos comparten un `random.Random`, y cambiar
   una frase puede mover todos los que vienen después. Con uno por documento (semilla + id), un cambio solo tocaría su
-  documento; cuesta regenerar los 50 una vez y perder la comparación con las corridas guardadas.
+  documento; cuesta regenerar los 50 una vez y perder la comparación con las corridas guardadas. (Los datos de la 5.0 ya
+  nacieron así, bitácora #69; queda pendiente solo para `extraccion/generar_documentos.py`.)
 - **Disparador automático del lote** (bitácora #66), fuera del alcance de la Fase 4: hoy `extraccion.lote` se corre a
   mano. Un disparador (por horario o al llegar documentos) necesita definir de dónde llegan los documentos y quién
   atiende la revisión humana.
