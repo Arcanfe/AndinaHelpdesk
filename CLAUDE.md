@@ -360,7 +360,7 @@ usuario la inicie.
 | 5.1 | Herramientas de solo lectura para investigar: servidor MCP `andina_investigacion` (`mcp_investigacion/`) con `tasa_devoluciones`, `entregas_tarde`, `buscar_tickets` e `informes_calidad`, sin SQL libre, con fuente citable (bitácora #70). Tras la prueba con un agente: `excluir`, `cobertura` y tickets sin "0 días" (#71) | ✅ Terminada |
 | 5.2 | Subagentes: `investigacion/` con datos, tickets, síntesis y redacción (Haiku), encargo armado en código, salida validada en código y `probar` para correr uno solo; datos y tickets corridos una vez (0,026 USD, bitácora #72). Ajustes #73 a #79 (números declarados, `fuente_id`, `contar_tickets`, fecha del análisis, `no_cubierto` con fuentes); cadena completa datos → tickets → síntesis → redacción, válida, 0,036 USD; cierre en la #80 | ✅ Terminada |
 | 5.3 | Coordinador con subagentes en paralelo: diseño híbrido (flujo en código; un modelo, `revision`, decide la segunda vuelta), dos encargos enfocados de datos + tickets en paralelo, un reintento en la misma conversación, tope de 1 USD y 2 vueltas (bitácora #81). Primera investigación: A, control, B dentro del grupo, trampa (5,4 % exacto) y contradicción, 0,086 USD (#82) | ✅ Terminada |
-| 5.4 | Cada número sale de su fuente: `resultados.json` por corrida y verificación en código de cada número medido contra el resultado de sus fuentes (grupo o total), en investigadores, síntesis y los "X de Y" del informe; las fallas usan el reintento de la 5.3 (bitácora #83) | ✅ Terminada |
+| 5.4 | Cada número sale de su fuente: `resultados.json` por corrida y verificación en código de cada número medido contra el resultado de sus fuentes (grupo o total), en investigadores, síntesis y los "X de Y" del informe; las fallas usan el reintento de la 5.3 (bitácora #83); historial de intentos (#84). Corrida de cierre: 8 números atrapados en 3 pasos, todos corregidos en el segundo intento, 0,106 USD; se mantiene la regla estricta (#85) | ✅ Terminada |
 | 5.5 | Fallos de subagentes y cobertura parcial | ⏳ Pendiente |
 | 5.6 | Evaluación contra las causas plantadas | ⏳ Pendiente |
 | 5.7 | Cierre de la fase | ⏳ Pendiente |
@@ -744,8 +744,12 @@ usuario la inicie.
   `resumen.json`); `fallas` es la del último intento. Si hubo reintento, la salida del primero queda en la carpeta del paso
   como `salida_intento1.json` (`.md` en redacción, `.txt` si no era JSON). La consola dice cuántos reintentos hubo y por qué
   tipo de falla (`tipo_de_falla()` en `salidas.py`: número sin respaldo, cita o formato).
+- Números (#85, decisión del usuario): se mantiene la **regla estricta**: una suma de filas se rechaza aunque esté bien
+  hecha, porque la herramienta da el total del rango y así cada número se puede repetir con una consulta. La práctica
+  "no sumes filas a mano" sola no bastó (Haiku sumó 6 veces); la verificación en código, con la acción concreta en la
+  falla, sí.
 - Números (5.4): el código **no** garantiza las etiquetas (un número de "todos los motivos" presentado como de un motivo
-  pasa si el par está en la fuente; va a la 5.6), los porcentajes sueltos del informe ni los números en `no_cubierto`.
+  pasa si el par está en la fuente; va a la 5.6), los porcentajes sueltos del informe, los números en `no_cubierto` ni las generalizaciones sin base (una conclusión sacada de una muestra de tickets leídos); el significado va a la 5.6.
 
 ## Pendientes para fases futuras
 

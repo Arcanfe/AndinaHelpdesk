@@ -172,6 +172,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 82 | 2026-12-23 | 5 | 🧪 | Primera investigación con el coordinador: las dos causas, el control, la trampa y la contradicción, por 0,086 USD |
 | 83 | 2026-12-23 | 5 | 🏛️ | Cada número sale de su fuente: verificación en código contra los resultados de las herramientas |
 | 84 | 2026-12-23 | 5 | 🧪 | Primera investigación con la verificación de números, y el historial de intentos que faltaba |
+| 85 | 2026-12-23 | 5 | 🧪 | La verificación atrapa 8 números en una corrida, y cierre de la 5.4 |
 
 ---
 
@@ -6252,5 +6253,70 @@ El `resumen.json` de la investigación mostraba 2 intentos y ninguna falla.
   leyendo textos: los dos se corrigieron en el reintento, sin que nadie los mirara.
 - **Que cada número tenga fuente no hace bueno al informe.** Un informe con todos sus números respaldados todavía puede
   contradecirse, omitir una medición o dejar fuera el control. Eso pide revisar el significado, y va a la 5.6.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 85. 🧪 La verificación atrapa 8 números en una corrida, y cierre de la 5.4
+
+**Contexto:** segunda investigación del coordinador con la verificación de la 5.4 (#83) y la primera con el historial de
+intentos de la #84: `2026-12-23_115551-coordinador`, del usuario, con la pregunta y el período de prueba. Ocho pasos,
+todos válidos, sin nada en la cobertura.
+
+**Lo que atrapó la verificación:** **8 números en 3 pasos** (`datos·que_cambio`, `datos·entregas` y `tickets`), todos
+corregidos en el **segundo intento**. Revisión, síntesis y redacción pasaron a la primera. Gracias a la #84, esta vez el
+`historial` de cada paso dice qué falló.
+
+| Tipo | Número | Qué pasó |
+|---|---|---|
+| Suma mal hecha | Acústica, julio a octubre: **32/415** | El total del rango es **31/442** |
+| Suma mal hecha | Tienda, julio a octubre: **172/2558** | Las filas no suman eso (#80 ya había visto una suma así) |
+| Cita a la fuente equivocada | Tickets de Ceiba, diciembre: **29/40** | El par no estaba en la fuente citada |
+| Cita a la fuente equivocada | Tickets de Ceiba, noviembre: **12/13** | Ídem |
+| Suma correcta, rechazada por diseño | **3/314**, **24/2043**, **185**, **9** | Sumas bien hechas de filas, sin una consulta que dé ese total |
+
+**4 errores reales y 4 rechazos por diseño.** Las 4 sumas correctas se rechazaron porque la regla es "grupo o total":
+un número sin una consulta que lo devuelva no se puede repetir ni citar. En el reintento, el modelo consultó el rango y
+usó `total`.
+
+**Lección:** el encargo de datos ya decía "No sumes filas a mano" (práctica de la #83), y Haiku **sumó 6 veces** (las 2
+mal hechas y las 4 correctas). La instrucción no bastó; la verificación en código sí. Los mensajes de falla dicen qué
+número, dónde, contra qué fuentes y **qué hacer** ("consulta ese rango y usa su total"). Con eso, **cada reintento
+funcionó a la primera**: ningún paso necesitó más.
+
+**Decisión (del usuario):** se mantiene la **regla estricta**. Una suma correcta también se rechaza, porque la
+herramienta da el total del rango: pedirlo cuesta una consulta y deja un número citable. Aceptar sumas de filas
+obligaría al código a adivinar qué filas se sumaron (alternativa descartada en la #83).
+
+**Costo:** **0,106 USD**, frente a 0,094 USD (#84) y 0,086 USD sin verificación (#82). Lo que sube son los tres
+reintentos: es el precio de que los números estén respaldados.
+
+**Informe:** la causa B tiene **tres controles**. La revisión pidió **0 verificaciones**, así que no hubo segunda vuelta.
+
+**Lo que el código no garantiza** (va a la **5.6**, evaluación contra las causas plantadas):
+- **Porcentajes sueltos sin par.** Solo se verifican los "X de Y" (#83, #84).
+- **Etiquetas.** Por ejemplo, "por defecto" cuando la consulta es de todos los motivos: el par está en la fuente, pero
+  la palabra no corresponde (#82).
+- **Generalizaciones sin base.** "Los tickets sobreestiman los retrasos reales", a partir de una muestra de 10 tickets
+  leídos. Cada número tiene fuente; la conclusión no se sigue de ellos.
+
+**Cierre de la 5.4:**
+- **Hecho:**
+  - cada corrida guarda los resultados de sus consultas (`resultados.json`);
+  - cada número medido se verifica en código contra el resultado de sus fuentes, en investigadores, síntesis y los
+    "X de Y" del informe;
+  - las fallas llevan la acción concreta y usan el reintento de la 5.3;
+  - cada paso guarda el historial de sus intentos (#84).
+- **Medido:** en dos corridas reales, los reintentos por números fueron 2 (#84) y 3 (esta). Todos se corrigieron en el
+  segundo intento.
+- **Queda para la 5.6:** el significado. Etiquetas, porcentajes sueltos, generalizaciones, coherencia entre secciones
+  y omisiones (el control que una corrida mide y otra no, #84).
+
+**Lo aprendido:**
+- **Una instrucción en el prompt es una sugerencia; una regla en código, una garantía.** Es la misma lección de la
+  confirmación de reembolsos (#48) y de las reglas de negocio: lo que tiene que cumplirse siempre va en código.
+- **El reintento sirve si la falla dice qué hacer.** "No aparece" solo, habría dejado al modelo adivinando. "Consulta
+  ese rango y usa su total" se cumplió en todos los casos.
+- **Una regla estricta rechaza aciertos, y está bien.** Los 4 rechazos de sumas correctas cuestan una consulta más cada
+  uno. A cambio, cada número del informe se puede repetir con una consulta.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
