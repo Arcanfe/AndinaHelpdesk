@@ -162,6 +162,8 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 72 | 2026-12-23 | 5 | 🏛️ | Cuatro subagentes con su encargo y su salida validada en código; datos y tickets, uno por uno |
 | 73 | 2026-12-23 | 5 | 🧪 | Números declarados, prácticas en el encargo y 30 turnos: cuatro corridas de datos comparadas |
 | 74 | 2026-12-23 | 5 | 💥 | Fuentes reordenadas al copiarlas y un tope de turnos que sí se cumplía: fuente_id y llamadas al modelo |
+| 75 | 2026-12-23 | 5 | 🧪 | contar_tickets y prácticas para tickets: conteos completos, pero "se multiplicaron" sin base |
+| 76 | 2026-12-23 | 5 | 🧪 | Datos con el mismo encargo, dos veces: lo que se arregló y la causa B que aparece y desaparece |
 
 ---
 
@@ -5377,5 +5379,181 @@ transportadoras y en las 5 regiones: descartó que A sea un efecto de B. Es un c
   cosas distintas. Una corrida corta con el tope en 3 lo mostró en minutos, y por menos de medio centavo.
 - **Un error de medición se arrastra a las decisiones.** El tope de 30 de la #73 se decidió con `num_turns`. Al corregir
   la medición, revisar también lo que se decidió con ella.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 75. 🧪 contar_tickets y prácticas para tickets: conteos completos, pero "se multiplicaron" sin base
+
+**Contexto:** la corrida de tickets 080933 (del usuario) concluyó "subieron" con conteos de tickets sin volumen de
+pedidos, comparó diciembre (un mes) con julio-noviembre (cinco) y contó las menciones de "Brisa Pro" (10 → 21) y de
+"Sierra Clara" (3 → 8) **leyendo textos**. Su `no_cubierto` lo dijo: "la herramienta no permite agrupar por producto,
+región o transportadora" y solo leyó 50 de 101 / 66 / 78 tickets. Contar leyendo subestima: buscar_tickets devuelve
+hasta 50, y el texto no siempre nombra la región (es un dato del pedido, no del texto).
+
+**Lo que se revisó primero:** ¿los tickets de `analitica.db` están ligados al pedido? Sí: 407 de 443 tienen
+`pedido_numero` (36 son consultas sin pedido), así que región y transportadora salen del pedido. Pero **no al producto**:
+246 tickets son de pedidos con varias líneas, y el pedido no dice de cuál se queja el cliente.
+
+**Decisión del usuario: columna `tickets.producto_id`** (opcional, `REFERENCES productos`, con un CHECK: un producto
+exige un pedido). El generador ya sabía el producto de cada ticket de devolución (`dev["producto_id"]`); solo no lo
+guardaba. Los avisos de retraso, el ruido y las consultas sin pedido quedan en NULL. **No cambió ningún otro dato**:
+`causas_esperadas.json` es idéntico, y los ids y textos de los tickets también (el orden de los tickets no usa la
+columna). Una prueba nueva revisa que el producto sea una línea devuelta de ese pedido y que el texto lo nombre.
+
+- Alternativas: deducir el producto del texto del ticket (frágil: es lo que hacía el agente a mano), o atribuir el
+  ticket a todas las líneas del pedido (un pedido de 3 productos contaría 3 veces).
+
+**La herramienta: `contar_tickets(agrupar_por, filtros, desde, hasta)`** en `andina_investigacion`, quinta herramienta,
+prefijo `CT`. Agrupa y filtra por mes, categoría **del ticket**, producto, proveedor, región y transportadora; cuenta
+**todos** los tickets, no una muestra. Lo que no tiene producto va al grupo `(sin producto)` y lo que no tiene pedido,
+a `(sin pedido)`, para que el total siempre sea el de los tickets. Devuelve `unidad` ("un conteo, no una tasa"),
+`fuente_id`, `fuente` y `cobertura`. La descripción no tiene cifras ni nombres. buscar_tickets sigue para leer.
+
+**El encargo de tickets** tiene ahora la sección "Cómo investigar" con 4 prácticas generales: un conteo no es una tasa
+(sin volumen no se concluye "sube"); reportar los conteos y dejar en `no_cubierto` que hay que normalizarlos; comparar
+períodos del mismo largo o decirlo; el problema empieza cuando el conteo se separa de un nivel bajo y constante.
+
+**Corrida 081956 (tickets): válida, 0,0080 USD, 5 de 15 llamadas al modelo, 17 herramientas (13 contar_tickets, 3
+buscar_tickets).** La más barata de las tres de tickets (065816: 0,0168; 080933: 0,0121).
+
+**¿Siguió concluyendo "sube" sin base?** **En parte.**
+
+- Para las devoluciones aprendió la lección: "diciembre (23) queda por debajo de agosto (25) … Sin volumen de pedidos
+  no se puede afirmar que las devoluciones subieron", y en `no_cubierto` el primer punto pide normalizar con los pedidos
+  o líneas vendidas por período, producto, región y transportadora. Comparó con el promedio mensual (15,6), no con la
+  suma de cinco meses. Esto es justo la trampa de diciembre, y la evitó.
+- Para defectos y retrasos, no: "los tickets de producto defectuoso **se multiplicaron** en diciembre" y "los de envío
+  retrasado **saltaron**", con conteos crudos. Los datos le dan la razón (son las causas A y B), pero la razón que dio
+  no alcanza: diciembre tiene 2,6 veces los pedidos de noviembre (990 contra 376), así que más tickets se esperan aunque
+  nada cambie. Faltó decir que el salto es mayor que el del volumen, y eso no lo puede saber sin otra fuente.
+- Períodos: usó promedios por mes en el texto ("unos 6,4 por mes"), pero en los números de Brisa comparó diciembre
+  (16) con julio-noviembre en total (5) sin decirlo. Con conteos así de separados no cambia la conclusión, pero la
+  práctica pedía decirlo.
+
+**¿Se parecen los conteos a los de la prueba de un solo agente?** Sí, ahora salen de la base y no de leer:
+
+| | Agente solo (#70) | 080933 (texto) | 081956 (contar_tickets) | Verdad (contar_tickets) |
+|---|---|---|---|---|
+| Defectos de Brisa (Acústica), desde nov | 54 vs 5 antes | "Brisa Pro" 10 → 21 | Brisa Lite 16 + Pro 11 = 27 de 34 en dic | 54 desde nov (9 nov, 27 dic, 18 ene) vs 5 antes |
+| Retrasos de Ceiba en Sierra Clara | se concentran ahí desde oct | "Sierra Clara" 3 → 8 | 29 de 40 en dic, los 29 de Sierra Clara | 6 oct, 12 nov, 29 dic, 10 ene; 1-1 antes |
+
+Los 29 de 40 coinciden con lo que se contó a mano en la #72 (065816). Lo que **no** encontró:
+
+- **Desde cuándo.** Dijo que el aumento de Ceiba "es propio de diciembre", pero ya había 6 tickets en octubre y 12 en
+  noviembre (la causa B empieza el 15 de octubre). Contó "julio-noviembre" junto y por eso no vio que noviembre ya se
+  separaba (13 contra 2-8 de los meses anteriores). Lo mismo con A: nov 9 frente a 0-3. La práctica del "nivel bajo y
+  constante" le pedía mirar mes a mes; contó mes a mes en total (13 en noviembre está en su hallazgo), pero no por
+  proveedor ni transportadora.
+- **El proveedor.** En `no_cubierto` dice "no se analizó por proveedor", aunque la herramienta lo permite. Encontró el
+  producto (los dos Brisa) y no subió un nivel.
+- **Enero.** Filtró por fecha del ticket hasta el 31 de diciembre, así que dejó fuera los tickets hasta el corte
+  (2027-01-20) de pedidos de diciembre: 18 de defectos de Acústica y 10 de Ceiba en Sierra Clara. Lo anotó a medias: "el
+  encargo filtra por fecha del pedido, pero las herramientas filtran por fecha del ticket".
+
+**Error de configuración nuevo:** un punto de `no_cubierto` dice que "la fecha de hoy es 2026-12-23 y hay tickets
+fechados 25, 26 y 28 de diciembre". El CLI le pasa al agente la fecha real del sistema, y los datos históricos llegan
+hasta el corte de 2027. No es un error del agente (los datos son inventados con fechas futuras); se anota para la 5.3:
+o el encargo dice que la fecha real no aplica, o se deja así porque `cobertura` ya da el corte.
+
+**Clasificación:**
+- Herramienta (configuración, corregido): contar leyendo una muestra de textos. `contar_tickets`.
+- Datos (configuración, corregido): tickets sin producto. `tickets.producto_id`.
+- Agente: "se multiplicaron" sin base para defectos y retrasos; diciembre contra 5 meses sin decirlo; no buscó desde
+  cuándo por transportadora ni por proveedor. Las prácticas cambiaron lo que hizo con las devoluciones (la trampa) pero
+  no con las causas. Una corrida; no se ajustó más.
+- Configuración (anotado, sin cambiar): la fecha real del sistema contra datos con fechas de 2027.
+
+**Lo aprendido:**
+- **Lo que no tiene herramienta, el agente lo hace a mano y peor.** Contar leyendo 50 textos daba 10 → 21; contar en la
+  base, 54. El `no_cubierto` de la 080933 pedía exactamente esta herramienta.
+- **Antes de agregar una herramienta, revisar que los datos la sostengan.** Agrupar por producto con el pedido habría
+  contado un ticket por cada línea. Faltaba un dato que el generador ya conocía.
+- **Una práctica general se aplica donde se parece al ejemplo que el modelo tiene en mente.** La usó para "devoluciones
+  en diciembre" (el caso típico de volumen) y no para defectos y retrasos, donde los números eran más llamativos.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 76. 🧪 Datos con el mismo encargo, dos veces: lo que se arregló y la causa B que aparece y desaparece
+
+**Contexto:** la corrida de datos 080715 se hizo justo después de la 080100 (la de la #74) y no se había revisado.
+Se compara con las dos anteriores: **073922** (la que salió inválida por las fuentes reordenadas, #74) y **080100**.
+La 080100 y la 080715 tienen **el mismo encargo, byte a byte**; el de la 073922 solo cambia en una línea (pedía copiar
+la `fuente` completa en vez del `fuente_id`).
+
+| | 073922 | 080100 | 080715 |
+|---|---|---|---|
+| Válida | no (2 fuentes reordenadas) | sí | sí |
+| Costo | 0,0185 USD | 0,0134 USD | 0,0102 USD |
+| Llamadas al modelo / herramientas | (no se medía) / 37 | 8 de 30 / 29 | 7 de 30 / 24 |
+| Causa A (Acústica, defectuoso desde nov) | sí: 1,8 % → 21,3 %, desde el 1 de nov | sí: 1,8 % → 24 % y 20 %, desde el 1 de nov | sí: 24 % y 20 %, "finales de oct o primeros días de nov" |
+| Control (otro proveedor de audífonos) | no: "resto de proveedores", defectuoso 1,3 % | a medias: tasa total de Audio Ficticio, 6,0-9,7 % | sí: Audio Ficticio por defectuoso, 0,5-1,9 % al mes |
+| Contradicción (informe 0,3 % vs 21 %) | sí, declarado | sí, declarado | sí, declarado |
+| Causa B, entregas (Ceiba en Sierra Clara) | sí | sí | sí: 85 % tarde en nov y dic |
+| Causa B, devoluciones "llegó tarde" dentro del grupo | sí: 11,5 % oct-dic; 0,47 % fuera | sí: 5 % → 11 % → 13,5 %; 0,39 % fuera | **no**: 1,0 % en toda la tienda |
+| Trampa de diciembre | sí: sin Acústica la tasa no sube | sí | sí (el resto, 6,3 %) |
+
+**Lo que se arregló** (y se sostiene en las dos corridas con el mismo encargo):
+
+- **Citas con ids.** Las dos citan solo `fuente_id` (29 y 24 vistos), todos devueltos en la corrida; ninguna falla de
+  fuente. El error de la 073922 (claves reordenadas al copiar) ya no puede pasar: no hay nada que reordenar.
+- **Tope de turnos.** Medido como lo cuenta el CLI (#74): 8 y 7 llamadas al modelo de 30, con 29 y 24 herramientas.
+  Ninguna se acercó al tope. El costo bajó de corrida a corrida (menos thinking: 10.413 → 7.150 → 4.511 tokens).
+- **Cifras declaradas.** Las tres reportan el 0,3 % del informe como `declarado`, con la muestra de 500 como base y sin
+  inventar el conteo de fallas ("el texto no da el número de unidades fallidas"). Ya no aparece el 1/500 ni el 500/500
+  de la #73.
+- **Control con el otro proveedor de audífonos.** La 080715 hizo el control que pide la práctica "comparar con un grupo
+  parecido" bien hecho: el **mismo motivo** (defectuoso) en el **otro proveedor de la misma categoría**, mes a mes
+  (0,5-1,9 %; diciembre 7 de 372). Coincide con el JSON (1,7 % → 1,5 %). La 080100 comparó la tasa total de Audio
+  Ficticio, que mezcla motivos y llega a 9,7 % en diciembre: no muestra el escalón, pero tampoco lo descarta. La 073922
+  comparó con todos los demás proveedores juntos.
+
+**Lo que varía con el mismo encargo: la causa B.** Las dos corridas encuentran que Ceiba llega tarde en Sierra Clara
+desde octubre (la mitad de B). La otra mitad, si esos retrasos **se devuelven** por "llegó tarde", depende de la corrida:
+
+- **080100** midió el motivo **dentro del grupo** (`TD-b6795bc0`: `motivo=llego_tarde`, `region=Sierra Clara`,
+  `transportadora=Ceiba`, por mes) y fuera de él (`excluir` Sierra Clara): 5 % → 11 % → 13,5 % contra 0,39 %. Es la
+  causa B como la espera el JSON (0,7 % → 12,7 %).
+- **080715** midió "llegó tarde" en **toda la tienda** (`TD-b43aa043`: 49 de 4.711, 1,0 %) y concluyó que "este
+  retraso **no explica** el salto de devoluciones". Agregó un argumento que no viene al caso: "la tasa de Acústica no
+  cambia por transportadora ni región" (B no es de Acústica). Es lo que la práctica "medir el motivo dentro del grupo
+  donde sube" pedía evitar, y la tenía en el encargo.
+- Y escribió un **`no_cubierto` falso**: "las herramientas no cruzan el retraso de cada pedido con su devolución, así
+  que no se puede medir si los pedidos de Ceiba en Sierra Clara se devolvieron más". Sí se puede: es un filtro de
+  `tasa_devoluciones`, y la 080100, con el mismo encargo, lo hizo. Hay otro igual: "la tasa de Acústica por producto y
+  por mes … no se puede saber desde cuándo cambia cada modelo" (basta `filtros={'producto': …}` y `agrupar_por='mes'`).
+
+Un `no_cubierto` falso es peor que un hallazgo que falta: quien lee el informe (la síntesis, o una persona) cree que la
+pregunta no tiene respuesta con estas herramientas y no la vuelve a hacer. En la #71, los `no_cubierto` señalaban
+límites reales de las herramientas; aquí, uno señala un paso que el agente no dio.
+
+**Clasificación:**
+- Formato y configuración (arreglado): citas por id (#74), números declarados (#73), tope de turnos medido (#74).
+- Agente (mejoró): el control con el otro proveedor de audífonos, en la 080715.
+- Agente (variación entre corridas, sin cambiar nada): la causa B medida dentro del grupo en la 080100 y en toda la
+  tienda en la 080715, con un `no_cubierto` falso.
+
+**Conclusión: es variación del modelo, no se corrige con más reglas.** El encargo ya tiene la práctica exacta ("mide el
+motivo dentro del grupo donde sube"), y con ese mismo encargo una corrida la siguió y la otra no. Agregar otra regla
+(por ejemplo, "antes de declarar algo no cubierto, intenta combinar filtros", que **ya** es la cuarta práctica) alarga el
+prompt sin cambiar lo que pasa: el modelo decide en cada corrida qué consulta hacer, y Haiku, con 30 turnos libres y
+dos causas abiertas, a veces se queda con la primera respuesta que le cierra la historia (A explica el salto; B queda
+"chica"). Ajustar el encargo para que esta corrida pase sería ajustarlo a una muestra de una.
+
+**Dónde se ataca:**
+- **5.3 (coordinador):** encargos **más enfocados**. Uno por hipótesis o por grupo ("¿las entregas tarde de esta
+  transportadora en esta región se devuelven más?") en vez de "¿por qué subieron las devoluciones?", que deja al agente
+  elegir qué medir y cuándo parar. Y una **segunda vuelta**: el coordinador lee los `no_cubierto` y los convierte en
+  encargos nuevos; un `no_cubierto` falso se cae solo cuando otro subagente lo mide.
+- **5.6 (evaluación):** medir con **varias corridas** por encargo (como la extracción en la 4.7: por documento, en k de
+  n corridas), no con una. Una sola corrida no dice si B se encuentra "siempre" o "a veces". Y comparar con **Sonnet**
+  como experimento medido (#68): si la variación es del modelo, ahí se ve.
+
+**Lo aprendido:**
+- **Dos corridas con el mismo encargo son el experimento más barato para separar el encargo del modelo.** Si una lo hace
+  y la otra no, el encargo no es lo que falta.
+- **Una regla más en el prompt no corrige una variación.** La regla ya estaba. Corrige un error que se repite siempre
+  (como las fuentes reordenadas, que se arreglaron con un id, no con una instrucción).
+- **Revisar los `no_cubierto`, no solo los hallazgos.** Un límite falso es una conclusión equivocada escrita como
+  modestia.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

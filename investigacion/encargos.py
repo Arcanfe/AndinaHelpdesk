@@ -81,6 +81,16 @@ PRACTICAS: dict[str, tuple[str, ...]] = {
         "Antes de poner algo en `no_cubierto` por falta de herramienta, revisa si se puede con lo que tienes "
         "combinado: filtros de varias dimensiones a la vez, `excluir` y fechas.",
     ),
+    # #75: tickets concluía "sube" con conteos de períodos de distinto largo y sin volumen de pedidos
+    "tickets": (
+        "Un conteo de tickets no es una tasa: sin el volumen de pedidos de cada período, no concluyas que algo "
+        "\"sube\" porque hay más tickets. Más ventas traen más tickets.",
+        "Reporta los conteos y deja en `no_cubierto` que hay que normalizarlos con el volumen de pedidos o de líneas "
+        "vendidas de cada período y grupo.",
+        "Compara períodos del mismo largo (un mes con un mes); si no son del mismo largo, dilo explícitamente.",
+        "Un nivel bajo y constante de quejas es lo normal: el inicio de un problema es cuando el conteo se separa de "
+        "ese nivel, no la primera queja que aparece.",
+    ),
 }
 
 

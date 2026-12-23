@@ -345,9 +345,9 @@ def stdio(base) -> dict:
     return asyncio.run(_sesion_stdio(base))
 
 
-def test_servidor_lista_exactamente_las_4(stdio):
+def test_servidor_lista_exactamente_las_5(stdio):
     assert {h.name for h in stdio["herramientas"]} == {"tasa_devoluciones", "entregas_tarde", "buscar_tickets",
-                                                       "informes_calidad"}
+                                                       "contar_tickets", "informes_calidad"}
 
 
 def test_servidor_no_expone_ninguna_herramienta_de_andina(stdio):
@@ -405,7 +405,7 @@ def test_registrado_en_mcp_json():
     assert servidores["andina"]["args"] == ["-m", "mcp_server"]  # andina no cambia
 
 
-def test_settings_permite_las_4_y_nada_mas():
+def test_settings_permite_las_5_y_nada_mas():
     permisos = json.loads((RAIZ / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]
     reglas = {lista: {r.removeprefix(PREFIJO) for r in reglas if r.startswith(PREFIJO)}
               for lista, reglas in permisos.items()}
@@ -447,3 +447,55 @@ def test_el_fuente_id_no_cambia_entre_versiones():
     """Estable: un id guardado en una corrida sigue sirviendo. Si cambia el cálculo, cambian todas las citas."""
     assert consultas.fuente_id("tasa_devoluciones(agrupar_por='mes')") == \
         "TD-" + __import__("hashlib").sha256(b"tasa_devoluciones(agrupar_por='mes')").hexdigest()[:8]
+
+
+# ---- contar_tickets: conteo agregado, todos los tickets (#75) ----
+
+def _sql(base: Path, sql: str, params=()) -> list:
+    with consultas.conectar_lectura(base) as con:
+        return [tuple(f) for f in con.execute(sql, params)]
+
+
+def test_contar_tickets_por_proveedor_igual_que_sql(base):
+    r = _llamar(base, "contar_tickets", agrupar_por="proveedor", filtros={"categoria": "producto_defectuoso"},
+                desde=DESDE_A)
+    esperado = dict(_sql(base, """SELECT pv.nombre, COUNT(*) FROM tickets t JOIN productos pr ON pr.id = t.producto_id
+        JOIN proveedores pv ON pv.id = pr.proveedor_id WHERE t.categoria = 'producto_defectuoso' AND t.fecha >= ?
+        GROUP BY pv.nombre""", (DESDE_A,)))
+    assert {x["grupo"]: x["tickets"] for x in r["grupos"]} == esperado
+    assert max(esperado, key=esperado.get) == PROVEEDOR_A  # La causa A se ve en los tickets
+    assert r["fuente_id"].startswith("CT-") and r["fuente_id"] == consultas.fuente_id(r["fuente"])
+    assert "no una tasa" in r["unidad"] and r["cobertura"]["corte"] == g.CORTE.isoformat()
+
+
+def test_contar_tickets_por_region_sale_del_pedido(base):
+    r = _llamar(base, "contar_tickets", agrupar_por="region",
+                filtros={"categoria": "envio_retrasado", "transportadora": g.TRANSPORTADORA_B}, desde=DESDE_B)
+    grupos = {x["grupo"]: x["tickets"] for x in r["grupos"]}
+    assert max(grupos, key=grupos.get) == g.REGION_B and grupos[g.REGION_B] > sum(grupos.values()) / 2
+
+
+def test_contar_tickets_cuenta_todos_y_separa_sin_producto_y_sin_pedido(base):
+    total = _sql(base, "SELECT COUNT(*) FROM tickets")[0][0]
+    por_producto = _llamar(base, "contar_tickets", agrupar_por="producto")
+    por_region = _llamar(base, "contar_tickets", agrupar_por="region")
+    assert por_producto["total"]["tickets"] == por_region["total"]["tickets"] == total  # Todos, no una muestra
+    sin_producto = {x["grupo"]: x["tickets"] for x in por_producto["grupos"]}[consultas.SIN_PRODUCTO]
+    assert sin_producto == _sql(base, "SELECT COUNT(*) FROM tickets WHERE producto_id IS NULL")[0][0]
+    sin_pedido = {x["grupo"]: x["tickets"] for x in por_region["grupos"]}[consultas.SIN_PEDIDO]
+    assert sin_pedido == _sql(base, "SELECT COUNT(*) FROM tickets WHERE pedido_numero IS NULL")[0][0]
+    por_mes = _llamar(base, "contar_tickets", agrupar_por="mes", filtros={"categoria": "Envio_Retrasado"})
+    assert "'envio_retrasado'" in por_mes["fuente"]  # La categoría se normaliza
+
+
+@pytest.mark.parametrize(("entrada", "en_mensaje"), [
+    ({"agrupar_por": "motivo"}, "mes, categoria"),
+    ({"agrupar_por": "mes", "filtros": {"categoria": "audifonos"}}, "producto_defectuoso"),
+    ({"agrupar_por": "mes", "filtros": {"motivo": "defectuoso"}}, "Filtros no permitidos"),
+    ({"agrupar_por": "mes", "filtros": {"region": "Narnia"}}, "Sierra Clara"),
+    ({"agrupar_por": "mes", "desde": "2026-12-01", "hasta": "2026-11-01"}, "posterior"),
+    ({"agrupar_por": "mes", "limite": 5}, "Parámetros desconocidos"),
+])
+def test_contar_tickets_invalido_es_validacion(base, entrada, en_mensaje):
+    error = _error(base, "contar_tickets", **entrada)
+    assert error["tipo"] == "validacion" and en_mensaje in error["mensaje"], error

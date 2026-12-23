@@ -229,6 +229,22 @@ def test_los_dias_de_retraso_de_los_tickets_coinciden_con_el_pedido(datos):
     assert revisados > 50 and a_tiempo > 0  # La prueba ve tickets con cifra y "llegó tarde" de pedidos a tiempo
 
 
+def test_el_producto_del_ticket_es_de_su_pedido_y_esta_en_el_texto(datos):
+    """#75: tickets.producto_id liga un ticket de devolución a su producto (sin él, un pedido de varias líneas no
+    decía de cuál era). Los avisos, el ruido y las consultas sin pedido no tienen producto."""
+    lineas = {(i["pedido_numero"], i["producto_id"]) for i in datos["items"]}
+    devueltas = {(d["pedido_numero"], d["producto_id"]) for d in datos["devoluciones"]}
+    con_producto = [t for t in datos["tickets"] if t["producto_id"] is not None]
+    assert len(con_producto) > 100
+    for t in con_producto:
+        clave = (t["pedido_numero"], t["producto_id"])
+        assert clave in lineas and clave in devueltas, t
+        assert g.PRODUCTO[t["producto_id"]][1] in t["texto"], t
+    assert {t["categoria"] for t in con_producto} <= {"producto_defectuoso", "envio_retrasado", "devolucion"}
+    assert all(t["producto_id"] is None for t in datos["tickets"]
+               if t["pedido_numero"] is None or t["categoria"] in ("pago", "facturacion", "consulta_general"))
+
+
 def test_nombres_inventados():
     assert all(re.search(r"Ejemplo|Ficticio|Imaginario|Inventada", nombre) for _, nombre in g.PROVEEDORES)
     assert all(t.endswith("Ficticia") for t in g.TRANSPORTADORAS)

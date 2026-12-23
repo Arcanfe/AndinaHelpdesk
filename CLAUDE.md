@@ -58,7 +58,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   diciembre de 2026 y las causas plantadas, y reescribe `analitica/causas_esperadas.json` (en git). Determinista, sin API.
   Después de cambiar el generador, regenerar y subir el JSON (si no, falla `tests/test_generar_analitica.py`).
 - Servidor MCP de investigación (5.1): `python -m mcp_investigacion` (stdio; sin llaves). Lo arranca un cliente MCP;
-  está en `.mcp.json` como `andina_investigacion` (mismo `ANDINA_PYTHON` que `andina`) y sus 4 herramientas están en
+  está en `.mcp.json` como `andina_investigacion` (mismo `ANDINA_PYTHON` que `andina`) y sus 5 herramientas están en
   `allow`. Abre `analitica.db` **en solo lectura**; si falta o tiene el esquema viejo, no arranca (correr
   `python scripts/generar_analitica.py`). `ANDINA_RUTA_ANALITICA` (opcional) cambia la base; la usan las pruebas.
 - Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|redaccion}
@@ -102,7 +102,7 @@ base_datos/
   conexion.py     # conectar(ruta, solo_lectura=), verificar(ruta, esquema=) y diferencias_de_esquema(ruta, esquema=)
                   # (por defecto contra esquema.sql; solo lee), a_pesos(monto)
   esquema_analitica.sql # Tablas de analitica.db (5.0): proveedores, productos, pedidos, items_pedido, devoluciones,
-                  # tickets, informes_calidad y metadatos (periodo y corte, #71). Aparte de esquema.sql: no es la base
+                  # tickets (con producto_id, #75), informes_calidad y metadatos (periodo y corte, #71). Aparte de esquema.sql: no es la base
                   # del agente de clientes
 scripts/
   seed.py         # Crea andina.db con datos de prueba y casos difíciles; sembrar(ruta, hoy=) desplaza las fechas desde FECHA_REFERENCIA
@@ -133,10 +133,11 @@ mcp_server/
     faqs.md       # andina://faqs (preguntas frecuentes; no prometer nada que el sistema no haga)
 mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre analitica.db, aparte de andina
   __main__.py     # Entrada: python -m mcp_investigacion
-  consultas.py    # DEFINICIONES y ejecutar(): tasa_devoluciones, entregas_tarde, buscar_tickets, informes_calidad;
+  consultas.py    # DEFINICIONES y ejecutar(): tasa_devoluciones, entregas_tarde, buscar_tickets, contar_tickets (#75),
+                  # informes_calidad;
                   # validación en código, fuente citable con `fuente_id` (#74), `excluir` (segmentos) y `cobertura` (corte) en cada
                   # resultado (#71), conectar_lectura() y comprobar_base() (fallar rápido)
-  servidor.py     # Publica las 4 herramientas por stdio (sin resources); errores con isError, como andina
+  servidor.py     # Publica las 5 herramientas por stdio (sin resources); errores con isError, como andina
 investigacion/    # Subagentes de investigación (5.2, bitácora #72); el coordinador es de la 5.3
   subagentes.py   # Las 4 definiciones (datos, tickets, sintesis, redaccion), Haiku: definicion() → AgentDefinition;
                   # opciones() para correr uno solo; comprobar_herramientas()
@@ -173,11 +174,13 @@ tests/
                            # lote de reintentos, guardar dos veces sin duplicar, CHECK y cascada, muestra estratificada, main
   test_generar_analitica.py # 5.0 sin API: determinista y local (cambiar un mes o una probabilidad), causas A y B con SQL
                            # (y que el control y el resto no suban), trampa, contradicción, JSON igual a git, nada real,
-                           # días de retraso de los tickets iguales a los del pedido (#71) y metadatos
+                           # días de retraso de los tickets iguales a los del pedido (#71), metadatos y el
+                           # producto_id de cada ticket (#75)
   test_mcp_investigacion.py # 5.1 sin API: mismos números que causas_esperadas.json, solo lectura, límite de tickets,
-                           # validacion, fuente, descripciones sin pistas, stdio (las 4, nada de andina), arranque y permisos;
+                           # validacion, fuente, descripciones sin pistas, stdio (las 5, nada de andina), arranque y permisos;
                            # excluir (diciembre y cada mes sin A ni B = JSON, combinación, validación) y cobertura (#71);
-                           # fuente_id estable, igual en cualquier orden de los parámetros (#74)
+                           # fuente_id estable, igual en cualquier orden de los parámetros (#74); contar_tickets igual
+                           # que SQL, grupos sin producto / sin pedido y validación (#75)
   test_investigacion_subagentes.py # 5.2 sin API: cada subagente con exactamente sus herramientas (síntesis y redacción
                            # ninguna), mínimo privilegio, prompts sin pistas, encargo completo, validación de salidas
                            # (origen medido/declarado y los números inválidos de las corridas reales, #73); citas por
@@ -629,7 +632,7 @@ usuario la inicie.
 - Investigación (5.1): mismos errores que la 2.3 (#31): se **reusan** `ErrorHerramienta`, `ErrorTransitorio` y
   `ErrorInterno` de `asistente/herramientas.py`, con su `a_json()`. Una lista vacía (un lote sin informes) no es error.
 - Investigación (5.1): las descripciones dicen para qué sirve cada herramienta, qué devuelve y cómo leerlo, **sin cifras
-  ni nombres de las causas** (lo revisa una prueba). Permisos: las 4 en `allow` (solo leen).
+  ni nombres de las causas** (lo revisa una prueba). Permisos: todas en `allow` (solo leen; 5 desde la #75).
 - Investigación (bitácora #71): `tasa_devoluciones` y `entregas_tarde` aceptan **`excluir`**, una lista de hasta 10
   **segmentos**. Cada segmento usa las dimensiones de `filtros` (sin `motivo`: excluir quita filas, y el motivo es de la
   devolución) y, opcionalmente, `desde`/`hasta` sobre la fecha del pedido. Dentro de un segmento, **Y** (quita solo la
@@ -642,7 +645,8 @@ usuario la inicie.
   **sin cifra de días** (`CUERPOS_TARDE_A_TIEMPO`, con tantas plantillas como las de "llegó tarde" para no correr la
   secuencia). Ningún ticket de envío dice más días de los que se atrasó su pedido (lo revisa una prueba).
 - Subagentes (5.2, bitácora #72): cuatro, todos con **Haiku** (`MODELO` en `investigacion/subagentes.py`): **datos**
-  (`tasa_devoluciones`, `entregas_tarde`, `informes_calidad`), **tickets** (`buscar_tickets`), **sintesis** y
+  (`tasa_devoluciones`, `entregas_tarde`, `informes_calidad`), **tickets** (`buscar_tickets`; `contar_tickets` desde
+  la #75), **sintesis** y
   **redaccion** (ninguna). Ninguna integrada ni de `andina`; solo `andina_investigacion` para quien la usa. Como un
   subagente hereda los MCP del padre, la definición prohíbe lo demás (`disallowedTools`; `mcp__*` en síntesis y
   redacción). Una sola fuente: `definicion()` para el coordinador (5.3) y `opciones()` para `probar`.
@@ -665,6 +669,16 @@ usuario la inicie.
 - Subagentes (#73): todo encargo de **datos** trae la sección fija **"Cómo investigar"** (`PRACTICAS`): medir el motivo
   dentro del grupo donde sube, comparar con un grupo parecido, buscar desde cuándo cambia y combinar filtros antes de
   declarar algo no cubierto. Generales, sin nombres. Datos tiene **30 turnos** (antes 20).
+- Investigación (#75, decisión del usuario): `tickets.producto_id` (opcional) dice de qué producto trata un ticket de
+  devolución; los avisos de retraso, el ruido y las consultas sin pedido van en NULL. Sin cambiar ningún otro dato ni el
+  JSON. Agrupar por el pedido contaría un ticket por cada línea.
+- Investigación (#75): **`contar_tickets(agrupar_por, filtros, desde, hasta)`** (prefijo `CT`): cuenta **todos** los
+  tickets por mes, categoría del ticket, producto, proveedor, región o transportadora (región y transportadora, del
+  pedido; producto y proveedor, de `producto_id`). Grupos `(sin producto)` y `(sin pedido)`. Devuelve `unidad` ("un
+  conteo, no una tasa"). buscar_tickets queda para leer los textos. El subagente de **tickets** tiene las dos.
+- Subagentes (#75): el encargo de **tickets** trae su sección "Cómo investigar": un conteo no es una tasa (sin volumen
+  no se concluye que algo sube); reportar los conteos y dejar en `no_cubierto` que hay que normalizarlos; comparar
+  períodos del mismo largo o decirlo; el problema empieza cuando el conteo se separa de un nivel bajo y constante.
 - Subagentes (#74): **`max_turns` cuenta llamadas al modelo** (medido: con 3, el CLI cortó tras 3 llamadas y 10
   herramientas pedidas en paralelo), no herramientas. `num_turns` del resultado cuenta otra cosa (≈ herramientas + 1):
   no se compara con el tope. `probar` cuenta las llamadas al modelo (`message_id` distintos). Datos usa unas 8 de 30.

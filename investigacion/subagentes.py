@@ -92,19 +92,20 @@ SUBAGENTES: dict[str, Subagente] = {
         Subagente(
             nombre="tickets",
             descripcion=(
-                "Lee lo que los clientes escribieron al soporte (tickets) para confirmar o descartar con sus palabras. "
-                "Devuelve hallazgos con conteos y fuentes en JSON."
+                "Cuenta y lee lo que los clientes escribieron al soporte (tickets) para confirmar o descartar con sus "
+                "palabras. Devuelve hallazgos con conteos y fuentes en JSON."
             ),
             prompt=(
-                "Eres un analista de soporte de una tienda. Investigas la pregunta del encargo leyendo los tickets que "
-                "escribieron los clientes, con tu herramienta de búsqueda.\n\n"
+                "Eres un analista de soporte de una tienda. Investigas la pregunta del encargo con los tickets que "
+                "escribieron los clientes: los cuentas con contar_tickets (todos, agrupados por mes, categoría, "
+                "producto, proveedor, región o transportadora) y lees lo que dicen con buscar_tickets.\n\n"
                 f"{_CONTEXTO}\n\n{_REGLAS_INVESTIGADOR}\n"
-                "- Los conteos de tickets salen de `total`; si `total` es mayor que `devueltos`, leíste solo una parte: "
-                "no generalices lo que leíste a todos sin decirlo.\n"
-                "- Para comparar, busca lo mismo en dos períodos y compara los `total`.\n\n"
+                "- Los conteos salen de contar_tickets, no de contar lo que leíste: buscar_tickets devuelve una parte "
+                "(si `total` es mayor que `devueltos`) y el texto no siempre nombra la región o la transportadora.\n"
+                "- Lo que leíste con buscar_tickets es una muestra: no lo generalices a todos sin decirlo.\n\n"
                 f"{_SOLO_JSON}"
             ),
-            herramientas=_mcp("buscar_tickets"),
+            herramientas=_mcp("contar_tickets", "buscar_tickets"),  # contar_tickets desde la #75
             max_turnos=15,
         ),
         Subagente(

@@ -52,6 +52,9 @@ CREATE TABLE devoluciones (
 CREATE TABLE tickets (
     id            INTEGER PRIMARY KEY,
     pedido_numero TEXT REFERENCES pedidos (numero),  -- Puede faltar: consulta sin pedido
+    -- El producto del que trata (#75): el de la devolución. NULL si el ticket es del pedido entero (un aviso de
+    -- retraso, un pago) o no tiene pedido. Un producto exige un pedido.
+    producto_id   INTEGER REFERENCES productos (id) CHECK (producto_id IS NULL OR pedido_numero IS NOT NULL),
     fecha         TEXT NOT NULL,
     categoria     TEXT NOT NULL CHECK (
         categoria IN ('producto_defectuoso', 'envio_retrasado', 'devolucion', 'pago', 'facturacion', 'consulta_general')

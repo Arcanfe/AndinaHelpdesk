@@ -26,7 +26,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 P = sub.PREFIJO
 ESPERADAS = {
     "datos": {P + "tasa_devoluciones", P + "entregas_tarde", P + "informes_calidad"},
-    "tickets": {P + "buscar_tickets"},
+    "tickets": {P + "buscar_tickets", P + "contar_tickets"},
     "sintesis": set(),
     "redaccion": set(),
 }
@@ -107,8 +107,9 @@ def test_servidor_mcp_igual_que_en_mcp_json():
     ("datos", sorted(ESPERADAS["datos"]) + ["Bash"], [{"name": "andina_investigacion", "status": "connected"}],
      "Bash"),
     ("tickets", [], [{"name": "andina_investigacion", "status": "connected"}], "le faltan"),
-    ("tickets", [P + "buscar_tickets"], [{"name": "andina_investigacion", "status": "failed"}], "no está conectado"),
-    ("tickets", [P + "buscar_tickets"], [{"name": "andina_investigacion", "status": "connected"},
+    ("tickets", sorted(ESPERADAS["tickets"]), [{"name": "andina_investigacion", "status": "failed"}],
+     "no está conectado"),
+    ("tickets", sorted(ESPERADAS["tickets"]), [{"name": "andina_investigacion", "status": "connected"},
                                          {"name": "andina", "status": "connected"}], "andina"),
     ("sintesis", [], [{"name": "andina_investigacion", "status": "connected"}], "otros servidores"),
     ("redaccion", ["mcp__andina__procesar_reembolso"], [], "no debería"),
@@ -186,14 +187,23 @@ def test_un_encargo_incompleto_no_se_arma(cambios, en_error):
         enc.armar_encargo(e)
 
 
-def test_el_encargo_de_datos_trae_las_practicas_y_los_demas_no():
+def test_el_encargo_de_datos_trae_las_practicas_y_sintesis_no():
     """#73: medir el motivo dentro del grupo, comparar con un grupo parecido, buscar desde cuándo, combinar filtros."""
     texto = enc.armar_encargo(enc.encargo_de_prueba("datos"))
     assert enc.SECCION_PRACTICAS in texto and all(p in texto for p in enc.PRACTICAS["datos"])
     for clave in ("dentro del grupo", "grupo parecido", "desde cuándo", "excluir"):
         assert clave in texto, clave
-    assert enc.SECCION_PRACTICAS not in enc.armar_encargo(enc.encargo_de_prueba("tickets"))
+    assert enc.SECCION_PRACTICAS not in enc.armar_encargo(enc.encargo_de_prueba("sintesis", HALLAZGOS))
     assert '"origen"' in texto and "declarado" in texto
+
+
+def test_el_encargo_de_tickets_trae_sus_practicas():
+    """#75: un conteo no es una tasa, normalizar con el volumen, períodos del mismo largo, el nivel normal."""
+    texto = enc.armar_encargo(enc.encargo_de_prueba("tickets"))
+    assert enc.SECCION_PRACTICAS in texto and all(p in texto for p in enc.PRACTICAS["tickets"])
+    for clave in ("no es una tasa", "normalizarlos con el volumen", "mismo largo", "nivel bajo y constante"):
+        assert clave in texto, clave
+    assert "contar_tickets" in sub.SUBAGENTES["tickets"].prompt
 
 
 def test_datos_tiene_30_turnos():

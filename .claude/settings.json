@@ -9,6 +9,7 @@
       "mcp__andina_investigacion__tasa_devoluciones",
       "mcp__andina_investigacion__entregas_tarde",
       "mcp__andina_investigacion__buscar_tickets",
+      "mcp__andina_investigacion__contar_tickets",
       "mcp__andina_investigacion__informes_calidad"
     ],
     "ask": [

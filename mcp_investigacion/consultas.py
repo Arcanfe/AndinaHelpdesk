@@ -1,6 +1,6 @@
 """Consultas de solo lectura sobre analitica.db para los agentes de investigación (etapa 5.1, bitácora #70).
 
-Cuatro herramientas con parámetros, sin SQL libre: quien llama elige agrupaciones, filtros y fechas de listas cerradas,
+Cinco herramientas con parámetros (contar_tickets desde la #75), sin SQL libre: quien llama elige agrupaciones, filtros y fechas de listas cerradas,
 y el SQL lo arma este módulo con columnas fijas y valores con `?`. La base se abre con `mode=ro` + `query_only`.
 
 Cada resultado lleva `fuente`: la herramienta y sus parámetros normalizados, para citarlo después (5.4), y `cobertura`:
@@ -88,6 +88,22 @@ FILTROS_ENTREGAS = ("transportadora", "region")
 # Excluir quita filas (líneas o pedidos): el motivo no es de la línea, así que no se excluye (bitácora #71).
 EXCLUIR_DEVOLUCIONES = tuple(f for f in FILTROS_DEVOLUCIONES if f != "motivo")
 EXCLUIR_ENTREGAS = FILTROS_ENTREGAS
+
+# contar_tickets (#75): dimensiones del ticket. "categoria" es la del TICKET (no la del producto); producto y proveedor
+# salen de tickets.producto_id, y región y transportadora, del pedido del ticket.
+_COLUMNA_TICKETS = {
+    "mes": "substr(t.fecha, 1, 7)",
+    "categoria": "t.categoria",
+    "producto": "pr.nombre",
+    "proveedor": "pv.nombre",
+    "region": "p.region",
+    "transportadora": "p.transportadora",
+}
+SIN_PRODUCTO, SIN_PEDIDO = "(sin producto)", "(sin pedido)"
+_SIN_VALOR_TICKETS = {"producto": SIN_PRODUCTO, "proveedor": SIN_PRODUCTO, "region": SIN_PEDIDO,
+                      "transportadora": SIN_PEDIDO}
+AGRUPAR_TICKETS = tuple(_COLUMNA_TICKETS)
+FILTROS_TICKETS = tuple(d for d in _COLUMNA_TICKETS if d != "mes")
 
 
 def _normalizar(texto: str) -> str:
@@ -205,6 +221,37 @@ DEFINICIONES: list[dict[str, Any]] = [
                 "limite": {"type": "integer", "minimum": 1, "maximum": LIMITE_MAXIMO,
                            "description": f"Máximo de tickets a devolver (por defecto {LIMITE_POR_DEFECTO})."},
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "contar_tickets",
+        "description": (
+            "Cuenta tickets de clientes agrupados por mes, categoría del ticket, producto, proveedor, región o "
+            "transportadora, con todos los tickets (no una muestra). Sirve para ver de qué producto, proveedor, región "
+            "o transportadora se quejan los clientes y cuándo; para leer lo que dicen, usa buscar_tickets. Las fechas "
+            "filtran por la fecha del ticket. Producto y proveedor son los del producto del que trata el ticket (el de "
+            "una devolución); un ticket del pedido entero (un aviso de retraso, un pago) va en el grupo '(sin "
+            "producto)', y uno sin pedido, en '(sin pedido)'. Filtrar por producto o proveedor deja fuera los tickets "
+            "sin producto. Un conteo de tickets no es una tasa: no dice cuántos pedidos hubo. Devuelve los grupos con "
+            "su conteo de tickets y el total, `fuente_id` para citar el resultado (con `fuente`, la consulta completa) "
+            "y `cobertura`."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "agrupar_por": {"type": "string", "enum": list(AGRUPAR_TICKETS), "description": "Dimensión de los grupos."},
+                "filtros": {
+                    "type": "object",
+                    "description": "Opcional. Restringe a los tickets que cumplen todos los filtros (valor exacto; no "
+                                   "distingue mayúsculas ni tildes). `categoria` es la del ticket. Un valor que no "
+                                   "existe devuelve un error con los valores válidos.",
+                    "properties": {c: {"type": "string"} for c in FILTROS_TICKETS},
+                    "additionalProperties": False,
+                },
+                **_FECHAS,
+            },
+            "required": ["agrupar_por"],
             "additionalProperties": False,
         },
     },
@@ -341,7 +388,8 @@ def _cobertura(con: sqlite3.Connection) -> dict:
 
 
 # Prefijo del fuente_id por herramienta (#74): se lee qué herramienta es sin abrir la fuente completa.
-PREFIJOS_FUENTE = {"tasa_devoluciones": "TD", "entregas_tarde": "ET", "buscar_tickets": "BT", "informes_calidad": "IC"}
+PREFIJOS_FUENTE = {"tasa_devoluciones": "TD", "entregas_tarde": "ET", "buscar_tickets": "BT", "contar_tickets": "CT",
+                   "informes_calidad": "IC"}
 
 
 def fuente_id(fuente: str) -> str:
@@ -489,6 +537,61 @@ def buscar_tickets(con: sqlite3.Connection, texto: str | None = None, categoria:
     }
 
 
+def _filtros_tickets(con: sqlite3.Connection, filtros: dict | None) -> dict[str, str]:
+    """Como _filtros, pero `categoria` es la categoría del ticket (lista cerrada), no la del producto."""
+    filtros = filtros or {}
+    no_permitidos = sorted(set(filtros) - set(FILTROS_TICKETS))
+    if no_permitidos:
+        raise ErrorHerramienta(f"Filtros no permitidos: {', '.join(no_permitidos)}. Los válidos son: "
+                               f"{', '.join(FILTROS_TICKETS)}.")
+    normal = {}
+    for clave, valor in sorted(filtros.items()):
+        if not isinstance(valor, str):
+            raise ErrorHerramienta(f"El filtro '{clave}' debe ser texto.")
+        if clave == "categoria":
+            por_clave = {_normalizar(c): c for c in CATEGORIAS_TICKET}
+            if _normalizar(valor) not in por_clave:
+                raise ErrorHerramienta(f"No existe categoria '{valor}'. Los valores válidos son: "
+                                       f"{', '.join(CATEGORIAS_TICKET)}.")
+            normal[clave] = por_clave[_normalizar(valor)]
+        else:
+            normal[clave] = _valor_canonico(con, clave, valor)
+    return normal
+
+
+def contar_tickets(con: sqlite3.Connection, agrupar_por: str, filtros: dict | None = None, desde: str | None = None,
+                   hasta: str | None = None) -> dict:
+    """Conteo agregado de tickets (#75): todos, no una muestra. Un conteo, no una tasa."""
+    desde, hasta = _fechas(desde, hasta)
+    filtros = _filtros_tickets(con, filtros)
+    condiciones = [f"{_COLUMNA_TICKETS[clave]} = ?" for clave in filtros]
+    params: list[str] = list(filtros.values())
+    if desde:
+        condiciones.append("t.fecha >= ?")
+        params.append(desde)
+    if hasta:
+        condiciones.append("t.fecha <= ?")
+        params.append(hasta)
+    columna = _COLUMNA_TICKETS[agrupar_por]
+    if agrupar_por in _SIN_VALOR_TICKETS:
+        columna = f"COALESCE({columna}, '{_SIN_VALOR_TICKETS[agrupar_por]}')"  # Constante del código, no de quien llama
+    desde_tablas = f"""
+        FROM tickets t
+        LEFT JOIN pedidos p ON p.numero = t.pedido_numero
+        LEFT JOIN productos pr ON pr.id = t.producto_id
+        LEFT JOIN proveedores pv ON pv.id = pr.proveedor_id
+        {_where(condiciones)}"""
+    filas = con.execute(f"SELECT {columna} AS grupo, COUNT(*) {desde_tablas} GROUP BY grupo ORDER BY grupo",
+                        params).fetchall()
+    return {
+        **_cita("contar_tickets", {"agrupar_por": agrupar_por, "filtros": filtros, "desde": desde, "hasta": hasta}),
+        "unidad": "ticket; un conteo, no una tasa (no dice cuántos pedidos hubo en cada grupo o período)",
+        "grupos": [{"grupo": g, "tickets": n} for g, n in filas],
+        "total": {"tickets": sum(n for _, n in filas)},
+        "cobertura": _cobertura(con),
+    }
+
+
 def informes_calidad(con: sqlite3.Connection, proveedor: str | None = None, lote: str | None = None) -> dict:
     condiciones, params = [], []
     if proveedor:
@@ -517,6 +620,7 @@ _EJECUTORES = {
     "tasa_devoluciones": tasa_devoluciones,
     "entregas_tarde": entregas_tarde,
     "buscar_tickets": buscar_tickets,
+    "contar_tickets": contar_tickets,
     "informes_calidad": informes_calidad,
 }
 

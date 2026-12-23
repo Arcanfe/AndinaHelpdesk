@@ -313,7 +313,8 @@ def _tickets_del_pedido(pedido: dict, tarde: int, devoluciones: list[dict], semi
         plantillas = CUERPOS_TARDE_A_TIEMPO if dev["motivo"] == "llego_tarde" and tarde == 0 else CUERPOS[dev["motivo"]]
         cuerpo = rng.choice(plantillas).format(producto=nombre, sintoma=rng.choice(SINTOMAS[categoria]),
                                                dias=_dias(tarde))
-        tickets.append({"pedido_numero": numero, "fecha": dev["fecha"],
+        # producto_id (#75): el ticket de una devolución es de un producto; los avisos y el ruido, del pedido (None)
+        tickets.append({"pedido_numero": numero, "producto_id": dev["producto_id"], "fecha": dev["fecha"],
                         "categoria": CATEGORIA_TICKET.get(dev["motivo"], "devolucion"), "texto": _ticket(rng, cuerpo)})
     rng = random.Random(f"{semilla}:{numero}:aviso")  # "Todavía no llega", antes de que llegue
     u = rng.random()
@@ -321,14 +322,15 @@ def _tickets_del_pedido(pedido: dict, tarde: int, devoluciones: list[dict], semi
         dias = min(2, tarde)
         cuerpo = rng.choice(AVISOS).format(numero=numero, estimada=_fecha_texto(estimada), dias=_dias(dias),
                                            transportadora=pedido["transportadora"], region=pedido["region"])
-        tickets.append({"pedido_numero": numero, "fecha": (estimada + timedelta(days=dias)).isoformat(),
+        tickets.append({"pedido_numero": numero, "producto_id": None,
+                        "fecha": (estimada + timedelta(days=dias)).isoformat(),
                         "categoria": "envio_retrasado", "texto": _ticket(rng, cuerpo)})
     rng = random.Random(f"{semilla}:{numero}:ruido")  # Ruido normal: pagos, facturas, consultas
     u, categoria, dias = rng.random(), rng.choice(tuple(RUIDO)), rng.randint(0, 10)
     if u < PROB_TICKET_RUIDO:
         cuerpo = rng.choice(RUIDO[categoria]).format(numero=numero)
         fecha = date.fromisoformat(pedido["fecha"]) + timedelta(days=dias)
-        tickets.append({"pedido_numero": numero, "fecha": fecha.isoformat(), "categoria": categoria,
+        tickets.append({"pedido_numero": numero, "producto_id": None, "fecha": fecha.isoformat(), "categoria": categoria,
                         "texto": _ticket(rng, cuerpo)})
     return tickets
 
@@ -337,7 +339,7 @@ def _tickets_sin_pedido(mes: str, semilla: int) -> list[dict]:
     rng = random.Random(f"{semilla}:{mes}:sin_pedido")
     año, num_mes = (int(x) for x in mes.split("-"))
     dias_mes = calendar.monthrange(año, num_mes)[1]
-    return [{"pedido_numero": None, "fecha": date(año, num_mes, rng.randint(1, dias_mes)).isoformat(),
+    return [{"pedido_numero": None, "producto_id": None, "fecha": date(año, num_mes, rng.randint(1, dias_mes)).isoformat(),
              "categoria": "consulta_general", "texto": _ticket(rng, rng.choice(SIN_PEDIDO))}
             for _ in range(TICKETS_SIN_PEDIDO_POR_MES)]
 
@@ -392,8 +394,8 @@ def escribir(datos: dict, ruta: Path) -> None:
                 "VALUES (:pedido_numero, :producto_id, :cantidad, :precio_unitario)", datos["items"])
             con.executemany("INSERT INTO devoluciones (pedido_numero, producto_id, fecha, motivo) "
                             "VALUES (:pedido_numero, :producto_id, :fecha, :motivo)", datos["devoluciones"])
-            con.executemany("INSERT INTO tickets (pedido_numero, fecha, categoria, texto) "
-                            "VALUES (:pedido_numero, :fecha, :categoria, :texto)", datos["tickets"])
+            con.executemany("INSERT INTO tickets (pedido_numero, producto_id, fecha, categoria, texto) "
+                            "VALUES (:pedido_numero, :producto_id, :fecha, :categoria, :texto)", datos["tickets"])
             con.executemany("INSERT INTO informes_calidad (id, proveedor_id, producto_id, fecha, lote, resultado, texto) "
                             "VALUES (?, ?, ?, ?, ?, ?, ?)", INFORMES)
             con.executemany("INSERT INTO metadatos (clave, valor) VALUES (?, ?)", METADATOS)
