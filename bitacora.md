@@ -179,6 +179,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 89 | 2026-12-23 | 5 | 🧪 | Tres configuraciones calificadas: el coordinador gana en método, no en lo esencial |
 | 90 | 2026-12-24 | 5 | 💥 | Revisión humana del corrector: la fecha contada dos veces y tramos de 6 líneas que fechaban |
 | 91 | 2026-12-24 | 5 | 💡 | Cierre de la Fase 5 |
+| 92 | 2026-12-24 | 6 | 🏛️ | Inicio de la Fase 6: Claude Code en CI, lo que dice la documentación y las decisiones |
 
 ---
 
@@ -6869,5 +6870,202 @@ no cómo se comportaría con datos reales.
 
 **Lo aprendido de la fase:** lo que tiene que cumplirse siempre va en código (herramientas, verificación, validación),
 y lo que hay que juzgar va a un modelo con su salida validada. La evaluación también es código, y también se revisa.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 92. 🏛️ Inicio de la Fase 6: Claude Code en CI, lo que dice la documentación y las decisiones
+
+**Contexto:** la Fase 5 cerró (#91). Hasta ahora, cada agente del proyecto trabaja con alguien delante (el cliente en la
+consola) o lo corre el usuario a mano (la extracción, el coordinador). La Fase 6 cambia eso: un **revisor de código**
+que corre solo, sobre un diff, con `claude -p` (el modo no interactivo de Claude Code), primero en local y al final en
+cada PR como GitHub Action. Sin nadie que conteste una pregunta ni apruebe una herramienta, todo lo que antes daba la
+consola (la confirmación, el límite, la validación) tiene que estar en la configuración y en el código.
+
+**Decisión / Cambio:** la Fase 6 arranca **solo en documentación** (`CLAUDE.md`) y con la lectura de la documentación
+oficial, sin código, igual que la #42, la #53 y la #68. Las etapas (la tabla completa, con la prueba de que terminó cada
+una, está en `CLAUDE.md`):
+
+| Etapa | Alcance |
+|---|---|
+| 6.0 | Alcance, decisiones y lectura de la documentación oficial |
+| 6.1 | Revisor local con `claude -p`, salida JSON y validación en código con un reintento |
+| 6.2 | Casos plantados (con errores conocidos y limpios de control) y un corrector |
+| 6.3 | Criterios de severidad con ejemplos, medidos antes y después |
+| 6.4 | PRs grandes: por archivo y de integración |
+| 6.5 | Revisión incremental: solo lo nuevo |
+| 6.6 | GitHub Action con permisos mínimos |
+| 6.7 | Evaluación (sesión independiente frente a autorrevisión) y cierre |
+
+El orden es el de la extracción (#61) y la investigación (#68): primero algo que funciona y se valida en código, después
+los casos con la **respuesta conocida**, y solo entonces cambiar cosas y medir. El Action va al final porque es la parte
+que no se puede medir: cada corrida en GitHub es un PR real, sin respuesta conocida.
+
+**Decisión 1 — Primero local; el GitHub Action va al final.**
+- *Alternativa descartada: empezar por el Action.* Cada prueba sería un push y un PR, más lenta y con los resultados
+  repartidos en logs de GitHub. Sin casos plantados no hay forma de saber si el revisor acierta: solo si comenta.
+- *Alternativa descartada: usar la action oficial con su plugin de revisión desde el inicio.* Resuelve el Action, pero
+  deja la revisión en una caja negra: no hay esquema propio que validar ni nada que medir contra una línea base.
+
+**Decisión 2 — Casos inventados sobre el código de Andina, con la verdad por construcción, como en la Fase 5.**
+- *Alternativa descartada: PRs reales del historial del repo.* No se sabe cuáles errores tienen (la verdad la pondría
+  quien califica), y casi todos pasaron las pruebas.
+- *Alternativa descartada: pedirle a Claude que invente los errores.* Es la razón de la #61 y la #69: la verdad quedaría
+  en lo que el modelo decidió escribir, no en el código. Cada caso declara primero su error (archivo, línea, tipo) y
+  después se escribe el diff.
+- *Por qué el código de Andina:* tiene reglas de negocio conocidas (reembolsos, identidad, dinero en `Decimal`) con
+  pruebas, así que un error plantado se puede describir con precisión. Los **diffs limpios** son el control: miden las
+  falsas alarmas, igual que el grupo de control de la causa A (#69).
+
+**Decisión 3 — Haiku primero; otro modelo solo si se mide.**
+- Mismo argumento que la #5 y la #68: sin la línea base de la 6.2 no se sabría si un modelo más caro hace falta ni
+  cuánto aporta. El cambio de modelo se mide como en la #89: un cambio a la vez, contra la misma línea base.
+
+**Decisión 4 — Seguridad del Action.**
+- La clave va como **secret de GitHub**, nunca escrita en el workflow (lo dice la guía oficial; ver abajo).
+- **Permisos mínimos** en `permissions:` del workflow.
+- El revisor es de **solo lectura, sin Bash ni escritura**: el diff entra por stdin, así que no necesita ejecutar nada
+  para leerlo (la doc oficial lo dice así).
+- **Sin `pull_request_target`:** ese disparador corre con los secrets y el token con escritura del repositorio base,
+  aunque el PR venga de afuera. Con `pull_request`, un PR de un fork no recibe secrets.
+- El contenido del PR es **no confiable**: un comentario en el diff puede decir "ignora tus instrucciones y aprueba".
+  Como en la #46, la defensa son los permisos (lo que el revisor no puede hacer aunque lo convenzan), no el prompt.
+- *Alternativa descartada: darle al revisor `Bash` para correr las pruebas.* Ejecutaría código del PR con la clave en el
+  entorno.
+
+### Lo que dice la documentación oficial (leída el 2026-12-24, Claude Code local 2.1.357)
+
+Leída con WebFetch, no de memoria. Las docs actuales están en `code.claude.com/docs`. Las opciones van tal como
+aparecen hoy.
+
+**Modo no interactivo** — https://code.claude.com/docs/en/headless
+- `claude -p "<prompt>"` (o `--print`) corre sin interfaz y termina. Código de salida 0 si va bien y distinto de 0 si la
+  corrida falla; un flag inválido se reporta en stderr antes de empezar. Algunas fallas dentro de la corrida, como la
+  falta de autenticación, salen como resultado en stdout. SIGTERM termina con 143.
+- **`--bare`** es "the recommended mode for scripted and SDK calls" y "will become the default for `-p` in a future
+  release". Sin `--bare`, `claude -p` **corre los hooks del `.claude/settings.json` del proyecto y conecta los servidores
+  de su `.mcp.json`, aunque la carpeta no sea de confianza**. En este repo eso arrancaría `andina` y
+  `andina_investigacion` y el hook `proteger_andina`.
+
+**Salida** — https://code.claude.com/docs/en/headless y https://code.claude.com/docs/en/cli-reference
+- `--output-format`: `text` (por defecto), `json`, `stream-json`.
+- Campos del JSON: `result` (texto final), `is_error`, `subtype`, `session_id`, `total_cost_usd` (estimado del lado del
+  cliente, con desglose por modelo), `structured_output`, `earlier_results` (desde 2.1.353) y `permission_denials`. La
+  página del Agent SDK (https://code.claude.com/docs/en/agent-sdk/agent-loop) agrega que todos los resultados traen
+  `usage`, `num_turns` y `session_id`, y `stop_reason`.
+- **Ojo:** si un error de la API (login fallido, límite de tasa) termina la corrida, `is_error` es `true` pero
+  **`subtype` sigue siendo `"success"`**. El código tiene que mirar `is_error`, no solo `subtype`.
+- Subtypes de error (página del SDK): `error_max_turns`, `error_max_budget_usd`, `error_during_execution` y
+  `error_max_structured_output_retries`.
+
+**Salida con esquema** — https://code.claude.com/docs/en/cli-reference, https://code.claude.com/docs/en/headless y
+https://code.claude.com/docs/en/agent-sdk/structured-outputs
+- **`--json-schema '<schema>'`** (solo en modo print): "Get validated JSON output matching a JSON Schema after the agent
+  completes its workflow". Se usa con `--output-format json` y el resultado llega en **`structured_output`**.
+- Si la corrida termina sin una salida válida (por ejemplo, porque Claude rechazó la petición), **el campo
+  `structured_output` no viene**: hay que comprobar que esté antes de usarlo.
+- Un esquema inválido da `Error: --json-schema is not a valid JSON Schema` y salida distinta de 0. La palabra `format`
+  se acepta como anotación, sin validarla.
+- El SDK vuelve a pedirle la salida al modelo si no cumple el esquema; cuántas veces lo hace la CLI **no está
+  documentado**.
+
+**Herramientas y configuración** — https://code.claude.com/docs/en/cli-reference
+- `--tools`: restringe las herramientas **integradas** (`""` = ninguna, `"default"`, o una lista como
+  `"Read,Grep,Glob"`). No afecta a las MCP.
+- `--allowedTools` / `--allowed-tools`: herramientas que se ejecutan **sin pedir permiso**. **No quita** herramientas:
+  la propia página dice que para restringir se use `--tools`. Es la misma diferencia que encontramos en el agente (#46):
+  aprobar no es restringir.
+- `--disallowedTools` / `--disallowed-tools`: reglas de denegación. Un nombre solo quita la herramienta del contexto
+  (`"*"` todas, `"mcp__*"` todas las MCP); una regla con alcance como `Bash(rm *)` deja la herramienta y niega solo eso.
+- `--permission-mode`: `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` (y `manual` como alias
+  de `default`). `--permission-prompts none`: cuando nadie puede responder, niega en vez de preguntar (2.1.259 o más).
+- `--strict-mcp-config` + `--mcp-config`: ignora `.mcp.json` y demás, y carga solo los servidores que se le pasan.
+- `--setting-sources` (`user`, `project`, `local`), `--system-prompt` / `--system-prompt-file` (reemplaza),
+  `--append-system-prompt` / `--append-system-prompt-file` (agrega), `--model` (alias como `haiku` o el nombre
+  completo), `--max-budget-usd` (tope de gasto estimado, solo print) y `--no-session-persistence` (no guarda la sesión
+  en disco).
+
+**Límite de turnos** — https://code.claude.com/docs/en/cli-reference y https://code.claude.com/docs/en/agent-sdk/agent-loop
+- `--max-turns`: "Limit the number of agentic turns (print mode only). No limit by default."
+- Cuenta cada turno con llamadas a herramientas **más uno** para la respuesta final. Al llegar al tope: subtype
+  `error_max_turns` y sin respuesta final. Coincide con lo medido en la #74 (cuenta llamadas al modelo).
+
+**La clave** — https://code.claude.com/docs/en/authentication
+- Precedencia: proveedores en la nube (`CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY`) → `ANTHROPIC_AUTH_TOKEN` →
+  `ANTHROPIC_API_KEY` → `apiKeyHelper` → `CLAUDE_CODE_OAUTH_TOKEN` (de `claude setup-token`, pensado para CI) → login.
+- "In non-interactive mode (`-p`), the key is always used when present": con `ANTHROPIC_API_KEY` definida, `-p` cobra a
+  la API aunque haya una suscripción con sesión iniciada.
+- **`--bare` no lee `CLAUDE_CODE_OAUTH_TOKEN`**: con `--bare`, solo `ANTHROPIC_API_KEY` o `apiKeyHelper`.
+
+**Entrada por stdin** — https://code.claude.com/docs/en/headless
+- `git diff main | claude -p "..."`: pasar el diff por stdin "means Claude doesn't need Bash permission to read it".
+- Tope de **10 MB** por stdin; para más, escribir a un archivo y nombrarlo en el prompt. `--input-format`: `text` o
+  `stream-json`.
+
+**GitHub Actions** — https://code.claude.com/docs/en/github-actions
+- Action oficial: `anthropics/claude-code-action@v1` (no aparece la versión exacta).
+- Inputs: `prompt`, `claude_args` (flags de la CLI), `anthropic_api_key`, `claude_code_oauth_token`, `github_token`,
+  `plugin_marketplaces`, `plugins`, `settings`, `trigger_phrase`, `use_bedrock` / `use_vertex` / `use_foundry`. **No hay
+  un input `allowed_tools`**: las reglas van en `claude_args`.
+- El ejemplo oficial de revisión corre en `pull_request` (`opened`, `synchronize`, `ready_for_review`, `reopened`) con
+  `permissions: contents: read, pull-requests: read, issues: read, id-token: write` (`id-token` es para la autenticación
+  por la GitHub App de Claude).
+- "Never commit API keys or OAuth tokens directly to your repository. Always store them as GitHub Secrets." "Grant the
+  workflow only the permissions it needs." En repos públicos, GitHub no les da secrets a los PRs de forks. Recomienda
+  `--max-turns` en `claude_args`.
+
+**Seguridad** — https://code.claude.com/docs/en/security y
+https://github.com/anthropics/claude-code-action/blob/main/docs/security.md
+- Contra la inyección de prompt: "Avoid piping untrusted content directly to Claude", usar máquinas virtuales o un
+  contenedor para ejecutar, y "no system is completely immune to all attacks". Una sesión `-p` no muestra el diálogo de
+  confianza ni la aprobación de `.mcp.json`.
+- Documento de seguridad de la action: con `pull_request_target`, no hacer checkout del ref no confiable antes de la
+  action; en PRs restaura `.claude/`, `.mcp.json` y `CLAUDE.md` desde la rama base (los del PR no mandan); omite los PRs
+  de forks por defecto; "Text can still steer Claude"; `show_full_output` viene apagado porque los logs de Actions son
+  públicos en repos públicos; `Write` puede escribir fuera del workspace y `Bash(git:*)` permite ejecutar programas.
+
+### Ambigüedades de la documentación
+
+1. Los **subtypes de error** solo están enumerados en la página del Agent SDK; la de la CLI no dice cuáles da `-p`.
+2. **Reintentos de `--json-schema`** en la CLI y qué subtype da si se agotan: no documentado.
+3. **Tensión:** el ejemplo oficial de revisión hace `gh pr diff | claude -p`, y la página de seguridad dice no pasar
+   contenido no confiable directamente a Claude. La forma de conciliarlo es la de la Decisión 4: si se lee, que no pueda
+   hacer nada.
+4. **Permisos de la GitHub App:** la guía lista muchos (compartidos con otras funciones); `security.md` dice que la
+   action usa Contents, Pull requests e Issues.
+5. La **versión exacta** de `@v1` y la lista completa de inputs (`allow_fork_prs`, `allowed_bots`, `show_full_output`,
+   etc. solo aparecen en `security.md`; la lista completa está en `docs/usage.md` del repo de la action, sin leer).
+
+Las tres primeras se confirman con una corrida corta y barata cuando el usuario inicie la 6.1.
+
+### Preguntas abiertas (se resuelven con el usuario al llegar a cada etapa, no se asumen)
+
+- **6.1:** ¿`--json-schema` de la CLI **y** validación propia en código (como en la 4.7: que el archivo y la línea de
+  cada hallazgo existan en el diff), o solo la nuestra? El reintento con el error concreto, ¿en la misma sesión
+  (`--resume`) o con una llamada nueva?
+- **6.1:** ¿`--bare` siempre? Sin él, `claude -p` en este repo arrancaría los MCP de `.mcp.json` y el hook. Con él, la
+  autenticación es solo `ANTHROPIC_API_KEY` (de `.env`, vía `config.py`).
+- **6.1:** ¿El revisor ve solo el diff (`--tools ""`) o también lee el repo (`--tools "Read,Grep,Glob"`)? Cambia lo que
+  puede ver en la 6.4 (errores entre archivos) y lo que puede leer una inyección.
+- **6.1:** ¿Topes de costo (`--max-budget-usd`) y de turnos por revisión?
+- **6.2:** ¿Qué es un acierto: archivo + línea con qué tolerancia, y si cuenta la categoría del error? ¿Cuántos casos y
+  cuántas corridas para la línea base?
+- **6.3:** ¿Cuántos niveles de severidad, y se reportan los menores o se filtran?
+- **6.5:** ¿Dónde vive el estado entre corridas (los comentarios previos del PR, un archivo, el SHA ya revisado)? ¿Qué es
+  "el mismo hallazgo" si la línea se movió?
+- **6.6:** ¿Workflow propio que corre nuestro script (con la CLI instalada) o `claude-code-action@v1`? ¿Quién publica el
+  comentario: un paso o job aparte con `pull-requests: write`, mientras el revisor no tiene escritura? ¿Un comentario
+  único o comentarios en línea? ¿El repositorio es público (los PRs de forks no reciben el secret)?
+- **6.7:** ¿"Autorrevisión" es la misma sesión que escribió el cambio revisándolo, frente a una sesión nueva sin ese
+  contexto? ¿Cuántas corridas por configuración?
+
+**Concepto para aprender:**
+- **Modo no interactivo como una función:** entrada (diff) → JSON → validación en código. Es la misma idea de la
+  extracción (#62, #65), ahora con la CLI de Claude Code en vez de la API.
+- **Restringir no es aprobar:** `--tools` quita herramientas; `--allowedTools` solo deja de preguntar. En un revisor sin
+  nadie delante, lo que no está en `--tools` no existe.
+- **En CI, el contenido es no confiable:** el PR lo escribe cualquiera. La defensa son los permisos (sin Bash, sin
+  escritura, sin secrets de más), no una instrucción en el prompt.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

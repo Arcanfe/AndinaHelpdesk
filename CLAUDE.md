@@ -327,7 +327,7 @@ docs/
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 terminada** (etapas 4.0 a 4.9; inicio en
 la bitácora #53, cierre en la #67). **Fase 5 terminada** (etapas 5.0 a 5.7; inicio en la
-bitácora #68, cierre en la #91).
+bitácora #68, cierre en la #91). **Fase 6 en curso** (etapas 6.0 a 6.7; inicio en la bitácora #92).
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -337,7 +337,8 @@ bitácora #68, cierre en la #91).
 | 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | ✅ Terminada |
 | 4 | Cierre de los pendientes de la Fase 3 (fechas del seed, resources en el agente, contadores en la base, cancelaciones) y pipeline de extracción. Por etapas (ver abajo) | ✅ Terminada |
 | 5 | Investigación con subagentes: datos históricos con causas plantadas, herramientas de solo lectura en un servidor MCP aparte, coordinador con subagentes en paralelo y evaluación contra las causas plantadas. Por etapas (ver abajo) | ✅ Terminada |
-| 6+ | Por definir por el usuario | ⏳ |
+| 6 | Claude Code en CI: revisor de código con `claude -p` y salida JSON validada en código, casos plantados con la verdad por construcción, criterios de severidad, PRs grandes, revisión incremental y GitHub Action con permisos mínimos. Por etapas (ver abajo) | 🔄 En curso |
+| 7+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
 
@@ -396,6 +397,31 @@ usuario la inicie.
 | 5.5 | Fallas y cobertura: excepciones de la API clasificadas (transitoria: un reintento; permanente: sin él) sin tumbar la investigación, pasos `incompleto` (salida parcial), errores de herramienta que el investigador debe decir en `no_cubierto`, cobertura en el encargo de síntesis y redacción y "Alcance de esta investigación" en el informe, e inyección de fallas en el servidor (bitácora #86). Corrida con `contar_tickets` caída: la falla llega al "Alcance" del informe y A, B, el control, la trampa y la contradicción se mantienen, 0,102 USD; cierre en la #87 | ✅ Terminada |
 | 5.6 | Evaluación contra las causas plantadas: corrector en código por procedencia (`evals/investigacion.py`, 8 criterios + bonus), línea base de un solo agente (`unico`), modelo por subagente (`--modelo-datos`), lote con tope de 3 USD y reporte. Primera calificación de las corridas guardadas: 7, 7 y 8 de 8 (la de la 5.4, sin `resultados.json`, no se califica) (bitácora #88). Lotes (#89) y recalificación tras la revisión humana del corrector (#90): coordinador Haiku 7,2 de 8 (N = 5, 0,093 USD), único 6,0 de 8 (N = 5, 0,026 USD), Sonnet en datos 7 de 8 (N = 1, 0,276 USD) | ✅ Terminada |
 | 5.7 | Cierre de la fase (bitácora #91) | ✅ Terminada |
+
+### Etapas de la Fase 6
+
+Claude Code en CI. Se implementa **una etapa a la vez**, y solo cuando el usuario la inicia (bitácora #92). Lo que dice
+la documentación oficial de `claude -p` y de GitHub Actions (opciones exactas y páginas) y las preguntas abiertas están
+en la #92.
+
+| Etapa | Qué | Prueba de que terminó | Estado |
+|-------|-----|-----------------------|--------|
+| 6.0 | Alcance, decisiones y lectura de la documentación oficial | Sección de la Fase 6 en CLAUDE.md y entrada en la bitácora | ✅ Terminada |
+| 6.1 | Revisor local: un script recibe un diff, llama a claude -p con salida JSON, y el código valida el esquema (un reintento con el error concreto) | Un diff de ejemplo produce hallazgos válidos; pruebas sin API | ⏳ Pendiente |
+| 6.2 | Casos plantados: diffs inventados sobre el código de Andina con errores conocidos, diffs limpios como control y un corrector que mide aciertos y falsas alarmas | Línea base medida en varias corridas | ⏳ Pendiente |
+| 6.3 | Criterios de severidad explícitos con ejemplos, medidos antes y después | Comparación de falsas alarmas y aciertos contra la línea base | ⏳ Pendiente |
+| 6.4 | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos | ⏳ Pendiente |
+| 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos | ⏳ Pendiente |
+| 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado | ⏳ Pendiente |
+| 6.7 | Evaluación (sesión independiente frente a autorrevisión, varias corridas) y cierre | Tabla en la bitácora y Fase 6 cerrada | ⏳ Pendiente |
+
+**Decisiones de la Fase 6** (bitácora #92):
+
+- **Primero local; el GitHub Action va al final.**
+- **Casos inventados sobre el código de Andina, con la verdad por construcción**, como en la Fase 5.
+- **Haiku primero; otro modelo solo si se mide.**
+- **Seguridad del Action:** la clave como **secret de GitHub**, **permisos mínimos**, revisor de **solo lectura sin Bash
+  ni escritura**, **sin `pull_request_target`**, y el contenido del PR tratado como **no confiable** (inyección de prompt).
 
 ## Decisiones tomadas
 
