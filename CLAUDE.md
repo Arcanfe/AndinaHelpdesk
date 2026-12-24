@@ -72,19 +72,21 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   últimas salidas válidas de datos y tickets; redacción, la última síntesis (si no tienen `resultados.json`, se corren de
   nuevo). No corre con `pytest`.
 - Investigación con el coordinador (5.3): `python -m investigacion.coordinador [--si] [--pregunta TEXTO] [--desde AAAA-MM-DD]
-  [--hasta AAAA-MM-DD] [--modelo-datos MODELO]`. ⚠️ **Llama a la API y cuesta** (tope de **1 USD** por investigación, en código): comprueba sin costo
+  [--hasta AAAA-MM-DD] [--modelo-datos MODELO]`. ⚠️ **Llama a la API y cuesta** (unos **0,09 a 0,11 USD** por investigación
+  con Haiku, medido en la #89; tope de **1 USD**, en código; tarda unos 5 minutos): comprueba sin costo
   las herramientas de los 5 subagentes, muestra el plan (dos vueltas como máximo) y pide confirmación (`s`). Primera
   vuelta en paralelo (datos con dos enfoques y tickets), revisión, segunda vuelta con sus verificaciones, síntesis y
   redacción. Guarda cada paso, `resumen.json`, `resultados.json` (5.4) e `informe.md` en
   `registros/investigacion/<fecha-hora>-coordinador/` (fuera de git); un paso que falla deja `falla.json`. No corre con
   `pytest`. `--modelo-datos` (5.6) cambia solo el modelo del subagente de datos (por defecto Haiku; el experimento:
-  `claude-sonnet-5-5`, 20 veces el precio por token: ver el lote abajo).
+  `claude-sonnet-5-5`: 0,276 USD la única corrida medida, #89).
 - Evaluación de la investigación (5.6): `python -m evals.investigacion --calificar CARPETA...` (sin API; acepta comodines,
   por ejemplo `"registros/investigacion/*-coordinador"`) califica la **síntesis** de cada corrida contra
   `analitica/causas_esperadas.json` por procedencia (8 criterios + 1 bonus, con su evidencia) y escribe
   `registros/investigacion/evaluacion-<fecha-hora>.md` (y `.json`). `python -m evals.investigacion --config
   {coordinador|unico|sonnet_datos} --corridas N [--si]`: ⚠️ **llama a la API y cuesta**: comprueba sin costo las
-  herramientas, muestra el plan y el costo estimado (0,11 / 0,08 / 1,25 USD por corrida), pide confirmación (`s`), corre en
+  herramientas, muestra el plan y el costo estimado (0,11 / 0,04 / 0,30 USD por corrida: el máximo medido en la #89,
+  redondeado hacia arriba), pide confirmación (`s`), corre en
   serie con un **tope de 3 USD** para el lote y al final califica y escribe el reporte. Cada corrida queda en su carpeta
   (`-coordinador` o `-unico`). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
@@ -324,7 +326,8 @@ docs/
 ## Fases
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 terminada** (etapas 4.0 a 4.9; inicio en
-la bitácora #53, cierre en la #67). **Fase 5 en curso** (etapas 5.0 a 5.7; inicio en la bitácora #68).
+la bitácora #53, cierre en la #67). **Fase 5 terminada** (etapas 5.0 a 5.7; inicio en la
+bitácora #68, cierre en la #91).
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -333,7 +336,7 @@ la bitácora #53, cierre en la #67). **Fase 5 en curso** (etapas 5.0 a 5.7; inic
 | 2 | Servidor MCP local (carpeta `mcp_server/`) que expone las herramientas actuales (`buscar_pedidos`, `obtener_detalle_pedido`, `procesar_reembolso`, `contar_pedidos_por_estado`) reutilizando la lógica de `asistente/herramientas.py`, sin duplicarla; resources de solo lectura con la política de reembolsos y devoluciones y las preguntas frecuentes; errores estructurados para el cliente MCP (`isError`, tipo de error, si se puede reintentar y mensaje claro); registro del servidor en `.mcp.json` del proyecto, sin secretos escritos (variables con `${VAR}`); y pruebas de las herramientas y de que Claude elige la herramienta correcta | ✅ Terminada |
 | 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | ✅ Terminada |
 | 4 | Cierre de los pendientes de la Fase 3 (fechas del seed, resources en el agente, contadores en la base, cancelaciones) y pipeline de extracción. Por etapas (ver abajo) | ✅ Terminada |
-| 5 | Investigación con subagentes: datos históricos con causas plantadas, herramientas de solo lectura en un servidor MCP aparte, coordinador con subagentes en paralelo y evaluación contra las causas plantadas. Por etapas (ver abajo) | 🔄 En curso |
+| 5 | Investigación con subagentes: datos históricos con causas plantadas, herramientas de solo lectura en un servidor MCP aparte, coordinador con subagentes en paralelo y evaluación contra las causas plantadas. Por etapas (ver abajo) | ✅ Terminada |
 | 6+ | Por definir por el usuario | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
@@ -391,8 +394,8 @@ usuario la inicie.
 | 5.3 | Coordinador con subagentes en paralelo: diseño híbrido (flujo en código; un modelo, `revision`, decide la segunda vuelta), dos encargos enfocados de datos + tickets en paralelo, un reintento en la misma conversación, tope de 1 USD y 2 vueltas (bitácora #81). Primera investigación: A, control, B dentro del grupo, trampa (5,4 % exacto) y contradicción, 0,086 USD (#82) | ✅ Terminada |
 | 5.4 | Cada número sale de su fuente: `resultados.json` por corrida y verificación en código de cada número medido contra el resultado de sus fuentes (grupo o total), en investigadores, síntesis y los "X de Y" del informe; las fallas usan el reintento de la 5.3 (bitácora #83); historial de intentos (#84). Corrida de cierre: 8 números atrapados en 3 pasos, todos corregidos en el segundo intento, 0,106 USD; se mantiene la regla estricta (#85) | ✅ Terminada |
 | 5.5 | Fallas y cobertura: excepciones de la API clasificadas (transitoria: un reintento; permanente: sin él) sin tumbar la investigación, pasos `incompleto` (salida parcial), errores de herramienta que el investigador debe decir en `no_cubierto`, cobertura en el encargo de síntesis y redacción y "Alcance de esta investigación" en el informe, e inyección de fallas en el servidor (bitácora #86). Corrida con `contar_tickets` caída: la falla llega al "Alcance" del informe y A, B, el control, la trampa y la contradicción se mantienen, 0,102 USD; cierre en la #87 | ✅ Terminada |
-| 5.6 | Evaluación contra las causas plantadas: corrector en código por procedencia (`evals/investigacion.py`, 8 criterios + bonus), línea base de un solo agente (`unico`), modelo por subagente (`--modelo-datos`), lote con tope de 3 USD y reporte. Primera calificación de las corridas guardadas: 7, 7 y 8 de 8 (la de la 5.4, sin `resultados.json`, no se califica) (bitácora #88) | ✅ Terminada |
-| 5.7 | Cierre de la fase | ⏳ Pendiente |
+| 5.6 | Evaluación contra las causas plantadas: corrector en código por procedencia (`evals/investigacion.py`, 8 criterios + bonus), línea base de un solo agente (`unico`), modelo por subagente (`--modelo-datos`), lote con tope de 3 USD y reporte. Primera calificación de las corridas guardadas: 7, 7 y 8 de 8 (la de la 5.4, sin `resultados.json`, no se califica) (bitácora #88). Lotes (#89) y recalificación tras la revisión humana del corrector (#90): coordinador Haiku 7,2 de 8 (N = 5, 0,093 USD), único 6,0 de 8 (N = 5, 0,026 USD), Sonnet en datos 7 de 8 (N = 1, 0,276 USD) | ✅ Terminada |
+| 5.7 | Cierre de la fase (bitácora #91) | ✅ Terminada |
 
 ## Decisiones tomadas
 
@@ -834,7 +837,7 @@ usuario la inicie.
 ## Pendientes para fases futuras
 
 El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la lista anterior está en su cierre
-(bitácora #67).
+(bitácora #67); lo que quedó de la Fase 5, en el suyo (#91).
 
 - **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso se reinician con una
   conversación nueva o al reanudar (bitácora #49, #50 y #51). Los intentos de verificación ya tienen además el contador
@@ -849,3 +852,12 @@ El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la
 - **Disparador automático del lote** (bitácora #66), fuera del alcance de la Fase 4: hoy `extraccion.lote` se corre a
   mano. Un disparador (por horario o al llegar documentos) necesita definir de dónde llegan los documentos y quién
   atiende la revisión humana.
+- **Etiquetas y porcentajes sueltos del informe, sin verificar en código** (bitácora #83 y #88): la 5.4 comprueba que
+  cada par "X de Y" esté en sus fuentes, pero no que la etiqueta diga lo que mide (un número de "todos los motivos"
+  presentado como de un motivo pasa), ni los porcentajes sin su par, ni los números en `no_cubierto`.
+- **Base mínima para fechar** (bitácora #90): 15 líneas o pedidos. Es conservadora y se deja así (decisión del
+  usuario): deja sin fechar el tramo de medio mes de entregas de B (11/13), y por eso `210330` perdió el inicio de B.
+- **Sonnet en datos** (bitácora #89): una sola corrida (7 de 8, 0,276 USD). Con N = 1 no es concluyente; medirlo
+  requiere más corridas (el tope del lote, 3 USD, alcanza para unas 10).
+- **Opción A del coordinador sin comparar** (bitácora #81): un agente-modelo que decide todo el flujo. Se descartó por
+  diseño, no por medición; la evaluación de la 5.6 permitiría compararlo con el híbrido.

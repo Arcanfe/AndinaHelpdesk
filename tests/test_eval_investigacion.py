@@ -414,5 +414,5 @@ def test_main_lote_muestra_el_plan_y_pide_confirmacion(monkeypatch, capsys):
     monkeypatch.delenv(consultas.VARIABLE_FALLAR, raising=False)
     assert ev.main(["--config", "sonnet_datos", "--corridas", "3"]) == 0
     salida = capsys.readouterr().out
-    assert "Costo estimado: 1.25 USD por corrida" in salida and f"Tope del lote: {ev.TOPE_LOTE_USD} USD" in salida
+    assert "Costo estimado: 0.30 USD por corrida" in salida and f"Tope del lote: {ev.TOPE_LOTE_USD} USD" in salida
     assert "No se corrió." in salida

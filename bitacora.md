@@ -178,6 +178,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 88 | 2026-12-23 | 5 | 🏛️ | Evaluar la investigación por procedencia: lo que se midió, no lo que se escribió |
 | 89 | 2026-12-23 | 5 | 🧪 | Tres configuraciones calificadas: el coordinador gana en método, no en lo esencial |
 | 90 | 2026-12-24 | 5 | 💥 | Revisión humana del corrector: la fecha contada dos veces y tramos de 6 líneas que fechaban |
+| 91 | 2026-12-24 | 5 | 💡 | Cierre de la Fase 5 |
 
 ---
 
@@ -6750,5 +6751,123 @@ pequeño casi ningún tramo de dos semanas llega a 15 pedidos.
   reales, no solo contra las falsas.
 - **La revisión humana sirve para revisar el corrector.** El "no cumple" de `225952` traía la evidencia (los dos
   tramos y sus fechas), y con eso se vio en minutos que el error estaba en la regla.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 91. 💡 Cierre de la Fase 5
+
+**Objetivo de la fase:** investigar una pregunta abierta ("¿por qué subieron las devoluciones?") con **subagentes**
+sobre datos históricos cuya respuesta se conoce, para medir qué encuentran, cómo lo demuestran, cuánto cuesta y dónde
+se equivocan (#68).
+
+### Qué se construyó, etapa por etapa
+
+| Etapa | Qué quedó | Dónde | Entradas |
+|---|---|---|---|
+| 5.0 | Datos analíticos con dos causas plantadas (un lote defectuoso de un proveedor; una transportadora tarde en una región), una trampa (más ventas en diciembre, tasa estable), una contradicción (un informe de calidad aprobado) y un control; base aparte y generador determinista y local | `scripts/generar_analitica.py`, `analitica/causas_esperadas.json` | #69 |
+| 5.1 | Servidor MCP de investigación **de solo lectura**, con herramientas **parametrizadas** (listas cerradas, sin SQL libre), `excluir` por segmentos, `cobertura` con la fecha de corte y una fuente citable; después `fuente_id` y `contar_tickets` | `mcp_investigacion/` | #70, #71, #74, #75 |
+| 5.2 | Subagentes (datos, tickets, síntesis, redacción) con **mínimo privilegio**: cada uno ve exactamente sus herramientas; **encargos** armados en código (pregunta, período, fecha del análisis, prácticas, solo las fuentes citadas); **validación de salidas** en código (origen medido o declarado, tasa = conteo / base, citas de la corrida) | `investigacion/subagentes.py`, `encargos.py`, `salidas.py`, `probar.py` | #72 a #80 |
+| 5.3 | **Coordinador híbrido**: el flujo en código y un modelo, `revision`, que solo decide la **segunda vuelta** (0 a 2 verificaciones); primera vuelta en paralelo con dos encargos enfocados de datos y uno de tickets; un reintento en la misma conversación; topes de 1 USD y 2 vueltas | `investigacion/coordinador.py` | #81, #82 |
+| 5.4 | **Verificación de números contra las fuentes**: cada número medido debe estar, tal cual, en el resultado de una fuente que cita (grupo o total), en investigadores, síntesis y los "X de Y" del informe; historial de intentos | `investigacion/salidas.py`, `resultados.json` | #83, #84, #85 |
+| 5.5 | **Fallas y cobertura**: excepciones clasificadas (transitoria con un reintento, permanente sin él), pasos `incompleto`, errores de herramienta en `no_cubierto`, "Alcance de esta investigación" en el informe e inyección de fallas | `investigacion/fallas.py`, `mcp_investigacion/` | #86, #87 |
+| 5.6 | **Corrector** en código por procedencia (8 criterios + bonus) y **evaluación de tres configuraciones**: coordinador con Haiku, un solo agente (`unico`) y Sonnet en datos; lote con tope y reporte; revisión humana del corrector | `evals/investigacion.py`, `investigacion/unico.py` | #88, #89, #90 |
+| 5.7 | Este cierre | `CLAUDE.md`, `bitacora.md` | #91 |
+
+**Pruebas automáticas:** de 755 al cerrar la Fase 4 a **1142**, todas en verde. No llaman a la API ni tocan `andina.db`.
+
+### Las lecciones principales (para el examen)
+
+1. **Una herramienta bien diseñada ayuda más que otra regla en el prompt.**
+   - Las fuentes que el modelo reordenaba al copiarlas se arreglaron con un id (`fuente_id`), no con una instrucción
+     (#74). En la #76 se ve también que una regla más no corrige una variación.
+   - Contar tickets leyendo 50 textos daba 10 → 21; con `contar_tickets`, 54 (#75): lo que no tiene herramienta, el
+     agente lo hace a mano y peor.
+   - `excluir` por segmentos le permitió medir "diciembre sin las causas" sin darle la respuesta (#71).
+2. **Los encargos enfocados resolvieron la causa B.** La práctica "mide el motivo dentro del grupo" estaba en el prompt
+   desde la #73 y se cumplía a veces: B aparecía y desaparecía con el mismo encargo (#76). Como encargo de un paso
+   (`entregas`), se cumplió en la primera investigación del coordinador (#82).
+3. **Un error de un subagente se propaga, y se ataca con revisión entre etapas.**
+   - La síntesis no tiene herramientas: perdió B porque datos la había perdido (#77).
+   - En una cadena, cada etapa resume y quita salvedades; los errores llegan más firmes (#79).
+   - Por eso la revisión va entre la primera y la segunda vuelta (#81). Mirando solo las consultas citadas, vio lo que
+     el investigador no revisó (#82).
+4. **"No sumes" en el prompt no bastó; la verificación en código sí.**
+   - Con la práctica escrita, Haiku sumó filas a mano 6 veces.
+   - La verificación (#83) atrapó 8 números en una corrida y todos se corrigieron en el segundo intento, porque la
+     falla decía qué hacer: "consulta ese rango y usa su total" (#85).
+   - Es la misma lección de la confirmación de reembolsos (#48).
+5. **"Busqué y no había nada" frente a "no pude buscar".**
+   - Un resultado vacío o un 0 es un dato. Un error de herramienta es un hueco, y tiene que decirse (#86).
+   - Con `contar_tickets` caída a propósito, la falla llegó al "Alcance" del informe y el subagente no inventó el
+     conteo (#87).
+6. **Una corrida no prueba nada.**
+   - Con el mismo encargo, B aparece y desaparece (#76); con los mismos hallazgos, la síntesis cambia (#78).
+   - Con N = 5, las diferencias de una corrida no se interpretan; solo un criterio que una configuración nunca cumple
+     las separa (#89).
+7. **El multiagente gana en método, a unas 3,6 veces el costo.**
+   - Lo esencial (A, la trampa, la contradicción, sin causas falsas) sale 5 de 5 tanto con el coordinador como con un
+     solo agente.
+   - El coordinador gana en el control de A (3 de 5 frente a 0 de 5) y en el inicio de B (3 de 5 frente a 1 de 5), por
+     0,093 frente a 0,026 USD (#89, #90).
+8. **El corrector también se evalúa, y los umbrales se fijan antes de ver resultados.**
+   - Los umbrales y las ventanas de `TOLERANCIAS` se fijaron en la #88, antes de los lotes, y una prueba exige que
+     queden entre el "antes" y el "después" de la respuesta correcta.
+   - Aun así, el corrector se equivocó tres veces y lo mostraron las corridas reales, no las falsas: un segmento que
+     cruza el inicio (#88), la fecha contada dos veces y tramos de 6 líneas que fechaban (#90).
+   - Las dos reglas de la #90 se cambiaron **después** de ver resultados. Se cambiaron por una revisión humana de la
+     evidencia de una corrida, no para subir la nota, y se aplicaron a todas las corridas: subió B y bajó el inicio de
+     B en otra.
+
+### Resultados
+
+**Tabla final de la 5.6** (recalificada en la #90):
+
+| Criterio | Coordinador Haiku (N = 5) | Único Haiku (N = 5) | Sonnet en datos (N = 1) |
+|---|---|---|---|
+| A identificada | 5 de 5 | 5 de 5 | 1 de 1 |
+| Inicio de A | 5 de 5 | 5 de 5 | 1 de 1 |
+| Control de A | 3 de 5 | 0 de 5 | 1 de 1 |
+| B identificada | 5 de 5 | 4 de 5 | 1 de 1 |
+| Inicio de B | 3 de 5 | 1 de 5 | 0 de 1 |
+| Trampa evitada | 5 de 5 | 5 de 5 | 1 de 1 |
+| Contradicción a favor de lo medido | 5 de 5 | 5 de 5 | 1 de 1 |
+| Sin causas falsas | 5 de 5 | 5 de 5 | 1 de 1 |
+| Bonus (diciembre sin A ni B) | 3 de 5 | 2 de 5 | 0 de 1 |
+| **Media** | **7,2 de 8** | **6,0 de 8** | **7 de 8** |
+| Costo medio | 0,093 USD | 0,026 USD | 0,276 USD |
+| Tiempo medio | 328 s | 89 s | 258 s |
+
+**Costo:** una investigación del coordinador cuesta unos 0,09 a 0,11 USD con Haiku (#82 a #89). El costo estimado del
+lote (`COSTO_ESTIMADO_USD`) se cambió en este cierre a lo medido, con margen (decisión del usuario): coordinador 0,11,
+único 0,04 y Sonnet en datos 0,30 USD por corrida (antes 0,11, 0,08 y 1,25).
+
+**Cómo leer estos números:** son datos sintéticos con dos causas plantadas, y el corrector está hecho para ellos (#88).
+Una tercera causa real se calificaría como falsa. Miden si el método encuentra y demuestra lo que se sabe que está ahí,
+no cómo se comportaría con datos reales.
+
+### Revisión de higiene
+
+- `registros/` y `.env` siguen fuera de git (`.gitignore`), igual que `andina.db` y `analitica.db`; ninguno se versionó
+  nunca.
+- Ningún archivo del repo trae la clave real ni la llave de los intentos. Las llaves que aparecen son de prueba
+  (`sk-ant-prueba`, `clave-de-pruebas-no-secreta`), y los correos son de `example.com` o `correo.test`. Proveedores,
+  transportadoras y clientes son inventados.
+- Toda la suite pasa: 1142 pruebas.
+- Cómo correr el coordinador y la evaluación, con su costo aproximado, está en `CLAUDE.md` (sección "Stack y
+  ejecución"). No hay README aparte (decisión del usuario).
+
+### Lo pendiente (en "Pendientes para fases futuras" de `CLAUDE.md`)
+
+- **Etiquetas y porcentajes sueltos sin verificar en código** (#83, #88): un número de "todos los motivos" presentado
+  como de un motivo pasa si el par está en la fuente; tampoco se verifican los porcentajes sin su par ni los números en
+  `no_cubierto`.
+- **El umbral de base mínima** (#90): 15 líneas o pedidos. Es conservador y se deja así: deja sin fechar el tramo de
+  medio mes de entregas de B (11/13).
+- **El experimento con Sonnet** (#89): N = 1, 7 de 8 por 0,276 USD. No es concluyente.
+- **La opción A** (#81): un modelo que coordina todo el flujo. Se descartó por diseño, sin compararla; el corrector de
+  la 5.6 permitiría hacerlo.
+
+**Lo aprendido de la fase:** lo que tiene que cumplirse siempre va en código (herramientas, verificación, validación),
+y lo que hay que juzgar va a un modelo con su salida validada. La evaluación también es código, y también se revisa.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

@@ -81,10 +81,11 @@ NECESITA: dict[str, list[set[str]]] = {
     "trampa_bonus": [{"tasa_devoluciones"}],
 }
 
-# Lote (5.6): costo estimado por corrida (USD). Coordinador: lo medido (0,086 a 0,106, #82 a #87). Único y Sonnet:
-# estimados. Sonnet 5.5 cuesta 20 veces Haiku 5.5 por token (2/10 frente a 0,10/0,50 USD por millón); los pasos de datos
-# costaron 0,043 a 0,059 USD con Haiku. Se reemplazan por lo medido cuando haya corridas.
-COSTO_ESTIMADO_USD = {"coordinador": 0.11, "unico": 0.08, "sonnet_datos": 1.25}
+# Lote (5.6): costo estimado por corrida (USD): el máximo medido en los lotes de la #89, redondeado hacia arriba
+# (decisión del usuario, 5.7). Medido: coordinador 0,093 de media (máximo 0,111), único 0,026 (0,040) y Sonnet en
+# datos 0,276 (N = 1). La primera estimación de Sonnet (1,25, por el precio por token) se equivocó por 4,5: Sonnet
+# usó menos tokens (#89).
+COSTO_ESTIMADO_USD = {"coordinador": 0.11, "unico": 0.04, "sonnet_datos": 0.30}
 CONFIGURACIONES = tuple(COSTO_ESTIMADO_USD)
 TOPE_LOTE_USD = 3.0
 NOTA_N_PEQUENO = ("Con N pequeño, una diferencia de una corrida no es concluyente: el mismo modelo con el mismo encargo "
