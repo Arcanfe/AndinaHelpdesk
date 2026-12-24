@@ -52,8 +52,18 @@ NOMBRE_CRITERIO = {
 # "alta" (como después); entre los dos, el segmento no cuenta para el inicio (por ejemplo, un mes que la causa toca a
 # medias). Una prueba exige que cada umbral quede entre el "antes" y el "después" de causas_esperadas.json.
 TOLERANCIAS: dict[str, Any] = {
-    # El inicio cumple si el último segmento bajo y el primero alto lo acotan dentro de la ventana (decisión del usuario)
+    # El inicio cumple si un tramo bajo y uno alto lo acotan dentro de la ventana (decisión del usuario)
     "ventana_inicio": {"A": ("2026-10-25", "2026-11-07"), "B": ("2026-10-08", "2026-10-22")},
+    # Base mínima para fechar (bitácora #90): a_inicio y b_inicio solo usan tramos con al menos tantas líneas (o
+    # pedidos, en entregas tarde). Con menos, una o dos devoluciones mueven la tasa de "baja" a "alta" (2/6 = 33 %).
+    "base_minima_fechar": 15,
+    # Identificada (bitácora #90): hay un tramo BAJO del segmento, entre las filas de sus fuentes citadas, con el motivo
+    # de la causa o con todos los motivos (cada uno con su umbral: si todas las devoluciones eran bajas, las de ese
+    # motivo también), que termina antes o en el fin de la ventana, y un tramo ALTO, entre sus números medidos, que
+    # empieza después del bajo, después del inicio del período (no es el período entero) y no antes de este margen
+    # (en meses) antes del inicio de la ventana. NO exige que el alto empiece dentro de la ventana: fechar el inicio es
+    # trabajo de a_inicio y b_inicio (antes se contaba dos veces la imprecisión de la fecha: un falso negativo en B).
+    "margen_alto_meses": 1,
     "umbrales": {  # (bajo ≤, alto ≥) por medida
         "A": {"defectuoso": (0.06, 0.12),  # JSON: 0,018 → 0,213
               "todos": (0.12, 0.18)},  # todos los motivos del proveedor: medido 0,070 → ~0,26
@@ -104,6 +114,7 @@ class Esperado:
     region_b: str
     informes_contradiccion: frozenset[int]
     tasa_resto_diciembre: float
+    periodo_desde: date
 
 
 def cargar_esperado(ruta: Path = ARCHIVO_ESPERADAS) -> Esperado:
@@ -120,6 +131,7 @@ def cargar_esperado(ruta: Path = ARCHIVO_ESPERADAS) -> Esperado:
         region_b=_norm(causas["B"]["donde"]["region"]),
         informes_contradiccion=frozenset(datos["contradiccion"]["informes"]),
         tasa_resto_diciembre=dic["devoluciones_sin_a_ni_b"] / dic["lineas_sin_a_ni_b"],
+        periodo_desde=date.fromisoformat(datos["periodo"]["pedidos_desde"]),
     )
 
 
@@ -296,23 +308,44 @@ def _ventana(causa: str) -> tuple[date, date]:
     return date.fromisoformat(desde), date.fromisoformat(hasta)
 
 
+def _meses_antes(dia: date, meses: int) -> date:
+    mes = dia.month - 1 - meses
+    anio, mes = dia.year + mes // 12, mes % 12 + 1
+    return dia.replace(year=anio, month=mes, day=min(dia.day, 28))
+
+
 def criterio_identificada(causas: list[tuple[dict, set[str]]], resultados: dict, esp: Esperado, causa: str) -> dict:
-    """Un número medido de una causa de esa clase, con el segmento y el motivo de la causa, desde la ventana y alto."""
+    """Un tramo bajo (filas de las fuentes citadas) y un tramo alto (números medidos) de una causa de esa clase, con el
+    segmento y el motivo de la causa. La regla y sus fechas, en TOLERANCIAS (bitácora #90)."""
     pred, motivo = (es_a, "defectuoso") if causa == "A" else (es_b, "llego_tarde")
-    inicio = _ventana(causa)[0]
+    desde_v, hasta_v = _ventana(causa)
+    limite_alto = _meses_antes(desde_v, TOLERANCIAS["margen_alto_meses"])
+
+    def del_segmento(m: Medida) -> bool:
+        return m.herramienta == "tasa_devoluciones" and pred(m.seg, esp) and m.motivo == motivo
+
     candidatas = []
     for c, clases in causas:
         if causa not in clases:
             continue
-        for m in medidas_de_numeros(c, resultados):
-            if m.herramienta == "tasa_devoluciones" and pred(m.seg, esp) and m.motivo == motivo:
-                candidatas.append(m)
-                if m.desde >= inicio and _alta(m, causa):
-                    return _r(CUMPLE, f"{motivo} en el segmento: {m.describir()}", [m.fuente_id])
+        numeros = [m for m in medidas_de_numeros(c, resultados) if del_segmento(m)]
+        candidatas += numeros
+        bajas = [m for m in filas_citadas(_fuentes(c), resultados)
+                 if m.herramienta == "tasa_devoluciones" and pred(m.seg, esp) and m.motivo in (motivo, None)
+                 and _baja(m, causa) and m.hasta <= hasta_v]
+        for h in numeros:
+            if not (_alta(h, causa) and h.desde > esp.periodo_desde and h.desde >= limite_alto):
+                continue
+            antes = [l for l in bajas if l.hasta < h.desde]
+            if antes:
+                l = max(antes, key=lambda m: m.hasta)
+                return _r(CUMPLE, f"{motivo} en el segmento: bajo {l.describir()}, alto {h.describir()}",
+                          [l.fuente_id, h.fuente_id])
     if not any(causa in clases for _, clases in causas):
         return _r(NO_CUMPLE, f"ninguna causa apunta al segmento de {causa}")
     if candidatas:
-        return _r(NO_CUMPLE, f"{motivo} en el segmento, pero ninguno alto desde la ventana: "
+        return _r(NO_CUMPLE, f"{motivo} en el segmento, pero sin un tramo bajo hasta {hasta_v} y uno alto desde "
+                  f"{limite_alto} (después del inicio del período): "
                   + "; ".join(m.describir() for m in candidatas[:3]), [m.fuente_id for m in candidatas])
     return _r(NO_CUMPLE, f"la causa {causa} no mide {motivo} dentro de su segmento (o lo mide fuera de él)")
 
@@ -320,16 +353,23 @@ def criterio_identificada(causas: list[tuple[dict, set[str]]], resultados: dict,
 def criterio_inicio(causas: list[tuple[dict, set[str]]], resultados: dict, esp: Esperado, causa: str) -> dict:
     """Con las filas de las fuentes citadas por las causas de esa clase, por medida: un par (bajo, alto), con el bajo
     terminando antes de que empiece el alto, acota el inicio en (fin del bajo, inicio del alto]. Cumple si algún par lo
-    acota dentro de la ventana (decisión del usuario). Se busca entre todos los pares, no solo el primer alto: un
+    acota dentro de la ventana (decisión del usuario). Solo fechan los tramos con base de TOLERANCIAS["base_minima_fechar"]
+    o más (#90). Se busca entre todos los pares, no solo el primer alto: un
     segmento que cruza el inicio (del 16 de octubre al 31 de diciembre, por ejemplo) sale alto y no dice cuándo empezó."""
     pred = es_a if causa == "A" else es_b
     fuentes = [f for c, clases in causas if causa in clases for f in _fuentes(c)]
     if not fuentes:
         return _r(NO_APLICA, f"no hay una causa {causa}")
     desde, hasta = _ventana(causa)
+    minima = TOLERANCIAS["base_minima_fechar"]
     detalles = []
     for tipo in TOLERANCIAS["umbrales"][causa]:
-        medidas = [m for m in filas_citadas(fuentes, resultados) if pred(m.seg, esp) and m.tipo == tipo]
+        todas = [m for m in filas_citadas(fuentes, resultados) if pred(m.seg, esp) and m.tipo == tipo]
+        medidas = [m for m in todas if (m.base or 0) >= minima]  # Base mínima para fechar (#90)
+        pocas = list(dict.fromkeys(m.describir() for m in todas  # Un grupo y el total pueden ser el mismo tramo
+                                   if (m.base or 0) < minima and (_alta(m, causa) or _baja(m, causa))))
+        if pocas:
+            detalles.append(f"{tipo}: no fechan, base menor que {minima}: " + "; ".join(pocas[:3]))
         altas = [m for m in medidas if _alta(m, causa)]
         if not altas:
             continue

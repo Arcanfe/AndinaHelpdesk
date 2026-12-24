@@ -46,9 +46,13 @@ def R(base) -> dict[str, dict]:
                                 filtros={"proveedor": PROVEEDOR_A, "motivo": "defectuoso"}),
         "b_tarde": q("tasa_devoluciones", agrupar_por="mes", desde="2026-10-16",
                      filtros={**FILTRO_B, "motivo": "llego_tarde"}),
+        "b_tarde_antes": q("tasa_devoluciones", agrupar_por="mes", hasta="2026-09-30",
+                           filtros={**FILTRO_B, "motivo": "llego_tarde"}),
         "tienda_tarde": q("tasa_devoluciones", agrupar_por="mes", filtros={"motivo": "llego_tarde"}),
         "et_antes": q("entregas_tarde", agrupar_por="mes", filtros=FILTRO_B, desde="2026-10-01", hasta="2026-10-15"),
-        "et_despues": q("entregas_tarde", agrupar_por="mes", filtros=FILTRO_B, desde="2026-10-16", hasta="2026-10-31"),
+        # Hasta el 15 de noviembre: del 16 al 31 de octubre son 13 pedidos, menos que la base mínima para fechar (#90)
+        "et_despues": q("entregas_tarde", agrupar_por="transportadora", filtros=FILTRO_B, desde="2026-10-16",
+                        hasta="2026-11-15"),
         "ic": q("informes_calidad", lote=g.LOTE_A),
         "resto": q("tasa_devoluciones", agrupar_por="mes", excluir=[{"proveedor": PROVEEDOR_A}, FILTRO_B]),
         "tienda": q("tasa_devoluciones", agrupar_por="mes"),
@@ -79,7 +83,7 @@ def causa_a(R, fuentes=("a_mes", "a_proveedores")) -> dict:
 def causa_b(R, numeros_de="b_tarde") -> dict:
     return {"causa": "La transportadora en la región.", "periodo": "Desde mitad de octubre.",
             "numeros": [num(R[numeros_de]["total"]), num(R["et_despues"]["total"], ("pedidos_tarde", "pedidos"))],
-            "fuentes": [fid(R, numeros_de), fid(R, "et_antes"), fid(R, "et_despues")]}
+            "fuentes": [fid(R, numeros_de), fid(R, "b_tarde_antes"), fid(R, "et_antes"), fid(R, "et_despues")]}
 
 
 def contradiccion(R) -> dict:
@@ -195,6 +199,63 @@ def test_el_inicio_ignora_un_segmento_que_cruza(tmp_path, base, R):
     s["causas"][0]["fuentes"].append(cruza["fuente_id"])
     cal = ev.calificar_corrida(escribir_corrida(tmp_path, R2, s), ESP)
     assert cal.criterios["a_inicio"]["estado"] == ev.CUMPLE, cal.criterios["a_inicio"]
+
+
+def test_b_alta_desde_el_inicio_del_mes_cumple_y_el_inicio_no(tmp_path, base, R):
+    """El caso de 2026-12-23_225952 (revisión humana, #90): "llegó tarde" en el segmento de B, 1/113 de julio a
+    septiembre frente a 25/230 de octubre a diciembre. B está identificada aunque el tramo alto empiece el 1 de
+    octubre, antes de la ventana; fechar el inicio es trabajo de b_inicio, que con esos tramos y meses no cumple."""
+    def q(nombre, **entrada):
+        return json.loads(consultas.ejecutar(nombre, entrada, base))
+    antes = q("tasa_devoluciones", agrupar_por="proveedor", hasta="2026-09-30",
+              filtros={**FILTRO_B, "motivo": "llego_tarde"})
+    despues = q("tasa_devoluciones", agrupar_por="proveedor", desde="2026-10-01",
+                filtros={**FILTRO_B, "motivo": "llego_tarde"})
+    meses = q("entregas_tarde", agrupar_por="mes", filtros=FILTRO_B)
+    assert (antes["total"]["devoluciones"], antes["total"]["lineas"]) == (1, 113)
+    assert (despues["total"]["devoluciones"], despues["total"]["lineas"]) == (25, 230)
+    R2 = {**R, "b_antes": antes, "b_despues": despues, "et_meses": meses}
+    s = sintesis_completa(R2)
+    s["causas"][1] = {"causa": "La transportadora en la región.", "periodo": "Desde octubre.",
+                      "numeros": [num(antes["total"]), num(despues["total"])],
+                      "fuentes": [fid(R2, "b_antes"), fid(R2, "b_despues"), fid(R2, "et_meses")]}
+    cal = ev.calificar_corrida(escribir_corrida(tmp_path, R2, s), ESP)
+    assert cal.criterios["b_identificada"]["estado"] == ev.CUMPLE, cal.criterios["b_identificada"]
+    assert set(cal.criterios["b_identificada"]["evidencia"]) == {fid(R2, "b_antes"), fid(R2, "b_despues")}
+    assert cal.criterios["b_inicio"]["estado"] == ev.NO_CUMPLE, cal.criterios["b_inicio"]
+
+
+def test_b_alta_antes_del_margen_no_cumple(tmp_path, base, R):
+    """Un tramo alto que empieza más de un mes antes de la ventana (o en el inicio del período) no identifica B."""
+    todo = json.loads(consultas.ejecutar("tasa_devoluciones", {
+        "agrupar_por": "proveedor", "filtros": {**FILTRO_B, "motivo": "llego_tarde"}}, base))
+    R2 = {**R, "todo": todo}
+    s = sintesis_completa(R2)
+    s["causas"][1]["numeros"] = [num(todo["total"])]
+    s["causas"][1]["fuentes"] = [fid(R2, "todo"), fid(R2, "b_tarde_antes")]
+    cal = ev.calificar_corrida(escribir_corrida(tmp_path, R2, s), ESP)
+    assert cal.criterios["b_identificada"]["estado"] == ev.NO_CUMPLE
+
+
+def test_un_tramo_de_2_de_6_no_fecha_el_inicio(tmp_path, base, R, monkeypatch):
+    """El caso de 2026-12-23_230532 (#90): 2/6 "defectuoso" del 1 al 2 de noviembre salía "alto" y fechaba A. Con la
+    base mínima no fecha; sin ella (base 0), el mismo par sí cumplía."""
+    def q(nombre, **entrada):
+        return json.loads(consultas.ejecutar(nombre, entrada, base))
+    filtro = {"proveedor": PROVEEDOR_A, "motivo": "defectuoso"}
+    octubre = q("tasa_devoluciones", agrupar_por="proveedor", desde="2026-10-01", hasta="2026-10-31", filtros=filtro)
+    dos_dias = q("tasa_devoluciones", agrupar_por="proveedor", desde="2026-11-01", hasta="2026-11-02", filtros=filtro)
+    assert (dos_dias["total"]["devoluciones"], dos_dias["total"]["lineas"]) == (2, 6)
+    R2 = {**R, "octubre": octubre, "dos_dias": dos_dias}
+    s = sintesis_completa(R2)
+    s["causas"][0] = {"causa": "El proveedor A.", "periodo": "Desde noviembre.",
+                      "numeros": [num(octubre["total"]), num(dos_dias["total"])],
+                      "fuentes": [fid(R2, "octubre"), fid(R2, "dos_dias")]}
+    carpeta = escribir_corrida(tmp_path, R2, s)
+    inicio = ev.calificar_corrida(carpeta, ESP).criterios["a_inicio"]
+    assert inicio["estado"] == ev.NO_CUMPLE and "base menor que 15" in inicio["detalle"], inicio
+    monkeypatch.setitem(ev.TOLERANCIAS, "base_minima_fechar", 0)
+    assert ev.calificar_corrida(carpeta, ESP).criterios["a_inicio"]["estado"] == ev.CUMPLE
 
 
 def test_sin_resultados_no_es_calificable(tmp_path, R):

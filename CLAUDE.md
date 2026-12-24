@@ -815,6 +815,11 @@ usuario la inicie.
   22 de octubre). Se busca entre todos los pares: un segmento que cruza el inicio sale alto y no dice cuándo empezó (lo
   vio la primera calificación). Con solo meses, B no cumple. Umbrales "bajo" y "alto" por medida en `TOLERANCIAS`; una
   prueba exige que queden entre el antes y el después del JSON.
+- Evaluación (bitácora #90, decisión del usuario tras la revisión humana de `225952`): **identificada** no exige que
+  el tramo alto empiece dentro de la ventana (eso es del inicio): basta un tramo bajo del segmento (motivo de la causa o
+  todos los motivos) que termine a más tardar al fin de la ventana y un tramo alto del motivo, entre los números de la
+  causa, que empiece después del bajo y del inicio del período, y no más de un mes antes de la ventana. El **inicio**
+  solo se fecha con tramos de **15 líneas o pedidos** o más (`base_minima_fechar`). Las dos reglas, en `TOLERANCIAS`.
 - Evaluación (5.6): `unico` (Haiku, las 5 herramientas, 50 turnos) recibe en un encargo lo de datos, tickets y síntesis
   y devuelve el formato de la síntesis. Tiene **el mismo trato que un paso del coordinador** (decisión del usuario): se
   corre con `_Coordinador._paso` (validación, verificación de números, un reintento, fallas). No es de

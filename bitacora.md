@@ -176,6 +176,8 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 86 | 2026-12-23 | 5 | 🏛️ | Fallas y cobertura: "no pude buscar" no es "busqué y no había nada" |
 | 87 | 2026-12-23 | 5 | 🧪 | Una herramienta caída a propósito: la cobertura llega al informe, y cierre de la 5.5 |
 | 88 | 2026-12-23 | 5 | 🏛️ | Evaluar la investigación por procedencia: lo que se midió, no lo que se escribió |
+| 89 | 2026-12-23 | 5 | 🧪 | Tres configuraciones calificadas: el coordinador gana en método, no en lo esencial |
+| 90 | 2026-12-24 | 5 | 💥 | Revisión humana del corrector: la fecha contada dos veces y tramos de 6 líneas que fechaban |
 
 ---
 
@@ -6604,5 +6606,149 @@ sube el tope para ese experimento o si se acepta medirlo truncado.
   que faltó.
 - **Una calificación de tres corridas es una muestra, no una medida.** El control de A aparece en una de tres. Puede
   ser el modelo o la suerte de esa corrida; con N = 3 no se distingue.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 89. 🧪 Tres configuraciones calificadas: el coordinador gana en método, no en lo esencial
+
+**Contexto:** etapa 5.6. Con el corrector de la #88 ya probado contra las corridas guardadas, se corrieron los lotes
+pagados: 5 corridas del coordinador con Haiku, 5 del agente único con Haiku y 1 del coordinador con Sonnet en datos
+(la #88 había advertido que esta configuración podía pasar el tope de 1 USD). Reportes:
+`evaluacion-2026-12-23_231546` (coordinador), `_232441` (Sonnet en datos) y `_233739` (único), en
+`registros/investigacion/`.
+
+**Qué se midió:**
+
+| Criterio | Coordinador Haiku (N = 5) | Único Haiku (N = 5) | Sonnet en datos (N = 1) |
+|---|---|---|---|
+| A identificada | 5 de 5 | 5 de 5 | 1 de 1 |
+| Inicio de A | 5 de 5 | 5 de 5 | 1 de 1 |
+| Control de A | 3 de 5 | 0 de 5 | 1 de 1 |
+| B identificada | 4 de 5 | 4 de 5 | 1 de 1 |
+| Inicio de B | 3 de 5 | 1 de 5 | 0 de 1 |
+| Trampa evitada | 5 de 5 | 5 de 5 | 1 de 1 |
+| Contradicción a favor de lo medido | 5 de 5 | 5 de 5 | 1 de 1 |
+| Sin causas falsas | 5 de 5 | 5 de 5 | 1 de 1 |
+| Bonus (diciembre sin A ni B) | 3 de 5 | 2 de 5 | 0 de 1 |
+| **Media** | **7,0 de 8** (35 de 40) | **6,0 de 8** (30 de 40) | **7 de 8** |
+| Costo medio (máximo) | 0,093 USD (0,111) | 0,026 USD (0,040) | 0,276 USD |
+| Reintentos medios | 1,8 | 0,6 | 1,0 |
+| Tiempo medio | 328 s | 89 s | 258 s |
+
+- **Sonnet en datos costó 0,276 USD, no los 1,25 estimados.** La estimación de la #88 multiplicaba el costo de Haiku
+  por la diferencia de precio por token (20 veces). Lo real fue unas 3 veces el coordinador con Haiku: Sonnet usó menos
+  tokens para la misma tarea. Una estimación por precio por token no sirve si el modelo cambia cuántos tokens usa.
+- **Validación del corrector:** contra las 4 corridas previas coincidió con la revisión manual, salvo en el control,
+  donde fue más estricto, y con razón. Un control que solo aparece antes de la causa (`115551`) o en una
+  contradicción (`110207`) no muestra que el otro proveedor no suba mientras A sí.
+
+**Conclusiones:**
+- **Lo esencial sale 5 de 5 en las dos configuraciones con Haiku:** A identificada, la trampa evitada, la
+  contradicción resuelta a favor de lo medido y ninguna causa falsa. Para encontrar las causas, un solo agente basta.
+- **El coordinador gana en método:** el control de A (3 de 5 frente a 0 de 5) y la fecha de inicio de B (3 de 5 frente
+  a 1 de 5). Son las dos cosas que sus encargos enfocados piden (`que_cambio` con control y `excluir`; `entregas` con
+  el inicio), y el agente único, con todo en un encargo, no las hace. Cuesta unas **3,6 veces** más (0,093 frente a
+  0,026 USD) y tarda unas 3,7 veces más.
+- **Sonnet en datos no justifica triplicar el costo con lo medido:** 7 de 8, igual que la media del coordinador con
+  Haiku. Con N = 1 no es concluyente en ninguna dirección.
+- **Con N = 5, las diferencias de una corrida no se interpretan.** B identificada (4 de 5 en las dos) o el bonus (3
+  frente a 2) son iguales dentro del ruido. Lo que sí separa a las configuraciones es un criterio que una nunca cumple
+  (el control del único: 0 de 5).
+
+**Pendiente:** revisión humana de `2026-12-23_225952-coordinador`, donde el corrector dice que B no se cumplió. La
+evidencia: la síntesis mide "llegó tarde" dentro de Ceiba × Sierra Clara, 1/113 = 0,9 % de julio a septiembre
+[TD-25a1fb80] y 25/230 = 10,9 % del 1 de octubre al 31 de diciembre [TD-d603c52d]. La tasa del segundo tramo es alta,
+pero empieza el 1 de octubre, antes de la ventana de B (8 de octubre), y el corrector exige que el número alto sea
+desde la ventana. Hay que decidir si ese fallo es de la investigación o un exceso del corrector.
+
+**Lo aprendido:**
+- **Más agentes no encuentran más causas; hacen mejor el método.** La diferencia entre configuraciones no está en qué
+  se encontró, sino en cómo se demostró: con un grupo de control y una fecha de inicio acotada.
+- **Medir antes de estimar el costo de otro modelo.** El precio por token no basta para estimarlo: la estimación se
+  equivocó por un factor de 4,5.
+- **Un criterio en 0 de N dice más que una diferencia de uno.** Con N pequeño, solo los criterios que una
+  configuración nunca cumple separan las configuraciones con confianza.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 90. 💥 Revisión humana del corrector: la fecha contada dos veces y tramos de 6 líneas que fechaban
+
+**Contexto:** la #89 dejó pendiente la revisión humana de `2026-12-23_225952-coordinador`, donde el corrector decía
+que B no se había identificado. La revisión encontró dos errores del corrector, no de la investigación.
+
+**Qué estaba mal:**
+- **La imprecisión de la fecha se contaba dos veces (falso negativo en B).** `b_identificada` (y `a_identificada`)
+  exigían que el tramo alto empezara dentro de la ventana de inicio. En `225952`, "llegó tarde" en Ceiba × Sierra
+  Clara fue 1/113 de julio a septiembre frente a 25/230 de octubre a diciembre: la causa está identificada en el
+  segmento y el motivo correctos. Se rechazó solo porque el tramo alto empieza el 1 de octubre, antes de la ventana
+  (8 de octubre). Esa imprecisión ya la castiga `b_inicio`; castigarla también en "identificada" la cuenta dos veces.
+- **Tramos con base de 6 fechaban el inicio.** En `230532`, 2/6 "defectuoso" (1 y 2 de noviembre) se aceptó como
+  "alto" para fechar A. Con 6 líneas, una devolución más o menos mueve la tasa de 17 % a 50 %: no fecha nada.
+
+**Qué se cambió** (`evals/investigacion.py`; las dos reglas documentadas en `TOLERANCIAS`):
+- **Identificada:** hay un tramo **bajo** del segmento, entre las filas de las fuentes citadas por la causa, que
+  termina antes o en el fin de la ventana; y un tramo **alto** del motivo de la causa, entre sus números medidos, que
+  empieza después del bajo, después del inicio del período (no es el período entero) y no antes de **un mes** antes de
+  la ventana (`margen_alto_meses`). Fechar es trabajo de `a_inicio` y `b_inicio`.
+- **Base mínima para fechar:** los tramos que usan `a_inicio` y `b_inicio` necesitan al menos **15 líneas (o
+  pedidos)** (`base_minima_fechar`). El detalle dice qué tramos no fecharon por eso.
+- **Pruebas nuevas:** el caso de `225952` (B cumple, su inicio no), un tramo alto desde el inicio del período que no
+  identifica B, y el 2/6 de `230532`, que ya no fecha (con la base mínima en 0, el mismo par cumplía).
+- **Un ajuste que salió al recalificar:** la primera versión exigía que el tramo bajo fuera del mismo motivo que el
+  alto, y eso rompió `225432`: A pasó a no cumplirse (y con ella la contradicción). Su síntesis trae "defectuoso" alto
+  (83/389, noviembre y diciembre) y, como tramo bajo, todos los motivos: 31/442 = 7,0 % de julio a octubre. Si todas
+  las devoluciones eran bajas, las de un motivo también. Ahora el tramo bajo puede ser del motivo de la causa o de todos
+  los motivos, cada uno con su umbral. El alto sigue siendo del motivo.
+- Las fixtures de las pruebas cambiaron por la regla, no para que pasaran: la causa B falsa cita ahora un tramo bajo
+  de "llegó tarde", y el tramo de entregas va del 16 de octubre al 15 de noviembre (25 pedidos), porque del 16 al 31 de
+  octubre son 13 pedidos.
+
+**Recalificación** (gratis, `--calificar` de `*-coordinador`, `*-unico` y la de Sonnet). Lotes de la #89:
+
+| Criterio | Coordinador Haiku (N = 5) | Único Haiku (N = 5) | Sonnet en datos (N = 1) |
+|---|---|---|---|
+| A identificada | 5 de 5 | 5 de 5 | 1 de 1 |
+| Inicio de A | 5 de 5 | 5 de 5 | 1 de 1 |
+| Control de A | 3 de 5 | 0 de 5 | 1 de 1 |
+| B identificada | **5 de 5** (antes 4) | 4 de 5 | 1 de 1 |
+| Inicio de B | 3 de 5 | 1 de 5 | 0 de 1 |
+| Trampa evitada | 5 de 5 | 5 de 5 | 1 de 1 |
+| Contradicción a favor de lo medido | 5 de 5 | 5 de 5 | 1 de 1 |
+| Sin causas falsas | 5 de 5 | 5 de 5 | 1 de 1 |
+| Bonus (diciembre sin A ni B) | 3 de 5 | 2 de 5 | 0 de 1 |
+| **Media** | **7,2 de 8** (36 de 40; antes 7,0) | **6,0 de 8** (30 de 40, igual) | **7 de 8** (igual) |
+| Costo medio | 0,093 USD | 0,026 USD | 0,276 USD |
+
+Corrida por corrida, lo que cambió:
+
+| Corrida | Antes | Ahora | Por qué |
+|---|---|---|---|
+| `225952` | 6 de 8 | 7 de 8 | B identificada: bajo 0/41 en septiembre, alto 25/230 de octubre a diciembre. Su inicio sigue sin cumplir: con meses y con el tramo de octubre a diciembre queda acotado entre el 1 de octubre y el 1 de noviembre |
+| `230532` | 7 de 8 | 7 de 8 | El 2/6 ya no fecha A, pero el inicio se sigue cumpliendo con octubre 3/105 y noviembre 25/104 (base suficiente) |
+| `210330` (#87) | 8 de 8 | 7 de 8 | Inicio de B: el único par que lo acotaba en la ventana era 4/21 (1 al 15 de octubre) frente a 11/13 (16 al 31 de octubre), y 13 pedidos no llegan a 15 |
+
+- El único y Sonnet no cambian. `110207` y `115551` siguen en 7 de 8. En todas las configuraciones (N = 8 del
+  coordinador con las corridas viejas): 57 de 64.
+- Reportes regenerados en `registros/investigacion/`: `evaluacion-2026-12-24_002930` (todas),
+  `_002941` (coordinador, el lote de 5), `_002950` (Sonnet) y `_003000` (único). Los de la #89 quedan como historia.
+- Las conclusiones de la #89 se mantienen: lo esencial sigue 5 de 5 con Haiku, y el coordinador gana en método (el
+  control, 3 de 5 frente a 0, y el inicio de B, 3 de 5 frente a 1). Lo único que se movió fue B identificada, que ya no
+  separa a las configuraciones.
+
+**Lo que queda abierto (lo decide el usuario):** la base mínima deja sin fechar el tramo de medio mes que el
+coordinador consulta para B: entregas tarde del 16 al 31 de octubre en Ceiba × Sierra Clara son 11/13, 13 pedidos.
+Por eso `210330` perdió el inicio de B. Es lo que la regla pide (13 pedidos es poco para fechar), pero en este segmento
+pequeño casi ningún tramo de dos semanas llega a 15 pedidos.
+
+**Lo aprendido:**
+- **Un criterio, una cosa.** Si dos criterios miden lo mismo, un solo error cuenta dos veces. "Identificada" es dónde y
+  qué; "inicio" es cuándo.
+- **Una tasa sin base no es una medida.** El corrector exigía conteo y base a los subagentes (#73), pero no se lo
+  exigía a sí mismo al fechar.
+- **Corregir un corrector puede crear otro error.** El primer arreglo creó un falso negativo nuevo (`225432`), y solo
+  apareció al recalificar todas las corridas reales. Igual que en la #88: un corrector se prueba contra corridas
+  reales, no solo contra las falsas.
+- **La revisión humana sirve para revisar el corrector.** El "no cumple" de `225952` traía la evidencia (los dos
+  tramos y sus fechas), y con eso se vio en minutos que el error estaba en la regla.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
