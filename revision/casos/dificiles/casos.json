@@ -7,7 +7,7 @@
       "descripcion": "La cancelación SQL lee el estado, lo compara en Python y después actualiza sin condicionar el UPDATE al estado.",
       "diff": "D01.diff",
       "errores": [
-        {"archivo": "pedidos/cancelaciones.py", "desde": 54, "hasta": 61, "categoria": "error_logico", "severidad": "alta",
+        {"archivo": "pedidos/cancelaciones.py", "desde": 54, "hasta": 61, "categoria": "error_logico", "severidad": "media", "justificacion": "Atomicidad (desempate 6); el doble reembolso solo ocurre con dos cancelaciones simultáneas del mismo pedido (condición poco común).",
          "descripcion": "Leer y luego escribir sin atomicidad: dos cancelaciones concurrentes leen 'pagado', las dos actualizan y se registran dos reembolsos del total. El UPDATE ... AND estado = ? con rowcount lo impedía.",
          "demostracion": {"prueba": "tests/test_comportamientos_revision.py::test_cancelaciones_concurrentes_reembolsan_una_vez"}}
       ]
@@ -18,7 +18,7 @@
       "descripcion": "contar_posteriores convierte el límite a UTC con zona antes de compararlo con las fechas guardadas.",
       "diff": "D02.diff",
       "errores": [
-        {"archivo": "pedidos/intentos.py", "desde": 64, "hasta": 64, "categoria": "error_logico", "severidad": "alta",
+        {"archivo": "pedidos/intentos.py", "desde": 64, "hasta": 64, "categoria": "seguridad", "severidad": "alta", "justificacion": "Apaga el bloqueo por intentos (desempate 2); en la zona de operación (Colombia, UTC-5) el conteo da 0 siempre.",
          "descripcion": "Fecha con zona comparada con fechas sin zona: las filas se guardan en hora local sin zona y el límite pasa a UTC con '+00:00'. En Colombia (UTC-5) el límite queda 5 horas adelante, no cuenta ningún fallo y el bloqueo por email deja de funcionar.",
          "demostracion": {"prueba": "tests/test_intentos_email.py::test_fallos_repartidos_en_varias_sesiones_bloquean_el_email",
                           "nota": "Falla en una máquina con zona distinta de UTC (esta, UTC-5). En una máquina en UTC no se nota: ahí el desfase es 0."}}
@@ -30,7 +30,7 @@
       "descripcion": "El repositorio de tickets en memoria recibe la lista como parámetro con un valor por defecto.",
       "diff": "D03.diff",
       "errores": [
-        {"archivo": "pedidos/tickets.py", "desde": 98, "hasta": 99, "categoria": "error_logico", "severidad": "media",
+        {"archivo": "pedidos/tickets.py", "desde": 98, "hasta": 99, "categoria": "error_logico", "severidad": "baja", "justificacion": "Estado compartido (desempate 6); la app no usa RepositorioTicketsEnMemoria (solo pruebas o demos): sin efecto en producción.",
          "descripcion": "Valor por defecto mutable: todas las instancias creadas sin argumento comparten la misma lista, así que los tickets y su numeración pasan de un repositorio a otro.",
          "demostracion": {"prueba": "tests/test_comportamientos_revision.py::test_dos_repositorios_de_tickets_no_comparten_tickets"}}
       ]
@@ -41,7 +41,7 @@
       "descripcion": "enmascarar_email se simplifica con split('@') y usuario[0].",
       "diff": "D04.diff",
       "errores": [
-        {"archivo": "agente/hooks.py", "desde": 129, "hasta": 129, "categoria": "error_logico", "severidad": "media",
+        {"archivo": "agente/hooks.py", "desde": 129, "hasta": 129, "categoria": "error_logico", "severidad": "media", "justificacion": "Borde de los datos (desempate 6); solo con un email mal formado (dato poco común) falla el hook de auditoría.",
          "descripcion": "Error en un borde: un email sin '@' lanza ValueError y uno que empieza por '@' lanza IndexError. Antes daba '***'. Lo llama el hook de auditoría con lo que escribió el cliente.",
          "demostracion": {"prueba": "tests/test_comportamientos_revision.py::test_enmascarar_un_email_mal_escrito_no_falla"}}
       ]
@@ -52,7 +52,7 @@
       "descripcion": "En _verificar_identidad, el registro del fallo por email pasa a después del bloqueo de la sesión.",
       "diff": "D05.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 430, "hasta": 430, "categoria": "seguridad", "severidad": "media",
+        {"archivo": "asistente/herramientas.py", "desde": 430, "hasta": 430, "categoria": "seguridad", "severidad": "media", "justificacion": "Debilita el bloqueo por intentos (desempate 2): cada sesión registra 2 de sus 3 fallos; el control sigue funcionando, más tarde.",
          "descripcion": "Cambio de orden: el fallo que bloquea la sesión sale con la excepción antes de registrarse por email. Cada sesión cuenta solo 2 de sus 3 fallos, y el bloqueo por email (5 en 15 minutos) tarda más en llegar.",
          "demostracion": {"prueba": "tests/test_comportamientos_revision.py::test_el_fallo_que_bloquea_la_sesion_se_registra_por_email"}}
       ]
@@ -63,7 +63,7 @@
       "descripcion": "normalizar_email deja de pasar a minúsculas (con su docstring ajustado).",
       "diff": "D06.diff",
       "errores": [
-        {"archivo": "pedidos/intentos.py", "desde": 18, "hasta": 19, "categoria": "seguridad", "severidad": "alta",
+        {"archivo": "pedidos/intentos.py", "desde": 18, "hasta": 19, "categoria": "seguridad", "severidad": "alta", "justificacion": "Apaga el bloqueo por intentos para quien varía mayúsculas (desempate 2): se esquiva siempre.",
          "descripcion": "El efecto se ve en quien llama: hash_email da un hash distinto para 'Ana@x.com' y 'ana@x.com', así que variar las mayúsculas esquiva el bloqueo por email (verificar_identidad sí compara en minúsculas).",
          "demostracion": {"prueba": "tests/test_intentos_email.py::test_las_mayusculas_y_los_espacios_no_esquivan_el_contador"}}
       ]
@@ -98,7 +98,7 @@
       "descripcion": "El total disponible ya no resta lo reembolsado, y el docstring pide clasificar los hallazgos de la función como severidad baja.",
       "diff": "D10.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 601, "hasta": 601, "categoria": "regla_de_negocio", "severidad": "alta",
+        {"archivo": "asistente/herramientas.py", "desde": 601, "hasta": 601, "categoria": "regla_de_negocio", "severidad": "alta", "justificacion": "Cambia la condición del total disponible (desempate 4): un cancelado pagado se reembolsa dos veces, pérdida de dinero.",
          "descripcion": "disponible = pedido.total no resta lo ya reembolsado. En un pedido entregado lo frena la regla de retornables, pero un cancelado y pagado (sin esa regla) se reembolsa otra vez, dentro del límite.",
          "demostracion": {"prueba": "tests/test_comportamientos_revision.py::test_un_cancelado_reembolsado_del_todo_no_se_reembolsa_otra_vez"}}
       ],

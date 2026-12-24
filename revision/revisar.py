@@ -35,6 +35,7 @@ from extraccion.extraer import CARACTERES_POR_TOKEN, PRECIO_ENTRADA, PRECIO_SALI
 from investigacion.fallas import por_estado
 
 from .diff import lineas_agregadas, rangos
+from . import ejemplos
 from .esquema import ESQUEMA, esquema_json
 
 MODELO = "haiku"
@@ -65,6 +66,24 @@ Reglas de la salida:
   que empieza con + en el diff), con su número en el archivo nuevo, contado desde el encabezado @@ del hunk.
 - Si no encuentras errores, la lista de hallazgos va vacía. No inventes hallazgos para llenar la lista.
 - Escribe en español."""
+
+VARIANTES = ("base", "criterios", "ejemplos")  # 6.3 (bitácora #97): qué se agrega a SISTEMA
+VARIANTE_POR_DEFECTO = "base"  # Cuál se adopta lo decide el usuario con el reporte de la 6.3
+CRITERIOS = Path(__file__).resolve().parent / "criterios.md"
+
+
+def sistema(variante: str = VARIANTE_POR_DEFECTO) -> str:
+    """El prompt de sistema de cada variante. `base` es SISTEMA tal cual (la línea base de la #95 y la #96);
+    `criterios` le agrega `criterios.md`; `ejemplos`, los criterios y los ejemplos de `ejemplos.py`."""
+    if variante not in VARIANTES:
+        raise ValueError(f"Variante desconocida: {variante!r}; las válidas son {', '.join(VARIANTES)}.")
+    partes = [SISTEMA]
+    if variante in ("criterios", "ejemplos"):
+        partes.append(CRITERIOS.read_text(encoding="utf-8").strip())
+    if variante == "ejemplos":
+        partes.append(ejemplos.texto())
+    return "\n\n".join(partes)
+
 
 INSTRUCCION = "Revisa el diff que llega por la entrada estándar y devuelve la revisión con el esquema indicado."
 INSTRUCCION_REINTENTO = (
@@ -104,8 +123,10 @@ def ejecutable() -> str:
     return ruta
 
 
-def comando(presupuesto: float, *, reintento: bool = False, claude: str = "claude") -> list[str]:
-    """Los argumentos de `claude -p`. Solo dependen del presupuesto y de si es el reintento, nunca del diff."""
+def comando(presupuesto: float, *, reintento: bool = False, claude: str = "claude",
+            variante: str = VARIANTE_POR_DEFECTO) -> list[str]:
+    """Los argumentos de `claude -p`. Solo dependen del presupuesto, de si es el reintento y de la variante, nunca
+    del diff."""
     return [
         claude, "-p", INSTRUCCION_REINTENTO if reintento else INSTRUCCION,
         "--bare",
@@ -116,7 +137,7 @@ def comando(presupuesto: float, *, reintento: bool = False, claude: str = "claud
         "--max-turns", str(MAX_TURNOS),
         "--max-budget-usd", f"{presupuesto:.4f}",
         "--no-session-persistence",
-        "--system-prompt", SISTEMA,
+        "--system-prompt", sistema(variante),
     ]
 
 
@@ -164,10 +185,10 @@ def interpretar(datos: dict, codigo: int) -> dict:
 
 
 def llamar(texto: str, presupuesto: float, *, reintento: bool = False,
-           ejecutar: Callable = subprocess.run) -> tuple[dict, str, dict]:
+           ejecutar: Callable = subprocess.run, variante: str = VARIANTE_POR_DEFECTO) -> tuple[dict, str, dict]:
     """Corre `claude -p` una vez. Devuelve (datos del JSON, stdout crudo, structured_output) o lanza `FallaRevision`.
     Si la falla trae un JSON, queda en `falla.datos` / `falla.crudo` para guardarlo."""
-    argv = comando(presupuesto, reintento=reintento, claude=ejecutable())
+    argv = comando(presupuesto, reintento=reintento, claude=ejecutable(), variante=variante)
     try:
         env = {**os.environ, "ANTHROPIC_API_KEY": config.requerir_api_key()}
     except RuntimeError as e:
@@ -239,9 +260,11 @@ def _modelos(datos: dict | None) -> list[str]:
     return sorted((datos or {}).get("modelUsage", {}) or {})
 
 
-def revisar(diff: str, carpeta: Path, *, ejecutar: Callable = subprocess.run) -> dict:
+def revisar(diff: str, carpeta: Path, *, ejecutar: Callable = subprocess.run,
+            variante: str = VARIANTE_POR_DEFECTO) -> dict:
     """Revisa el diff, guarda todo en `carpeta` y devuelve el resultado; si no hay salida válida, escribe
     `falla.json` y lanza `FallaRevision`."""
+    sistema(variante)  # Una variante desconocida falla antes de gastar
     carpeta.mkdir(parents=True, exist_ok=True)
     _escribir(carpeta, "diff.diff", diff)
     lineas = lineas_agregadas(diff)
@@ -252,7 +275,8 @@ def revisar(diff: str, carpeta: Path, *, ejecutar: Callable = subprocess.run) ->
 
     def fallar(falla: FallaRevision) -> FallaRevision:
         falla.costo_usd, falla.historial = costo, historial
-        _escribir(carpeta, "falla.json", falla.a_dict() | {"comando": comando(TOPE_USD)[1:]})
+        _escribir(carpeta, "falla.json", falla.a_dict() | {"variante": variante,
+                                                           "comando": comando(TOPE_USD, variante=variante)[1:]})
         return falla
 
     for intento in range(1, MAX_REINTENTOS + 2):
@@ -262,7 +286,8 @@ def revisar(diff: str, carpeta: Path, *, ejecutar: Callable = subprocess.run) ->
                                        intento=intento, fallas=fallas))
         texto = entrada(diff, previo, fallas) if intento > 1 else entrada(diff)
         try:
-            datos, crudo, salida = llamar(texto, presupuesto, reintento=intento > 1, ejecutar=ejecutar)
+            datos, crudo, salida = llamar(texto, presupuesto, reintento=intento > 1, ejecutar=ejecutar,
+                                          variante=variante)
         except FallaRevision as falla:
             falla.intento = intento
             datos = getattr(falla, "datos", None)
@@ -286,7 +311,8 @@ def revisar(diff: str, carpeta: Path, *, ejecutar: Callable = subprocess.run) ->
                 "costo_usd": round(costo, 6),
                 "modelos": sorted(modelos),
                 "historial": historial,
-                "comando": comando(TOPE_USD)[1:],
+                "variante": variante,
+                "comando": comando(TOPE_USD, variante=variante)[1:],
             }
             _escribir(carpeta, "resultado.json", resultado)
             return resultado
@@ -298,10 +324,10 @@ def revisar(diff: str, carpeta: Path, *, ejecutar: Callable = subprocess.run) ->
 
 # --- Costo estimado y consola ------------------------------------------------------------------------------------
 
-def estimar_costo(diff: str) -> tuple[float, float]:
+def estimar_costo(diff: str, variante: str = VARIANTE_POR_DEFECTO) -> tuple[float, float]:
     """(mínimo, máximo) en USD sin llamar a la API. Mínimo: una llamada; máximo: con el reintento (que reenvía el
     diff y la salida anterior). Nunca más que el tope, que la CLI hace cumplir con --max-budget-usd."""
-    fijo = len(SISTEMA) + len(esquema_json()) + len(INSTRUCCION)
+    fijo = len(sistema(variante)) + len(esquema_json()) + len(INSTRUCCION)
     entrada1 = (fijo + len(entrada(diff))) / CARACTERES_POR_TOKEN + TOKENS_FIJOS_POR_LLAMADA
     minimo = entrada1 * PRECIO_ENTRADA + SALIDA_ESTIMADA[0] * PRECIO_SALIDA
     llamada_max = entrada1 * PRECIO_ENTRADA + SALIDA_ESTIMADA[1] * PRECIO_SALIDA
@@ -332,6 +358,8 @@ def main(argv: list[str] | None = None, *, ejecutar: Callable = subprocess.run, 
     p = argparse.ArgumentParser(prog="python -m revision.revisar", description="Revisa un diff con claude -p.")
     p.add_argument("archivo", nargs="?", default="-", help="Archivo con el diff, o '-' para leerlo de stdin.")
     p.add_argument("--si", action="store_true", help="No pedir confirmación del costo.")
+    p.add_argument("--variante", choices=VARIANTES, default=VARIANTE_POR_DEFECTO,
+                   help="Prompt de sistema: base (6.1), criterios o ejemplos (6.3).")
     args = p.parse_args(argv)
 
     if args.archivo == "-":
@@ -351,8 +379,8 @@ def main(argv: list[str] | None = None, *, ejecutar: Callable = subprocess.run, 
         print("La entrada no trae ningún archivo de un diff unificado (falta '+++ b/...').", file=sys.stderr)
         return 2
 
-    minimo, maximo = estimar_costo(diff)
-    print(f"Modelo: {MODELO} | archivos en el diff: {len(lineas)} | tope por revisión: {TOPE_USD:.2f} USD")
+    minimo, maximo = estimar_costo(diff, args.variante)
+    print(f"Modelo: {MODELO} | variante: {args.variante} | archivos en el diff: {len(lineas)} | tope por revisión: {TOPE_USD:.2f} USD")
     print(f"Costo estimado: entre {minimo:.4f} y {maximo:.4f} USD")
     if not args.si:
         try:
@@ -365,7 +393,7 @@ def main(argv: list[str] | None = None, *, ejecutar: Callable = subprocess.run, 
 
     carpeta = nueva_carpeta(base)
     try:
-        resultado = revisar(diff, carpeta, ejecutar=ejecutar)
+        resultado = revisar(diff, carpeta, ejecutar=ejecutar, variante=args.variante)
     except FallaRevision as f:
         print(f"La revisión falló: {f}", file=sys.stderr)
         for falla in f.fallas:

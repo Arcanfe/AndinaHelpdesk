@@ -338,3 +338,44 @@ def test_main_entrada_que_no_es_diff(tmp_path):
 def test_costo_estimado_bajo_el_tope():
     minimo, maximo = rv.estimar_costo(EJEMPLO.read_text(encoding="utf-8"))
     assert 0 < minimo < maximo <= rv.TOPE_USD
+
+
+# --- Variantes del prompt (6.3, bitácora #97) ----------------------------------------------------------------------
+
+def test_la_variante_base_es_el_sistema_de_la_linea_base():
+    assert rv.sistema("base") == rv.SISTEMA == rv.sistema()
+    assert rv.VARIANTE_POR_DEFECTO == "base"
+
+
+def test_cada_variante_lleva_lo_suyo():
+    from revision import ejemplos
+    criterios = rv.CRITERIOS.read_text(encoding="utf-8").strip()
+    assert rv.sistema("criterios").startswith(rv.SISTEMA) and criterios in rv.sistema("criterios")
+    assert ejemplos.texto() not in rv.sistema("criterios")
+    assert criterios in rv.sistema("ejemplos") and ejemplos.texto() in rv.sistema("ejemplos")
+    with pytest.raises(ValueError):
+        rv.sistema("otra")
+
+
+@pytest.mark.parametrize("variante", rv.VARIANTES)
+def test_comando_por_variante_cabe_en_la_linea_de_comando_de_windows(variante):
+    argv = rv.comando(rv.TOPE_USD, variante=variante)
+    assert argv[argv.index("--system-prompt") + 1] == rv.sistema(variante)
+    assert sum(len(a) + 3 for a in argv) < 30_000  # CreateProcess admite 32 767 caracteres
+    assert argv[2] == rv.INSTRUCCION and "--json-schema" in argv  # lo demás no cambia
+
+
+def test_revisar_usa_y_guarda_la_variante(tmp_path):
+    ej = Ejecutor(_json_cli(_salida(_hallazgo())))
+    r = rv.revisar(DIFF, tmp_path / "r", ejecutar=ej, variante="ejemplos")
+    argv = ej.llamadas[0]["argv"]
+    assert argv[argv.index("--system-prompt") + 1] == rv.sistema("ejemplos")
+    assert r["variante"] == "ejemplos"
+    assert json.loads((tmp_path / "r" / "resultado.json").read_text(encoding="utf-8"))["variante"] == "ejemplos"
+    with pytest.raises(ValueError):
+        rv.revisar(DIFF, tmp_path / "x", ejecutar=Ejecutor(), variante="otra")
+    assert not (tmp_path / "x").exists()  # una variante desconocida falla antes de gastar
+
+
+def test_el_costo_estimado_crece_con_el_prompt():
+    assert rv.estimar_costo(DIFF, "base")[0] < rv.estimar_costo(DIFF, "criterios")[0] < rv.estimar_costo(DIFF, "ejemplos")[0]

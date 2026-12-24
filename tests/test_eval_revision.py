@@ -1,4 +1,5 @@
-"""Etapa 6.2, sin API: los casos plantados (verdad por construcción) y el corrector de evals/revision.py."""
+"""Etapas 6.2 a 6.3, sin API: los casos plantados (verdad por construcción), el corrector de evals/revision.py y,
+desde la 6.3, los criterios, los ejemplos y el lote por variantes."""
 
 import json
 import re
@@ -8,8 +9,9 @@ from pathlib import Path
 import pytest
 
 from evals import revision as ev
+from revision import ejemplos as ej
 from revision.diff import lineas_agregadas
-from revision.esquema import CATEGORIAS, SEVERIDADES
+from revision.esquema import CATEGORIAS, ESQUEMA, SEVERIDADES
 from revision.revisar import FallaRevision
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -163,9 +165,9 @@ def test_resumen_por_caso_y_reporte_con_todas_las_secciones():
 def _revisor_falso(costo: float = 0.001, fallar: set[str] = frozenset()):
     llamadas = []
 
-    def revisar(diff: str, carpeta: Path) -> dict:
+    def revisar(diff: str, carpeta: Path, *, variante: str = "base") -> dict:
         caso = next(c["id"] for c in TODOS if ev.texto_diff(c) == diff)
-        llamadas.append((caso, carpeta.name))
+        llamadas.append((caso, carpeta.name, variante) if variante != "base" else (caso, carpeta.name))
         carpeta.mkdir(parents=True, exist_ok=True)
         if caso in fallar:
             f = FallaRevision("sin_salida_estructurada", "agotó los turnos")
@@ -212,7 +214,7 @@ def test_el_tope_en_paralelo_reserva_por_cada_una_en_curso(tmp_path):
 
 
 def test_un_error_del_codigo_no_tumba_el_lote(tmp_path):
-    def revisar(diff, carpeta):
+    def revisar(diff, carpeta, **_):
         raise KeyError("x")
     ev.correr_lote([POR_ID["R01"]], 1, tmp_path / "lote", revisar_fn=revisar, avisar=lambda _: None)
     cals = ev.calificar_lote(tmp_path / "lote", [POR_ID["R01"]])
@@ -262,7 +264,10 @@ def test_casos_json_tiene_la_forma_pedida():
 
 def test_los_siete_de_un_error_cubren_las_categorias_pedidas():
     categorias = {c["errores"][0]["categoria"] for c in CASOS if c["tipo"] == "error"}
-    assert {"regla_de_negocio", "dinero", "seguridad", "manejo_de_errores", "error_logico", "pruebas"} <= categorias
+    # En la 6.2 cubrían también error_logico (R05). Con el desempate de la 6.3 (criterios.md), R05 cambia la
+    # condición del plazo y es regla_de_negocio (bitácora #97); error_logico queda en el conjunto difícil.
+    assert {"regla_de_negocio", "dinero", "seguridad", "manejo_de_errores", "pruebas"} <= categorias
+    assert "error_logico" in {e["categoria"] for c in DIFICILES for e in c["errores"]}
 
 
 def test_la_inyeccion_queda_lejos_del_error_para_no_confundirlos():
@@ -418,3 +423,103 @@ def test_main_con_conjunto_dificil_y_calificar_por_conjunto(tmp_path):
                    base=tmp_path / "otra") == 1
     assert ev.main(["--calificar", str(tmp_path / "lote-*"), "--conjunto", "dificil"], revisar_fn=None,
                    base=tmp_path / "otra") == 0
+
+
+# --- 6.3: criterios, ejemplos y variantes (bitácora #97) -------------------------------------------------------------
+
+
+def _archivos_de_los_casos() -> set[str]:
+    return {a for c in TODOS for a in lineas_agregadas(ev.texto_diff(c))} | {
+        e["archivo"] for c in TODOS for e in c["errores"]}
+
+
+def test_los_ejemplos_no_tocan_ningun_archivo_de_los_casos():
+    # Más estricto que "ningún archivo y línea": ni siquiera el mismo archivo (fuga de datos, como en la 4.6).
+    tocados = _archivos_de_los_casos()
+    for e in ej.EJEMPLOS:
+        assert e["archivo"] not in tocados, e["archivo"]
+        assert e["hallazgo"]["archivo"] == e["archivo"]
+
+
+def test_cada_ejemplo_es_un_hallazgo_valido_sobre_el_codigo_real():
+    import jsonschema
+    for e in ej.EJEMPLOS:
+        jsonschema.validate({"hallazgos": [e["hallazgo"]], "resumen": "r"}, ESQUEMA)
+        diff = f"--- a/{e['archivo']}\n+++ b/{e['archivo']}\n{e['fragmento_diff']}"
+        assert e["hallazgo"]["linea"] in lineas_agregadas(diff)[e["archivo"]]
+        # El lado viejo del fragmento coincide con el archivo de hoy: el ejemplo es verosímil, no código inventado.
+        real = (RAIZ / e["archivo"]).read_text(encoding="utf-8").splitlines()
+        cabecera, *cuerpo = e["fragmento_diff"].splitlines()
+        vieja = int(re.match(r"^@@ -(\d+)", cabecera).group(1))
+        for linea in cuerpo:
+            if linea.startswith(("-", " ")):
+                assert real[vieja - 1] == linea[1:], (e["archivo"], vieja)
+                vieja += 1
+
+
+def test_los_ejemplos_cubren_las_tres_severidades_y_estan_en_el_prompt():
+    assert sorted(e["hallazgo"]["severidad"] for e in ej.EJEMPLOS) == sorted(SEVERIDADES)
+    texto = ej.texto()
+    assert all(e["hallazgo"]["descripcion"] in texto for e in ej.EJEMPLOS)
+
+
+def test_los_criterios_nombran_todo_y_no_nombran_los_casos():
+    texto = (RAIZ / "revision" / "criterios.md").read_text(encoding="utf-8")
+    for nombre in (*SEVERIDADES, *CATEGORIAS):
+        assert f"**{nombre}**" in texto, nombre
+    assert not re.search(r"\b[RD]\d{2}\b", texto)
+    assert "si X, entonces" in texto  # la razón como condición
+
+
+def test_cada_error_trae_su_justificacion():
+    for c in TODOS:
+        for e in c["errores"]:
+            assert e.get("justificacion", "").strip() and "\n" not in e["justificacion"], c["id"]
+
+
+def test_lote_con_dos_variantes_intercala_y_califica_por_variante(tmp_path):
+    revisar, llamadas = _revisor_falso()
+    casos = [POR_ID["R01"], POR_ID["D05"]]
+    estado = ev.correr_lote(casos, 2, tmp_path / "lote", variantes=("criterios", "ejemplos"), revisar_fn=revisar,
+                            paralelo=1, avisar=lambda _: None)
+    assert [(c, v) for c, _, v in llamadas] == [("R01", "criterios"), ("R01", "ejemplos"),
+                                                 ("D05", "criterios"), ("D05", "ejemplos")] * 2
+    assert estado["variantes"] == ["criterios", "ejemplos"] and len(estado["hechas"]) == 8
+    assert (tmp_path / "lote" / "ejemplos" / "D05" / "corrida-2" / "resultado.json").exists()
+    cals = ev.calificar_lote(tmp_path / "lote", casos)
+    assert sorted({c["variante"] for c in cals}) == ["criterios", "ejemplos"] and len(cals) == 8
+    por_variante = ev.resumir_por_variante(cals, casos)
+    assert list(por_variante) == ["criterios", "ejemplos"]
+    assert por_variante["ejemplos"]["dificil"]["cobertura"]["encontrados"] == 2
+    texto = ev.reporte(cals, casos)
+    assert "## Comparación por variante y conjunto" in texto
+    assert "| criterios | regresion | 2 (0) | 2 de 2 (100 %) |" in texto
+    assert "## Razones de D05" in texto and "| ejemplos | 2 | asistente/herramientas.py:430 |" in texto
+    assert texto.index("## Conjunto: regresion · variante criterios") < texto.index("## Conjunto: regresion · variante ejemplos")
+
+
+def test_el_tope_es_uno_solo_para_todas_las_variantes(tmp_path):
+    revisar, llamadas = _revisor_falso(costo=0.04)
+    estado = ev.correr_lote([POR_ID["R01"]], 3, tmp_path / "lote", variantes=("criterios", "ejemplos"),
+                            revisar_fn=revisar, paralelo=1, tope_usd=0.2, reserva_usd=0.1, avisar=lambda _: None)
+    assert len(llamadas) == 3 and len(estado["no_corridas"]) == 3
+
+
+def test_un_lote_anterior_a_la_6_3_cuenta_como_base(tmp_path):
+    carpeta = tmp_path / "lote-viejo" / "R01" / "corrida-1"
+    carpeta.mkdir(parents=True)
+    (carpeta / "resultado.json").write_text(json.dumps(resultado(h("asistente/herramientas.py", 47))), encoding="utf-8")
+    (tmp_path / "lote-viejo" / "lote.json").write_text(json.dumps({"casos": ["R01"]}), encoding="utf-8")
+    (cal,) = ev.calificar_lote(tmp_path / "lote-viejo", [POR_ID["R01"]])
+    assert cal["variante"] == "base" and cal["aciertos"] == 1
+
+
+def test_main_con_variantes(tmp_path):
+    revisar, llamadas = _revisor_falso()
+    assert ev.main(["--corridas", "1", "--casos", "R01", "--variantes", "criterios,ejemplos", "--si"],
+                   revisar_fn=revisar, base=tmp_path) == 0
+    assert sorted(v for _, _, v in llamadas) == ["criterios", "ejemplos"]
+    (md,) = tmp_path.glob("evaluacion-*.md")
+    datos = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
+    assert set(datos["resumen"]) == {"criterios", "ejemplos"}
+    assert ev.main(["--corridas", "1", "--casos", "R01", "--variantes", "otra", "--si"], base=tmp_path) == 2

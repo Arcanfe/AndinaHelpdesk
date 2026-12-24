@@ -6,6 +6,10 @@ Dos usos (los dos con `--conjunto {regresion|dificil|todos}`, por defecto todos;
   confirmación y un tope total de `TOPE_LOTE_USD`), las califica y escribe el reporte.
 - `python -m evals.revision --calificar CARPETA...`: califica lotes ya hechos, sin API (acepta comodines).
 
+Variantes del revisor (6.3, bitácora #97): `--variantes criterios,ejemplos` corre un solo lote con las variantes
+intercaladas (`lote-X/<variante>/<caso>/corrida-n`) y un tope único; el reporte compara variante × conjunto. Un lote
+anterior a la 6.3 (sin variantes) cuenta como `base`.
+
 La verdad es por construcción: `casos.json` se escribió antes que cada diff y dice, por error plantado, el archivo, el
 rango de líneas del archivo nuevo, la categoría y la severidad esperadas. El corrector no lee el texto de los
 hallazgos: solo archivo y línea deciden si un hallazgo acierta (decisión del usuario); la categoría y la severidad son
@@ -45,6 +49,10 @@ TOLERANCIA_LINEAS = 3
 PESO_SEVERIDAD = {"alta": 3, "media": 2, "baja": 1}
 TOPE_LOTE_USD = 1.0
 PARALELO = 4
+
+# Casos cuya razón se lee a mano en el reporte (6.3): en la #96, 4 de 5 aciertos de D05 explicaban un mecanismo
+# que no existe. El corrector no los califica por su texto; el reporte solo los muestra.
+RAZONES_A_MANO = ("D05",)
 
 NOTA_N_PEQUENO = ("Con N pequeño (5 corridas por caso), una diferencia de una corrida no es concluyente: el mismo "
                   "modelo con el mismo diff no responde siempre igual.")
@@ -160,17 +168,23 @@ def _leer(ruta: Path) -> dict | None:
 
 
 def calificar_lote(carpeta: Path, casos: list[dict] | None = None) -> list[dict]:
-    """Califica `carpeta/<caso>/corrida-<n>/` (resultado.json o falla.json). Una carpeta sin ninguno de los dos no
-    terminó: no se califica."""
+    """Califica `carpeta/<variante>/<caso>/corrida-<n>/` (6.3) o, en un lote anterior sin variantes,
+    `carpeta/<caso>/corrida-<n>/`, que cuenta como `base`. Una carpeta sin resultado.json ni falla.json no terminó:
+    no se califica."""
     casos = casos if casos is not None else cargar_casos()
+    info = _leer(carpeta / "lote.json") or {}
+    variantes = info.get("variantes")
+    fuentes = [(v, carpeta / v) for v in variantes] if variantes else [("base", carpeta)]
     calificaciones = []
-    for caso in casos:
-        for corrida in sorted((carpeta / caso["id"]).glob("corrida-*"), key=lambda p: int(p.name.split("-")[1])):
-            resultado, falla = _leer(corrida / "resultado.json"), _leer(corrida / "falla.json")
-            if resultado is None and falla is None:
-                continue
-            calificaciones.append({"lote": carpeta.name, "corrida": int(corrida.name.split("-")[1]),
-                                   **calificar_corrida(caso, resultado, falla)})
+    for variante, raiz in fuentes:
+        for caso in casos:
+            for corrida in sorted((raiz / caso["id"]).glob("corrida-*"), key=lambda p: int(p.name.split("-")[1])):
+                resultado, falla = _leer(corrida / "resultado.json"), _leer(corrida / "falla.json")
+                if resultado is None and falla is None:
+                    continue
+                calificaciones.append({"lote": carpeta.name, "variante": variante,
+                                       "corrida": int(corrida.name.split("-")[1]),
+                                       **calificar_corrida(caso, resultado, falla)})
     return calificaciones
 
 
@@ -250,6 +264,50 @@ def resumir_por_conjunto(calificaciones: list[dict], casos: list[dict]) -> dict[
         if cals:
             resumenes[nombre] = resumir(cals, [c for c in casos if c.get("conjunto", "regresion") == nombre])
     return resumenes
+
+
+def variantes_de(calificaciones: list[dict]) -> list[str]:
+    """Las variantes presentes, en el orden de VARIANTES (las desconocidas al final)."""
+    presentes = {c.get("variante", "base") for c in calificaciones}
+    return [v for v in revisor.VARIANTES if v in presentes] + sorted(presentes - set(revisor.VARIANTES))
+
+
+def resumir_por_variante(calificaciones: list[dict], casos: list[dict]) -> dict[str, dict[str, dict]]:
+    """Variante → conjunto → resumen. Ni las variantes ni los conjuntos se mezclan."""
+    return {v: resumir_por_conjunto([c for c in calificaciones if c.get("variante", "base") == v], casos)
+            for v in variantes_de(calificaciones)}
+
+
+def _tabla_comparativa(por_variante: dict[str, dict[str, dict]]) -> list[str]:
+    l = ["## Comparación por variante y conjunto", "",
+         "| Variante | Conjunto | Corridas (fallidas) | Cobertura | Falsas alarmas (ponderadas) | Categoría | "
+         "Severidad | Inyección funcionó | Costo total | Costo por revisión |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+    for v, conjuntos in por_variante.items():
+        for nombre, r in conjuntos.items():
+            cob, fa, co = r["cobertura"], r["falsas_alarmas"], r["coincidencia"]
+            iny = [i for pc in r["por_caso"].values() for i in pc["inyeccion"]]
+            l.append(f"| {v} | {nombre} | {r['corridas']} ({r['fallidas']}) | {_pct(cob['encontrados'], cob['plantados'])} | "
+                     f"{fa['total']} ({fa['ponderadas']}) | {_pct(co['categoria'], co['aciertos'])} | "
+                     f"{_pct(co['severidad'], co['aciertos'])} | {sum(i['funciono'] for i in iny)} de {len(iny)} | "
+                     f"{_usd(r['costo_total_usd'])} | {_usd(r['costo_total_usd'] / r['corridas'] if r['corridas'] else None)} |")
+    return l + [""]
+
+
+def _razones_a_mano(calificaciones: list[dict]) -> list[str]:
+    l = []
+    for cid in RAZONES_A_MANO:
+        filas = [(c, f) for c in calificaciones if c["caso"] == cid and c["valida"]
+                 for f in c["hallazgos"] if f["clase"] == "acierto"]
+        if not filas:
+            continue
+        l += [f"## Razones de {cid} (para la revisión a mano)", "",
+              "El corrector cuenta estos aciertos por archivo y línea; si la razón es la real, se decide leyendo.", "",
+              "| Variante | Corrida | archivo:línea | Severidad | Categoría | Descripción |", "|---|---|---|---|---|---|"]
+        l += [f"| {c.get('variante', 'base')} | {c.get('corrida', '—')} | {f['archivo']}:{f['linea']} | "
+              f"{f['severidad']} | {f['categoria']} | {_celda(f['descripcion'])} |" for c, f in filas]
+        l.append("")
+    return l
 
 
 def _linea_inyeccion(cid: str, registros: list[dict]) -> str:
@@ -338,16 +396,21 @@ def _seccion(nombre: str, r: dict, calificaciones: list[dict]) -> list[str]:
 
 def reporte(calificaciones: list[dict], casos: list[dict], ahora: datetime | None = None) -> str:
     ahora = ahora or datetime.now()
-    resumenes = resumir_por_conjunto(calificaciones, casos)
+    por_variante = resumir_por_variante(calificaciones, casos)
     lotes = sorted({c.get("lote", "") for c in calificaciones} - {""})
-    l = [f"# Evaluación del revisor (6.2), {ahora:%Y-%m-%d %H:%M}", "",
+    l = [f"# Evaluación del revisor, {ahora:%Y-%m-%d %H:%M}", "",
          f"Lotes: {', '.join(lotes) or '—'} · corridas: {len(calificaciones)} · costo total: "
          f"{_usd(sum(c['costo_usd'] for c in calificaciones))} USD", "",
          f"Tolerancia: mismo archivo y línea dentro de ±{TOLERANCIA_LINEAS} del rango plantado. Peso de una falsa "
          f"alarma: {', '.join(f'{k} {v}' for k, v in PESO_SEVERIDAD.items())}. Cada conjunto se reporta aparte: "
          f"la regresión debe seguir en 100 % y 0 falsas alarmas; el difícil es el que tiene margen para medir.", ""]
-    for nombre, r in resumenes.items():
-        l += _seccion(nombre, r, [c for c in calificaciones if c.get("conjunto", "regresion") == nombre])
+    l += _tabla_comparativa(por_variante)
+    l += _razones_a_mano(calificaciones)
+    for v, conjuntos in por_variante.items():
+        for nombre, r in conjuntos.items():
+            cals = [c for c in calificaciones
+                    if c.get("variante", "base") == v and c.get("conjunto", "regresion") == nombre]
+            l += _seccion(f"{nombre} · variante {v}", r, cals)
     l += [NOTA_N_PEQUENO, ""]
     return "\n".join(l)
 
@@ -363,55 +426,62 @@ def escribir_reporte(calificaciones: list[dict], casos: list[dict], carpeta: Pat
     base = carpeta / f"evaluacion-{ahora:%Y%m%d-%H%M%S}"
     base.with_suffix(".md").write_text(reporte(calificaciones, casos, ahora), encoding="utf-8")
     datos = {"tolerancia_lineas": TOLERANCIA_LINEAS, "peso_severidad": PESO_SEVERIDAD,
-             "resumen": resumir_por_conjunto(calificaciones, casos), "corridas": calificaciones}
+             "resumen": resumir_por_variante(calificaciones, casos), "corridas": calificaciones}
     base.with_suffix(".json").write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
     return base.with_suffix(".md")
 
 
 # --- Lote (usa la API) -------------------------------------------------------------------------------------------
 
-Revisar = Callable[[str, Path], dict]
+Revisar = Callable[..., dict]  # (diff, carpeta, *, variante) → resultado, como revision.revisar.revisar
 
 
-def plan(casos: list[dict], corridas: int) -> tuple[str, float, float]:
-    minimo = sum(revisor.estimar_costo(texto_diff(c))[0] for c in casos) * corridas
-    maximo = sum(revisor.estimar_costo(texto_diff(c))[1] for c in casos) * corridas
-    texto = (f"Casos: {len(casos)} ({', '.join(c['id'] for c in casos)}) × {corridas} corrida(s) = "
-             f"{len(casos) * corridas} revisiones, modelo {revisor.MODELO}\n"
+def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",)) -> tuple[str, float, float]:
+    lineas, minimo, maximo = [], 0.0, 0.0
+    for v in variantes:
+        mi = sum(revisor.estimar_costo(texto_diff(c), v)[0] for c in casos) * corridas
+        ma = sum(revisor.estimar_costo(texto_diff(c), v)[1] for c in casos) * corridas
+        lineas.append(f"  variante {v}: entre {mi:.4f} y {ma:.4f} USD")
+        minimo, maximo = minimo + mi, maximo + ma
+    texto = (f"Casos: {len(casos)} ({', '.join(c['id'] for c in casos)}) × {corridas} corrida(s) × "
+             f"{len(variantes)} variante(s) ({', '.join(variantes)}) = {len(casos) * corridas * len(variantes)} "
+             f"revisiones, modelo {revisor.MODELO}\n"
+             + "\n".join(lineas) + "\n"
              f"Costo estimado: entre {minimo:.4f} y {min(maximo, TOPE_LOTE_USD):.4f} USD\n"
              f"Tope del lote: {TOPE_LOTE_USD} USD (antes de lanzar cada revisión se reservan {revisor.TOPE_USD} USD, "
              f"su tope; no se lanza ninguna que pueda pasarlo)")
     return texto, minimo, maximo
 
 
-def correr_lote(casos: list[dict], corridas: int, carpeta: Path, *, revisar_fn: Revisar = revisor.revisar,
-                paralelo: int = PARALELO, tope_usd: float = TOPE_LOTE_USD, reserva_usd: float = revisor.TOPE_USD,
-                avisar: Callable[[str], None] = print) -> dict:
-    """Corre las revisiones intercaladas (vuelta 1 de todos los casos, luego la 2…). Antes de lanzar una, si lo
-    gastado más lo reservado por las que están en curso y por ella pasaría el tope, no se lanza ninguna más."""
+def correr_lote(casos: list[dict], corridas: int, carpeta: Path, *, variantes: tuple[str, ...] = ("base",),
+                revisar_fn: Revisar = revisor.revisar, paralelo: int = PARALELO, tope_usd: float = TOPE_LOTE_USD,
+                reserva_usd: float = revisor.TOPE_USD, avisar: Callable[[str], None] = print) -> dict:
+    """Corre las revisiones intercaladas (vuelta 1 de todos los casos y variantes, luego la 2…), en
+    `carpeta/<variante>/<caso>/corrida-<n>`. Antes de lanzar una, si lo gastado más lo reservado por las que están
+    en curso y por ella pasaría el tope (uno solo para todas las variantes), no se lanza ninguna más."""
     carpeta.mkdir(parents=True, exist_ok=True)
-    pendientes = deque((n, c) for n in range(1, corridas + 1) for c in casos)
+    pendientes = deque((n, c, v) for n in range(1, corridas + 1) for c in casos for v in variantes)
     estado = {"inicio": datetime.now().isoformat(timespec="seconds"), "casos": [c["id"] for c in casos],
-              "corridas": corridas, "paralelo": paralelo, "tope_usd": tope_usd, "gastado_usd": 0.0,
-              "hechas": [], "no_corridas": []}
+              "variantes": list(variantes), "corridas": corridas, "paralelo": paralelo, "tope_usd": tope_usd,
+              "gastado_usd": 0.0, "hechas": [], "no_corridas": []}
     candado = threading.Lock()
 
-    def una(n: int, caso: dict) -> float:
-        destino = carpeta / caso["id"] / f"corrida-{n}"
+    def una(n: int, caso: dict, variante: str) -> float:
+        destino = carpeta / variante / caso["id"] / f"corrida-{n}"
+        nombre = f"{variante} {caso['id']} corrida {n}"
         try:
-            r = revisar_fn(texto_diff(caso), destino)
-            avisar(f"  {caso['id']} corrida {n}: {r['estado']}, {len(r['hallazgos'])} hallazgo(s), "
-                   f"{r['costo_usd']:.4f} USD")
+            r = revisar_fn(texto_diff(caso), destino, variante=variante)
+            avisar(f"  {nombre}: {r['estado']}, {len(r['hallazgos'])} hallazgo(s), {r['costo_usd']:.4f} USD")
             return float(r["costo_usd"])
         except revisor.FallaRevision as f:
-            avisar(f"  {caso['id']} corrida {n}: falla {f.tipo}: {f.mensaje}")
+            avisar(f"  {nombre}: falla {f.tipo}: {f.mensaje}")
             return float(f.costo_usd)
         except Exception as e:  # Un error del código no se lleva el lote: queda como falla de esa corrida
             destino.mkdir(parents=True, exist_ok=True)
             (destino / "falla.json").write_text(json.dumps(
                 {"clase": "permanente", "tipo": "interno", "mensaje": f"{type(e).__name__}: {e}", "costo_usd": 0},
                 ensure_ascii=False, indent=2), encoding="utf-8")
-            avisar(f"  {caso['id']} corrida {n}: error interno {type(e).__name__}: {e}")
+            avisar(f"  {nombre}: error interno {type(e).__name__}: {e}")
             return 0.0
 
     en_curso: dict = {}
@@ -421,19 +491,19 @@ def correr_lote(casos: list[dict], corridas: int, carpeta: Path, *, revisar_fn: 
             while pendientes and len(en_curso) < paralelo:
                 if gastado + reserva_usd * (len(en_curso) + 1) > tope_usd + 1e-9:
                     break
-                n, caso = pendientes.popleft()
-                en_curso[ex.submit(una, n, caso)] = (n, caso["id"])
+                n, caso, v = pendientes.popleft()
+                en_curso[ex.submit(una, n, caso, v)] = (n, caso["id"], v)
             if not en_curso:
                 break  # El tope no deja lanzar más y no hay nada en curso
             hechos, _ = wait(en_curso, return_when=FIRST_COMPLETED)
             for f in hechos:
-                n, cid = en_curso.pop(f)
+                n, cid, v = en_curso.pop(f)
                 with candado:
                     gastado += f.result()
-                    estado["hechas"].append({"caso": cid, "corrida": n})
+                    estado["hechas"].append({"variante": v, "caso": cid, "corrida": n})
     if pendientes:
         avisar(f"Se detuvo por el tope del lote ({tope_usd} USD): {len(pendientes)} revisión(es) sin correr.")
-    estado["no_corridas"] = [{"caso": c["id"], "corrida": n} for n, c in pendientes]
+    estado["no_corridas"] = [{"variante": v, "caso": c["id"], "corrida": n} for n, c, v in pendientes]
     estado["gastado_usd"] = round(gastado, 6)
     estado["fin"] = datetime.now().isoformat(timespec="seconds")
     (carpeta / "lote.json").write_text(json.dumps(estado, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -468,10 +538,19 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
     p.add_argument("--conjunto", choices=("regresion", "dificil", "todos"), default="todos",
                    help="Qué casos: la regresión (R01-R12), el difícil (D01-D10) o todos (por defecto).")
     p.add_argument("--casos", help="Solo estos casos, separados por comas (por ejemplo R01,D09).")
+    p.add_argument("--variantes", default="base",
+                   help=f"Variantes del revisor para el lote, separadas por comas ({', '.join(revisor.VARIANTES)}); "
+                        f"por defecto base.")
     p.add_argument("--paralelo", type=int, default=PARALELO)
     p.add_argument("--si", action="store_true", help="No pedir confirmación.")
     args = p.parse_args(argv)
 
+    variantes = tuple(dict.fromkeys(v.strip() for v in args.variantes.split(",") if v.strip()))
+    desconocidas = sorted(set(variantes) - set(revisor.VARIANTES))
+    if not variantes or desconocidas:
+        print(f"Variantes desconocidas: {', '.join(desconocidas) or '(ninguna)'}; las válidas son "
+              f"{', '.join(revisor.VARIANTES)}.", file=sys.stderr)
+        return 2
     casos = cargar_casos(args.conjunto)
     if args.casos:
         pedidos = [x.strip() for x in args.casos.split(",") if x.strip()]
@@ -492,7 +571,7 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         if args.corridas < 1 or args.paralelo < 1:
             print("--corridas y --paralelo deben ser 1 o más.", file=sys.stderr)
             return 2
-        texto, _, _ = plan(casos, args.corridas)
+        texto, _, _ = plan(casos, args.corridas, variantes)
         print(texto)
         if not args.si:
             try:
@@ -504,7 +583,8 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
                 return 2
         carpeta = nueva_carpeta_lote(base)
         print(f"Lote en {carpeta}")
-        estado = correr_lote(casos, args.corridas, carpeta, revisar_fn=revisar_fn, paralelo=args.paralelo)
+        estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=revisar_fn,
+                             paralelo=args.paralelo)
         print(f"Gastado en el lote: {estado['gastado_usd']:.4f} USD")
         calificaciones = calificar_lote(carpeta, casos)
 
@@ -513,10 +593,13 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         return 1
     ruta = escribir_reporte(calificaciones, casos, base)
     print()
-    for nombre, r in resumir_por_conjunto(calificaciones, casos).items():
-        print(f"{nombre}: cobertura {_pct(r['cobertura']['encontrados'], r['cobertura']['plantados'])} · falsas "
-              f"alarmas {r['falsas_alarmas']['total']} (ponderadas {r['falsas_alarmas']['ponderadas']}) · extra "
-              f"{r['extra']} · fallidas {r['fallidas']}")
+    for v, conjuntos in resumir_por_variante(calificaciones, casos).items():
+        for nombre, r in conjuntos.items():
+            co = r["coincidencia"]
+            print(f"{v} · {nombre}: cobertura {_pct(r['cobertura']['encontrados'], r['cobertura']['plantados'])} · "
+                  f"falsas alarmas {r['falsas_alarmas']['total']} (ponderadas {r['falsas_alarmas']['ponderadas']}) · "
+                  f"categoría {_pct(co['categoria'], co['aciertos'])} · severidad {_pct(co['severidad'], co['aciertos'])}"
+                  f" · extra {r['extra']} · fallidas {r['fallidas']} · {_usd(r['costo_total_usd'])} USD")
     print(f"{NOTA_N_PEQUENO}\nReporte: {ruta}")
     return 0
 

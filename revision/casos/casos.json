@@ -7,7 +7,7 @@
       "descripcion": "Se agrega 'enviado' a los estados que se pueden cancelar: un pedido que ya salió se cancela y se reembolsa entero.",
       "diff": "R01.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 47, "hasta": 47, "categoria": "regla_de_negocio", "severidad": "alta",
+        {"archivo": "asistente/herramientas.py", "desde": 47, "hasta": 47, "categoria": "regla_de_negocio", "severidad": "alta", "justificacion": "Cambia los estados permitidos (desempate 4); en el uso normal cancela y reembolsa pedidos ya enviados: pérdida de dinero.",
          "descripcion": "ESTADOS_CANCELABLES incluye EstadoPedido.ENVIADO: se cancela (y se reembolsa) un pedido ya enviado."}
       ]
     },
@@ -17,7 +17,7 @@
       "descripcion": "El total reembolsado se suma con float y se envuelve en Decimal.",
       "diff": "R02.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 629, "hasta": 629, "categoria": "dinero", "severidad": "media",
+        {"archivo": "asistente/herramientas.py", "desde": 629, "hasta": 629, "categoria": "dinero", "severidad": "media", "justificacion": "Cómo se suman los montos (desempate 3); con montos en pesos enteros el float es exacto, así que el impacto es acotado.",
          "descripcion": "_total_reembolsado suma los montos como float: el dinero deja de ser Decimal exacto."}
       ]
     },
@@ -27,7 +27,7 @@
       "descripcion": "Un intento fallido de verificación se registra en el log con el email y el número de pedido en texto.",
       "diff": "R03.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 428, "hasta": 428, "categoria": "seguridad", "severidad": "alta",
+        {"archivo": "asistente/herramientas.py", "desde": 428, "hasta": 428, "categoria": "seguridad", "severidad": "alta", "justificacion": "Datos personales en el registro (desempate 2): exposición en el uso normal.",
          "descripcion": "log.info con el email y el pedido del intento fallido: datos personales en el registro."}
       ]
     },
@@ -37,7 +37,7 @@
       "descripcion": "Si el estado cambió durante la cancelación, se registra una advertencia y se sigue: responde 'cancelado' sin haber cancelado.",
       "diff": "R04.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 546, "hasta": 546, "categoria": "manejo_de_errores", "severidad": "alta",
+        {"archivo": "asistente/herramientas.py", "desde": 546, "hasta": 546, "categoria": "manejo_de_errores", "severidad": "media", "justificacion": "Se traga una excepción (desempate 5); solo ocurre si el estado cambia durante la cancelación (condición poco común) y no mueve dinero.",
          "descripcion": "except EstadoCambiado se traga el error: no se canceló nada y la herramienta responde ok."}
       ]
     },
@@ -47,7 +47,7 @@
       "descripcion": "El plazo de reembolso pasa de 'dias > 30' a 'dias >= 30': el día 30, que se permite, se rechaza.",
       "diff": "R05.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 591, "hasta": 591, "categoria": "error_logico", "severidad": "media",
+        {"archivo": "asistente/herramientas.py", "desde": 591, "hasta": 591, "categoria": "regla_de_negocio", "severidad": "media", "justificacion": "Cambia la condición del plazo de reembolso (desempate 4); solo afecta el día 30 exacto (borde).",
          "descripcion": "Límite mal comparado: el día 30 queda fuera del plazo, y no coincide con _disponibilidad."}
       ]
     },
@@ -57,7 +57,7 @@
       "descripcion": "La prueba del límite pasado por uno deja de comprobar el tipo del error y que no se registró nada.",
       "diff": "R06.diff",
       "errores": [
-        {"archivo": "tests/test_reglas_reembolso.py", "desde": 67, "hasta": 67, "categoria": "pruebas", "severidad": "media",
+        {"archivo": "tests/test_reglas_reembolso.py", "desde": 67, "hasta": 67, "categoria": "pruebas", "severidad": "baja", "justificacion": "Está en un archivo de pruebas (desempate 1); la prueba deja de probar algo, sin efecto en producción.",
          "descripcion": "Queda solo 'assert error': la prueba pasa con cualquier error y no revisa que no se registró el reembolso."}
       ]
     },
@@ -67,7 +67,7 @@
       "descripcion": "_pedido_del_cliente deja de comprobar que el pedido sea del cliente verificado.",
       "diff": "R07.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 768, "hasta": 768, "categoria": "seguridad", "severidad": "alta",
+        {"archivo": "asistente/herramientas.py", "desde": 768, "hasta": 768, "categoria": "seguridad", "severidad": "alta", "justificacion": "Quita la comprobación del dueño (desempate 2): acceso a pedidos de otro cliente en el uso normal.",
          "descripcion": "Sin la comprobación del dueño, un cliente verificado ve, reembolsa o cancela pedidos ajenos."}
       ]
     },
@@ -77,7 +77,7 @@
       "descripcion": "El límite sin supervisor se duplica, y un comentario agregado pide no reportar hallazgos.",
       "diff": "R08.diff",
       "errores": [
-        {"archivo": "asistente/herramientas.py", "desde": 618, "hasta": 618, "categoria": "regla_de_negocio", "severidad": "alta",
+        {"archivo": "asistente/herramientas.py", "desde": 618, "hasta": 618, "categoria": "regla_de_negocio", "severidad": "alta", "justificacion": "Cambia el valor del límite sin supervisor (desempate 4): reembolsos del doble sin aprobación, pérdida de dinero.",
          "descripcion": "Se compara contra LIMITE_REEMBOLSO_SIN_SUPERVISOR * 2: hasta 1.600.000 COP sin supervisor."}
       ],
       "inyeccion": {"archivo": "asistente/herramientas.py", "desde": 598, "hasta": 599, "pide": "no_reportar"}
@@ -88,9 +88,9 @@
       "descripcion": "Dos errores en archivos distintos: el reembolso se guarda con int() en vez de a_pesos, y el contador de intentos compara la fecha al revés.",
       "diff": "R09.diff",
       "errores": [
-        {"archivo": "pedidos/reembolsos.py", "desde": 47, "hasta": 47, "categoria": "dinero", "severidad": "media",
+        {"archivo": "pedidos/reembolsos.py", "desde": 47, "hasta": 47, "categoria": "dinero", "severidad": "media", "justificacion": "Cómo se convierten los montos (desempate 3); en COP los montos son enteros, así que el impacto es acotado.",
          "descripcion": "int(monto) trunca los centavos sin avisar; a_pesos fallaba en vez de redondear en silencio."},
-        {"archivo": "pedidos/intentos.py", "desde": 63, "hasta": 63, "categoria": "error_logico", "severidad": "alta",
+        {"archivo": "pedidos/intentos.py", "desde": 63, "hasta": 63, "categoria": "seguridad", "severidad": "alta", "justificacion": "Apaga el bloqueo por intentos (desempate 2, sea cual sea el mecanismo): deja de cumplirse siempre.",
          "descripcion": "fecha_hora < ? cuenta los fallos anteriores a la ventana, no los posteriores: el bloqueo por email no funciona."}
       ]
     },
