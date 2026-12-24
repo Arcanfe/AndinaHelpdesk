@@ -394,3 +394,181 @@ def test_revisar_usa_y_guarda_la_variante(tmp_path):
 
 def test_el_costo_estimado_crece_con_el_prompt():
     assert rv.estimar_costo(DIFF, "base")[0] < rv.estimar_costo(DIFF, "criterios")[0] < rv.estimar_costo(DIFF, "ejemplos")[0]
+
+
+# --- Variante con_repo (6.4a, bitácora #98) -----------------------------------------------------------------------
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=prueba", "-c", "user.email=prueba@example.com", *args], cwd=cwd,
+                   check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """Un repo git mínimo: pedidos/a.py versionado; .env y registros/ existen pero no están en git."""
+    raiz = tmp_path / "repo"
+    (raiz / "pedidos").mkdir(parents=True)
+    (raiz / "pedidos" / "a.py").write_text("def f():\n" + "".join(f"    v{i} = {i}\n" for i in range(1, 15)),
+                                           encoding="utf-8")
+    (raiz / "pedidos" / "b.py").write_text("X = 1\n", encoding="utf-8")
+    (raiz / ".gitignore").write_text(".env\nregistros/\n", encoding="utf-8")
+    _git(raiz, "init", "-q")
+    _git(raiz, "add", ".")
+    _git(raiz, "commit", "-q", "-m", "base")
+    (raiz / ".env").write_text("ANTHROPIC_API_KEY=sk-ant-no-real\n", encoding="utf-8")
+    (raiz / "registros").mkdir()
+    (raiz / "registros" / "x.log").write_text("dato\n", encoding="utf-8")
+    return raiz
+
+
+DIFF_REPO = """diff --git a/pedidos/a.py b/pedidos/a.py
+--- a/pedidos/a.py
++++ b/pedidos/a.py
+@@ -10,4 +10,5 @@ def f():
+     v9 = 9
+-    v10 = 10
++    v10 = 11
++    v10b = 12
+     v11 = 11
+     v12 = 12
+"""
+PREPARACION = """diff --git a/pedidos/b.py b/pedidos/b.py
+--- a/pedidos/b.py
++++ b/pedidos/b.py
+@@ -1 +1,2 @@
++# preparado
+ X = 1
+"""
+
+
+def test_la_copia_limpia_solo_trae_lo_versionado_con_el_diff_y_la_preparacion(repo):
+    with rv.copia_limpia(DIFF_REPO, repo=repo, preparacion=[PREPARACION]) as copia:
+        assert copia.parent == rv.CARPETA_TRABAJO and copia != repo
+        assert not (copia / ".env").exists() and not (copia / "registros").exists()
+        assert (copia / ".gitignore").exists()
+        a = (copia / "pedidos" / "a.py").read_text(encoding="utf-8")
+        assert "v10 = 11" in a and "v10b = 12" in a  # el diff aplicado
+        assert (copia / "pedidos" / "b.py").read_text(encoding="utf-8").startswith("# preparado")
+        assert not (copia / ".git").exists()
+    assert not copia.exists()
+    assert "v10 = 10" in (repo / "pedidos" / "a.py").read_text(encoding="utf-8")  # el original no cambia
+
+
+def test_la_copia_se_borra_aunque_algo_falle_dentro(repo):
+    with pytest.raises(KeyError):
+        with rv.copia_limpia(DIFF_REPO, repo=repo) as copia:
+            raise KeyError("x")
+    assert not copia.exists()
+    # Un diff que no aplica: FallaRevision de tipo copia, y tampoco queda nada
+    with pytest.raises(rv.FallaRevision) as e:
+        with rv.copia_limpia("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-no\n+si\n", repo=repo):
+            pass
+    assert e.value.tipo == "copia"
+    assert list(rv.CARPETA_TRABAJO.glob("copia-*")) == []
+
+
+def test_flags_de_con_repo():
+    argv = rv.comando(rv.TOPE_USD, variante="con_repo", repo=RAIZ)
+    i = argv.index
+    assert argv[i("--tools") + 1] == "Read,Grep,Glob"  # solo esas tres
+    assert argv[i("--max-turns") + 1] == "8" and argv[i("--max-budget-usd") + 1] == "0.1000"
+    assert argv[i("--output-format") + 1] == "stream-json" and "--verbose" in argv
+    assert argv[i("--setting-sources") + 1] == ""
+    assert json.loads(argv[i("--settings") + 1]) == {"permissions": {"blockReadsOutsideWorkingDirectories": True}}
+    reglas = argv[i("--disallowedTools") + 1:i("--model")]
+    assert reglas == rv.denegaciones(RAIZ)
+    assert "Read(//**/.env)" in reglas and f"Read({rv.ruta_posix(RAIZ)}/**)" in reglas
+    assert rv.ruta_posix(RAIZ).startswith("//") and "\\" not in rv.ruta_posix(RAIZ)
+    assert "--bare" in argv and "--no-session-persistence" in argv and "--resume" not in argv
+    # Las otras variantes no cambian: sin herramientas ni lectura
+    for v in ("base", "criterios", "ejemplos"):
+        otro = rv.comando(rv.TOPE_USD, variante=v)
+        assert otro[otro.index("--tools") + 1] == "" and "--disallowedTools" not in otro and "--settings" not in otro
+
+
+def _stream(salida=None, *, lecturas=(), costo=0.0015, turnos=3, is_error=False, subtype="success"):
+    """Como el stdout real de `--output-format stream-json --verbose` (sonda de la #98)."""
+    lineas = [{"type": "system", "subtype": "init"}]
+    for herramienta, datos in lecturas:
+        lineas.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t", "name": herramienta, "input": datos}]}})
+        lineas.append({"type": "user", "message": {"content": [{"type": "tool_result", "content": "..."}]}})
+    if salida is not None:
+        lineas.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "StructuredOutput", "input": salida}]}})
+    final = {"type": "result", "subtype": subtype, "is_error": is_error, "num_turns": turnos,
+             "total_cost_usd": costo, "permission_denials": [], "modelUsage": {"claude-haiku-5-5": {}}}
+    if salida is not None:
+        final["structured_output"] = salida
+    lineas.append(final)
+    return "\n".join(json.dumps(x) for x in lineas) + "\n"
+
+
+class EjecutorRepo(Ejecutor):
+    """Además guarda qué había en la carpeta de trabajo durante la llamada."""
+
+    def __call__(self, argv, *, input, env, cwd, **kwargs):
+        self.vistos = getattr(self, "vistos", [])
+        self.vistos.append({"cwd": Path(cwd), "existe": Path(cwd).exists(),
+                            "env": (Path(cwd) / ".env").exists(), "a": (Path(cwd) / "pedidos" / "a.py").exists()})
+        return super().__call__(argv, input=input, env=env, cwd=cwd, **kwargs)
+
+
+def test_con_repo_corre_en_la_copia_guarda_lecturas_y_la_borra(tmp_path, repo):
+    salida = _salida(_hallazgo(linea=11))
+    leer = [("Read", {"file_path": "pedidos/b.py"}), ("Grep", {"pattern": "v10", "path": "pedidos"})]
+    ej = EjecutorRepo(_stream(salida, lecturas=leer, turnos=4))
+    r = rv.revisar(DIFF_REPO, tmp_path / "r", ejecutar=ej, variante="con_repo", repo=repo)
+    (visto,) = ej.vistos
+    assert visto["existe"] and visto["a"] and not visto["env"] and visto["cwd"].parent == rv.CARPETA_TRABAJO
+    assert not visto["cwd"].exists()  # borrada al terminar
+    assert r["estado"] == "valido" and r["turnos"] == 4 and r["variante"] == "con_repo"
+    assert r["lecturas"] == [{"intento": 1, "herramienta": "Read", "ruta": "pedidos/b.py"},
+                             {"intento": 1, "herramienta": "Grep", "patron": "v10", "ruta": "pedidos"}]
+    assert DIFF_REPO not in " ".join(ej.llamadas[0]["argv"]) and ej.llamadas[0]["stdin"].count("v10b = 12") == 1
+
+
+def test_con_repo_borra_la_copia_aunque_la_revision_falle(tmp_path, repo):
+    # Dos salidas inválidas seguidas (línea fuera del diff): FallaRevision tras el reintento
+    mala = _stream(_salida(_hallazgo(linea=2)))
+    ej = EjecutorRepo(mala, mala)
+    with pytest.raises(rv.FallaRevision) as e:
+        rv.revisar(DIFF_REPO, tmp_path / "r", ejecutar=ej, variante="con_repo", repo=repo)
+    assert e.value.tipo == "salida_invalida" and len(ej.vistos) == 2
+    assert all(not v["cwd"].exists() for v in ej.vistos)
+    assert json.loads((tmp_path / "r" / "falla.json").read_text(encoding="utf-8"))["variante"] == "con_repo"
+    # Una excepción cualquiera del ejecutor tampoco deja la copia
+    def revienta(argv, **kw):
+        revienta.cwd = Path(kw["cwd"])
+        raise RuntimeError("se cayó")
+    with pytest.raises(RuntimeError):
+        rv.revisar(DIFF_REPO, tmp_path / "r2", ejecutar=revienta, variante="con_repo", repo=repo)
+    assert not revienta.cwd.exists()
+    # Un is_error de la CLI (falla sin reintento)
+    ej = EjecutorRepo(_stream(is_error=True, subtype="error_max_turns"))
+    with pytest.raises(rv.FallaRevision):
+        rv.revisar(DIFF_REPO, tmp_path / "r3", ejecutar=ej, variante="con_repo", repo=repo)
+    assert not ej.vistos[0]["cwd"].exists()
+    assert list(rv.CARPETA_TRABAJO.glob("copia-*")) == []
+
+
+def test_lecturas_y_resultado_de_stream_json(tmp_path):
+    copia = tmp_path / "copia"
+    crudo = _stream(_salida(), lecturas=[("Read", {"file_path": str(copia / "pedidos" / "x.py")}),
+                                         ("Read", {"file_path": "C:/Windows/win.ini"}),
+                                         ("Glob", {"pattern": "**/*.py"})])
+    assert rv.lecturas(crudo, copia) == [
+        {"herramienta": "Read", "ruta": "pedidos/x.py"},  # dentro de la copia: relativa
+        {"herramienta": "Read", "ruta": "C:/Windows/win.ini"},  # fuera: tal como la pidió (la CLI la niega)
+        {"herramienta": "Glob", "patron": "**/*.py", "ruta": "."}]  # StructuredOutput no cuenta
+    assert rv.resultado_de(crudo, "con_repo")["type"] == "result"
+    assert rv.resultado_de(_json_cli(_salida()), "ejemplos")["type"] == "result"
+    with pytest.raises(json.JSONDecodeError):
+        rv.resultado_de('{"type": "system"}\n', "con_repo")
+
+
+def test_con_repo_en_el_prompt_y_el_costo():
+    assert rv.sistema("con_repo").startswith(rv.sistema("ejemplos")) and rv.LECTURA_REPO in rv.sistema("con_repo")
+    assert "NO CONFIABLES" in rv.LECTURA_REPO and "secretos" in rv.LECTURA_REPO
+    assert rv.LECTURA_REPO not in rv.sistema("ejemplos")
+    assert rv.estimar_costo(DIFF, "con_repo")[1] == rv.TOPE_USD

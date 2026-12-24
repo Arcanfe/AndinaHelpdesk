@@ -1,0 +1,12 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -491,7 +491,7 @@
+ 
+     _validar_reglas_reembolso(pedido, monto)
+ 
+-    reembolso = Reembolso(pedido.numero, monto, motivo.strip(), datetime.now())
++    reembolso = Reembolso(pedido.numero, motivo.strip(), monto, datetime.now())
+     _repo_reembolsos.registrar(reembolso)
+     return {
+         "ok": True,
