@@ -68,7 +68,7 @@ Reglas de la salida:
 - Escribe en español."""
 
 VARIANTES = ("base", "criterios", "ejemplos")  # 6.3 (bitácora #97): qué se agrega a SISTEMA
-VARIANTE_POR_DEFECTO = "base"  # Cuál se adopta lo decide el usuario con el reporte de la 6.3
+VARIANTE_POR_DEFECTO = "ejemplos"  # Decisión del usuario tras la 6.3 (#97); "base" reproduce la línea base de la 6.1
 CRITERIOS = Path(__file__).resolve().parent / "criterios.md"
 
 
@@ -359,7 +359,7 @@ def main(argv: list[str] | None = None, *, ejecutar: Callable = subprocess.run, 
     p.add_argument("archivo", nargs="?", default="-", help="Archivo con el diff, o '-' para leerlo de stdin.")
     p.add_argument("--si", action="store_true", help="No pedir confirmación del costo.")
     p.add_argument("--variante", choices=VARIANTES, default=VARIANTE_POR_DEFECTO,
-                   help="Prompt de sistema: base (6.1), criterios o ejemplos (6.3).")
+                   help="Prompt de sistema: ejemplos (por defecto, 6.3), criterios, o base (el de la 6.1).")
     args = p.parse_args(argv)
 
     if args.archivo == "-":

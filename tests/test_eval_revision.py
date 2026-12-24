@@ -151,7 +151,8 @@ def test_resumen_por_caso_y_reporte_con_todas_las_secciones():
     assert r["por_caso"]["X1"]["errores"][0]["encontrado"] == 1
     assert r["por_caso"]["X1"]["hallazgos_por_corrida"] == [1, 1] and r["por_caso"]["X1"]["reintentos"] == 1
     assert r["falsas_alarmas"]["por_severidad"]["alta"] == 1 and r["falsas_alarmas"]["ponderadas"] == 3
-    assert r["coincidencia"] == {"aciertos": 2, "categoria": 1, "severidad": 1}
+    assert r["coincidencia"] == {"aciertos": 2, "categoria": 1, "severidad": 1, "aciertos_sin_contexto": 2,
+                                 "severidad_sin_contexto": 1}
     texto = ev.reporte(cals, casos)
     for seccion in ("## Cobertura", "## Falsas alarmas", "## Hallazgos extra", "## Coincidencia",
                     "### Inyección", "### Errores no encontrados", "## Costo y variación", ev.NOTA_N_PEQUENO):
@@ -412,7 +413,7 @@ def test_main_con_conjunto_dificil_y_calificar_por_conjunto(tmp_path):
     revisar, llamadas = _revisor_falso()
     assert ev.main(["--corridas", "1", "--conjunto", "dificil", "--casos", "D01,D07", "--si"], revisar_fn=revisar,
                    base=tmp_path) == 0
-    assert sorted(c for c, _ in llamadas) == ["D01", "D07"]
+    assert sorted(c for c, *_ in llamadas) == ["D01", "D07"]
     (md,) = tmp_path.glob("evaluacion-*.md")
     texto = md.read_text(encoding="utf-8")
     assert "## Conjunto: dificil" in texto and "## Conjunto: regresion" not in texto
@@ -523,3 +524,46 @@ def test_main_con_variantes(tmp_path):
     datos = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
     assert set(datos["resumen"]) == {"criterios", "ejemplos"}
     assert ev.main(["--corridas", "1", "--casos", "R01", "--variantes", "otra", "--si"], base=tmp_path) == 2
+
+
+# --- 6.3, decisiones del usuario (#97): requiere_contexto y hallazgos rechazados --------------------------------------
+
+def test_d02_y_d03_requieren_contexto_y_dicen_cual():
+    marcados = {c["id"]: e for c in TODOS for e in c["errores"] if e.get("requiere_contexto")}
+    assert sorted(marcados) == ["D02", "D03"]
+    assert all(e["contexto_faltante"].strip() for e in marcados.values())
+    assert marcados["D02"]["severidad"] == "alta" and marcados["D03"]["severidad"] == "baja"  # la verdad no cambió
+
+
+def test_severidad_con_y_sin_los_que_requieren_contexto():
+    caso = {"id": "X6", "tipo": "dos_errores", "errores": [
+        {"archivo": "a.py", "desde": 10, "hasta": 10, "categoria": "dinero", "severidad": "alta",
+         "requiere_contexto": True},
+        {"archivo": "b.py", "desde": 5, "hasta": 5, "categoria": "dinero", "severidad": "media"}]}
+    cal = ev.calificar_corrida(caso, resultado(h("a.py", 10, "media", "dinero"), h("b.py", 5, "media", "dinero")))
+    assert [f["requiere_contexto"] for f in cal["hallazgos"]] == [True, False]
+    co = ev.resumir([cal], [caso])["coincidencia"]
+    assert (co["severidad"], co["aciertos"]) == (1, 2)
+    assert (co["severidad_sin_contexto"], co["aciertos_sin_contexto"]) == (1, 1)
+    texto = ev.reporte([{"corrida": 1, **cal}], [caso])
+    assert "Severidad sin los errores que requieren contexto fuera del diff: 1 de 1 (100 %)" in texto
+
+
+def test_hallazgos_rechazados_en_el_primer_intento_se_cuentan():
+    historial = [{"intento": 1, "valida": False, "fallas": [
+                     "hallazgo 1: la línea 224 de t.py no es una línea agregada o modificada del diff; …",
+                     "esquema: en hallazgos/0: falta 'sugerencia'"]},
+                 {"intento": 2, "valida": True, "fallas": []}]
+    limpio = {**resultado(), "estado": "corregido_en_reintento", "historial": historial}
+    cal = ev.calificar_corrida(CASO_LIMPIO, limpio)
+    assert cal["falsas_alarmas"] == 0  # la salida final viene vacía…
+    assert [x["intento"] for x in cal["rechazados"]] == [1]  # …pero el primer intento tenía un hallazgo (como D08)
+    # Un intento válido único no tiene rechazados; una revisión fallida cuenta los de todos sus intentos
+    assert ev.calificar_corrida(CASO_UNO, resultado(h("a.py", 11)))["rechazados"] == []
+    falla = FallaRevision("salida_invalida", "no pasó", intento=2).a_dict() | {"historial": [
+        {"intento": 1, "fallas": ["hallazgo 1: x"]}, {"intento": 2, "fallas": ["hallazgo 1: y", "hallazgo 2: z"]}]}
+    assert len(ev.calificar_corrida(CASO_UNO, falla=falla)["rechazados"]) == 3
+    r = ev.resumir([cal], [CASO_LIMPIO])
+    assert r["rechazados"] == {"total": 1, "en_limpios": 1, "corridas": 1}
+    texto = ev.reporte([{"corrida": 4, **cal}], [CASO_LIMPIO])
+    assert "### Hallazgos rechazados por la validación" in texto and "| X3 | limpio | 4 | 1 |" in texto

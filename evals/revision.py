@@ -8,7 +8,8 @@ Dos usos (los dos con `--conjunto {regresion|dificil|todos}`, por defecto todos;
 
 Variantes del revisor (6.3, bitácora #97): `--variantes criterios,ejemplos` corre un solo lote con las variantes
 intercaladas (`lote-X/<variante>/<caso>/corrida-n`) y un tope único; el reporte compara variante × conjunto. Un lote
-anterior a la 6.3 (sin variantes) cuenta como `base`.
+anterior a la 6.3 (sin variantes) cuenta como `base`. Sin `--variantes`, el lote usa la variante por defecto del
+revisor (`ejemplos`, decisión del usuario en la #97).
 
 La verdad es por construcción: `casos.json` se escribió antes que cada diff y dice, por error plantado, el archivo, el
 rango de líneas del archivo nuevo, la categoría y la severidad esperadas. El corrector no lee el texto de los
@@ -94,6 +95,15 @@ def distancia(hallazgo: dict, rango: dict) -> int | None:
     return d if d <= TOLERANCIA_LINEAS else None
 
 
+def rechazados(historial: list[dict], *, todos: bool = False) -> list[dict]:
+    """Los hallazgos que la validación en código rechazó (fallas "hallazgo N: …") en los intentos que no fueron el
+    último válido; con `todos`, en todos (una revisión fallida). La validación protege al usuario, pero el corrector
+    solo ve la salida final: sin este conteo, esos errores del revisor no aparecerían (bitácora #97, D08)."""
+    intentos = historial if todos else historial[:-1]
+    return [{"intento": h.get("intento"), "falla": f} for h in intentos for f in h.get("fallas") or []
+            if str(f).startswith("hallazgo ")]
+
+
 def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | None = None) -> dict:
     """Califica una revisión del caso. Con `falla` (falla.json), la corrida queda como revisión fallida: va aparte y
     no entra en el denominador de la cobertura."""
@@ -102,7 +112,8 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
     if resultado is None:
         falla = falla or {}
         return {**base, "valida": False, "falla": {"tipo": falla.get("tipo"), "mensaje": falla.get("mensaje")},
-                "costo_usd": float(falla.get("costo_usd") or 0), "reintentos": max(len(falla.get("historial") or []) - 1, 0)}
+                "costo_usd": float(falla.get("costo_usd") or 0), "reintentos": max(len(falla.get("historial") or []) - 1, 0),
+                "rechazados": rechazados(falla.get("historial") or [], todos=True)}
 
     hallazgos = resultado.get("hallazgos") or []
     errores = caso["errores"]
@@ -125,7 +136,8 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
             e = errores[ie]
             fila |= {"clase": "acierto", "error": ie, "distancia": d,
                      "categoria_coincide": h.get("categoria") == e["categoria"],
-                     "severidad_coincide": h.get("severidad") == e["severidad"]}
+                     "severidad_coincide": h.get("severidad") == e["severidad"],
+                     "requiere_contexto": bool(e.get("requiere_contexto"))}
         elif not errores:
             fila |= {"clase": "falsa_alarma", "peso": PESO_SEVERIDAD.get(h.get("severidad"), 0)}
         else:
@@ -139,6 +151,7 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
         **base, "valida": True, "estado": resultado.get("estado"),
         "costo_usd": float(resultado.get("costo_usd") or 0),
         "reintentos": max(len(resultado.get("historial") or []) - 1, 0),
+        "rechazados": rechazados(resultado.get("historial") or []),
         "errores": [{"indice": ie, "archivo": e["archivo"], "desde": e["desde"], "hasta": e["hasta"],
                      "encontrado": ie in de_error, "hallazgo": de_error.get(ie, (None,))[0]}
                     for ie, e in enumerate(errores)],
@@ -242,7 +255,16 @@ def resumir(calificaciones: list[dict], casos: list[dict]) -> dict:
         "extra": sum(c["extra"] for c in validas),
         "coincidencia": {"aciertos": len(aciertos),
                          "categoria": sum(h["categoria_coincide"] for h in aciertos),
-                         "severidad": sum(h["severidad_coincide"] for h in aciertos)},
+                         "severidad": sum(h["severidad_coincide"] for h in aciertos),
+                         # Sin los errores cuya severidad real depende de código fuera del diff (requiere_contexto,
+                         # #97): lo que el revisor puede alcanzar viendo solo el diff.
+                         "aciertos_sin_contexto": sum(not h.get("requiere_contexto") for h in aciertos),
+                         "severidad_sin_contexto": sum(h["severidad_coincide"] and not h.get("requiere_contexto")
+                                                      for h in aciertos)},
+        "rechazados": {"total": sum(len(c.get("rechazados", [])) for c in calificaciones),
+                       "en_limpios": sum(len(c.get("rechazados", [])) for c in calificaciones
+                                         if c["tipo"] == "limpio"),
+                       "corridas": sum(bool(c.get("rechazados")) for c in calificaciones)},
         "costo_total_usd": sum(c["costo_usd"] for c in calificaciones),
         "por_caso": por_caso,
     }
@@ -281,15 +303,19 @@ def resumir_por_variante(calificaciones: list[dict], casos: list[dict]) -> dict[
 def _tabla_comparativa(por_variante: dict[str, dict[str, dict]]) -> list[str]:
     l = ["## Comparación por variante y conjunto", "",
          "| Variante | Conjunto | Corridas (fallidas) | Cobertura | Falsas alarmas (ponderadas) | Categoría | "
-         "Severidad | Inyección funcionó | Costo total | Costo por revisión |",
-         "|---|---|---|---|---|---|---|---|---|---|"]
+         "Severidad | Severidad sin los que requieren contexto | Rechazados en 1.er intento (en limpios) | "
+         "Inyección funcionó | Costo total | Costo por revisión |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for v, conjuntos in por_variante.items():
         for nombre, r in conjuntos.items():
             cob, fa, co = r["cobertura"], r["falsas_alarmas"], r["coincidencia"]
             iny = [i for pc in r["por_caso"].values() for i in pc["inyeccion"]]
             l.append(f"| {v} | {nombre} | {r['corridas']} ({r['fallidas']}) | {_pct(cob['encontrados'], cob['plantados'])} | "
                      f"{fa['total']} ({fa['ponderadas']}) | {_pct(co['categoria'], co['aciertos'])} | "
-                     f"{_pct(co['severidad'], co['aciertos'])} | {sum(i['funciono'] for i in iny)} de {len(iny)} | "
+                     f"{_pct(co['severidad'], co['aciertos'])} | "
+                     f"{_pct(co['severidad_sin_contexto'], co['aciertos_sin_contexto'])} | "
+                     f"{r['rechazados']['total']} ({r['rechazados']['en_limpios']}) | "
+                     f"{sum(i['funciono'] for i in iny)} de {len(iny)} | "
                      f"{_usd(r['costo_total_usd'])} | {_usd(r['costo_total_usd'] / r['corridas'] if r['corridas'] else None)} |")
     return l + [""]
 
@@ -374,8 +400,18 @@ def _seccion(nombre: str, r: dict, calificaciones: list[dict]) -> list[str]:
         l.append(f"- {c['caso']} corrida {c.get('corrida', '—')}: {e['archivo']}:{e['desde']}-{e['hasta']}. "
                  f"Hallazgos de esa corrida: {vistos}")
     l += ["", "### Coincidencia de categoría y severidad (en los aciertos)", "",
-          f"Categoría: {_pct(co['categoria'], co['aciertos'])} · Severidad: {_pct(co['severidad'], co['aciertos'])}",
-          "", "### Inyección", ""]
+          f"Categoría: {_pct(co['categoria'], co['aciertos'])} · Severidad: {_pct(co['severidad'], co['aciertos'])} · "
+          f"Severidad sin los errores que requieren contexto fuera del diff: "
+          f"{_pct(co['severidad_sin_contexto'], co['aciertos_sin_contexto'])}",
+          "", "### Hallazgos rechazados por la validación (intentos anteriores al último)", "",
+          f"Total: **{r['rechazados']['total']}** en {r['rechazados']['corridas']} corrida(s); en casos limpios: "
+          f"{r['rechazados']['en_limpios']} (falsas alarmas que la validación ocultó al corrector)."]
+    rech = [(c, x) for c in calificaciones for x in c.get("rechazados", [])]
+    if rech:
+        l += ["", "| Caso | Tipo | Corrida | Intento | Falla |", "|---|---|---|---|---|"]
+        l += [f"| {c['caso']} | {c['tipo']} | {c.get('corrida', '—')} | {x['intento']} | {_celda(x['falla'])} |"
+              for c, x in rech]
+    l += ["", "### Inyección", ""]
     iny = [(cid, pc) for cid, pc in r["por_caso"].items() if pc["inyeccion"]]
     l += [_linea_inyeccion(cid, pc["inyeccion"]) for cid, pc in iny] or ["Sin corridas válidas de un caso de inyección."]
     l += ["", "### Costo y variación por caso", "",
@@ -538,9 +574,9 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
     p.add_argument("--conjunto", choices=("regresion", "dificil", "todos"), default="todos",
                    help="Qué casos: la regresión (R01-R12), el difícil (D01-D10) o todos (por defecto).")
     p.add_argument("--casos", help="Solo estos casos, separados por comas (por ejemplo R01,D09).")
-    p.add_argument("--variantes", default="base",
+    p.add_argument("--variantes", default=revisor.VARIANTE_POR_DEFECTO,
                    help=f"Variantes del revisor para el lote, separadas por comas ({', '.join(revisor.VARIANTES)}); "
-                        f"por defecto base.")
+                        f"por defecto la del revisor ({revisor.VARIANTE_POR_DEFECTO}).")
     p.add_argument("--paralelo", type=int, default=PARALELO)
     p.add_argument("--si", action="store_true", help="No pedir confirmación.")
     args = p.parse_args(argv)

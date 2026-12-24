@@ -7556,9 +7556,11 @@ base 1, criterios 3 y ejemplos 6; casi todos en D10, por señalar la línea 599,
   servidor en D02, y que nadie en la app usa ese repositorio en D03. Los criterios y la verdad se contradicen en esos
   dos casos. **No corregí la verdad**: hacerlo después de ver las salidas sería ajustar la respuesta a la medición.
   Sin D02 y D03, la severidad del difícil con ejemplos es 24 de 25. La decisión es del usuario.
-- **Una falsa alarma que no se ve:** en `ejemplos` D08 corrida 4, el primer intento reportó la prueba borrada (`baja`
-  · pruebas) en una línea que no existe (D08 solo borra). La validación la rechazó y el reintento salió vacío. El
-  corrector califica la salida final, así que no cuenta: la capa de validación de la 6.1 ocultó una falsa alarma.
+- **Una falsa alarma escondida (observación):** en `ejemplos` D08 corrida 4, el primer intento reportó la prueba
+  borrada (`baja` · pruebas) en una línea que no existe (D08 solo borra). La validación la rechazó y el reintento
+  salió vacío. El corrector califica la salida final, así que no la cuenta. **La validación protege al usuario (no le
+  llega un hallazgo en una línea que no existe), pero también oculta errores del revisor al corrector.** Desde esta
+  entrada, el reporte cuenta los hallazgos rechazados en intentos anteriores al último (ver abajo).
 
 **Revisión a mano: las razones de D05.** El mecanismo real es que el fallo que **bloquea** la sesión no se registra
 por email; una sesión **ya** bloqueada no llega ahí, porque la línea 414 (fuera del diff) la rechaza antes.
@@ -7590,13 +7592,43 @@ fuera con la razón equivocada.
 - **Costo:** los ejemplos suben el costo por revisión un 10 a 15 % (0,0007 → 0,0008 en la regresión). Los reintentos
   suben con el prompt más largo (de 1 a 6), sin fallidas.
 
-**Lote ajeno:** en `registros/revision/` apareció `lote-20261224-115721`: 33 revisiones de `criterios` y `ejemplos`,
-cortado sin `lote.json`, 0,019 USD. Empezó a las 11:57:21, mientras el mío terminaba, y no lo lancé yo. No se usa en
-esta medición y no lo borré.
+**Corrección: la réplica del usuario.** Primero anoté `lote-20261224-115721` como un "lote ajeno" cortado a las 33
+revisiones. Era un error: lo corrió el usuario con el mismo comando (`--corridas 5 --variantes criterios,ejemplos`) y
+siguió corriendo hasta completar 220 revisiones (12:04, **0,1295 USD**); yo lo vi a medias. Calificado sin API, sirve
+como **réplica**:
 
-**Qué se adopta:** lo decide el usuario. El código deja `base` por defecto. La medida favorece `ejemplos` (mejor en
-todo, con la regresión intacta y un 10 a 15 % más de costo), y queda pendiente decidir qué hacer con la verdad de D02
-y D03.
+| Variante | Conjunto | Categoría (réplica 1 · réplica 2) | Severidad (1 · 2) | Severidad sin los que requieren contexto (1 · 2) | Rechazados en 1.er intento (1 · 2) |
+|---|---|---|---|---|---|
+| base (recalificada) | regresión | 84 % | 60 % | 60 % | 0 |
+| base (recalificada) | difícil | 57 % | 49 % | 68 % (17 de 25) | 1 |
+| criterios | regresión | 100 % · 100 % | 80 % · 80 % | 80 % · 80 % | 0 · 0 |
+| criterios | difícil | 83 % · 80 % | 69 % · 60 % | 92 % (23 de 25) · 84 % (21 de 25) | 3 · 2 |
+| ejemplos | regresión | 100 % · 100 % | 96 % · 94 % | 96 % · 94 % | 1 · 0 |
+| ejemplos | difícil | 91 % · 89 % | 71 % · 60 % | 96 % (24 de 25) · 84 % (21 de 25) | 5 (1 en un limpio) · 1 |
+
+Las dos réplicas tienen cobertura 100 % y 0 falsas alarmas en los dos conjuntos, y la regresión intacta. La réplica 2
+costó menos (0,130 frente a 0,187 USD), probablemente por la caché del prompt ya caliente; no se midió.
+
+**Conclusión con las dos réplicas:** la mejora frente a la base aparece **en las dos** (categoría de 84 % a 100 % en
+la regresión y de 57 % a 80-91 % en el difícil; severidad de 60 % a 80-96 % y de 49 % a 60-71 %). En cambio, la
+diferencia entre `criterios` y `ejemplos` en la severidad del difícil (69 % y 71 % en una réplica, 60 % y 60 % en la
+otra) **está dentro de la variación entre réplicas**: no se puede decir que los ejemplos mejoren la severidad del
+difícil. La ventaja de los ejemplos que sí se repite es la severidad de la regresión (80 % frente a 96 % y 94 %).
+
+**Decisiones del usuario:**
+- **`ejemplos` es la variante por defecto** del revisor: `revisar()` y `python -m revision.revisar` (y el lote, si no
+  se le pasa `--variantes`). `base` sigue disponible para repetir la línea base.
+- **La verdad de D02 y D03 no se cambia.** Llevan `requiere_contexto: true` y `contexto_faltante` (qué información de
+  fuera del diff hace falta: cómo y en qué zona se guarda `fecha_hora`; quién construye el repositorio en memoria). El
+  reporte muestra la severidad **con y sin** los errores que requieren contexto. En la 6.4 son la prueba de si más
+  contexto permite alcanzar la severidad real; la razón de D05 también se revisa ahí.
+- **Hallazgos rechazados:** el reporte cuenta los que la validación rechazó en intentos anteriores al último (y en
+  todos los de una revisión fallida), con los que caen en casos limpios aparte: son falsas alarmas que la validación
+  le ocultó al corrector. En las dos réplicas hay uno solo en un limpio: el de D08.
+
+**Lectura de la severidad sin contexto:** sin D02 y D03, la severidad del difícil con criterios o ejemplos queda
+entre 84 % y 96 %. Lo que el revisor puede alcanzar viendo solo el diff ya está casi resuelto; el resto depende de
+información que el diff no trae.
 
 **Concepto para aprender:**
 - **Una etiqueta sin definición mide el gusto del modelo, no el código.** Antes de medir la coincidencia de una
@@ -7605,5 +7637,7 @@ y D03.
 - **Recalificar la verdad antes de medir**, y no después: si se cambia después de ver las salidas, la mejora la pone
   quien corrige, no el revisor.
 - **La instrucción "dilo como condición" solo alcanza las suposiciones que el modelo reconoce como suposiciones.**
+- **Una réplica separa la señal del ruido:** con una sola corrida del lote, "ejemplos mejora la severidad del
+  difícil" parecía cierto (71 % frente a 69 %); la réplica (60 % y 60 %) muestra que no se puede afirmar.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

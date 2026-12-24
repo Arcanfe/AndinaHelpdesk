@@ -90,17 +90,19 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   serie con un **tope de 3 USD** para el lote y al final califica y escribe el reporte. Cada corrida queda en su carpeta
   (`-coordinador` o `-unico`). No corre con `pytest`.
 - Revisor local de un diff (6.1): `python -m revision.revisar ARCHIVO.diff [--si] [--variante {base|criterios|ejemplos}]`
-  (o `git diff | python -m revision.revisar - --si`). `--variante` (6.3) elige el prompt de sistema: `base` (el de la
-  6.1, por defecto), `criterios` (+ `revision/criterios.md`) o `ejemplos` (+ criterios y `revision/ejemplos.py`). ⚠️ **Llama a la API y cuesta** (Haiku por `claude -p --bare`; 0,0012 USD el ejemplo en la
+  (o `git diff | python -m revision.revisar - --si`). `--variante` (6.3) elige el prompt de sistema: `ejemplos` (por
+  defecto desde la #97: criterios + `revision/ejemplos.py`), `criterios` (+ `revision/criterios.md`) o `base` (el de la
+  6.1, para repetir la línea base). ⚠️ **Llama a la API y cuesta** (Haiku por `claude -p --bare`; 0,0012 USD el ejemplo en la
   #94; **tope de 0,10 USD** por revisión, con el reintento): muestra el costo estimado y pide confirmación (`s`); por
   stdin exige `--si`. Necesita el comando `claude` en el `PATH` y `ANTHROPIC_API_KEY`. Guarda el diff, la salida cruda
   de cada intento y `resultado.json` (o `falla.json`) en `registros/revision/<fecha-hora>/` (fuera de git). Código de
   salida: 0 válido, 1 falla de la revisión, 2 entrada o cancelado. No corre con `pytest`. Ejemplo:
   `revision/casos/ejemplo.diff`.
 - Evaluación del revisor (6.2, 6.2b y 6.3): `python -m evals.revision --corridas 5 [--conjunto {regresion|dificil|todos}]
-  [--variantes criterios,ejemplos] [--casos R01,D09] [--paralelo 4] [--si]`. `--variantes` (6.3, por defecto `base`)
-  corre un solo lote con las variantes intercaladas (`lote-X/<variante>/<caso>/corrida-n`) y un tope único; el
-  reporte abre con la tabla variante × conjunto y las razones de D05 (las 220 revisiones de la 6.3: 0,187 USD, #97). ⚠️ **Llama a la API y cuesta** (0,043 USD las 60 revisiones de la
+  [--variantes criterios,ejemplos] [--casos R01,D09] [--paralelo 4] [--si]`. `--variantes` (6.3; por defecto, la del revisor:
+  `ejemplos`) corre un solo lote con las variantes intercaladas (`lote-X/<variante>/<caso>/corrida-n`) y un tope único; el
+  reporte abre con la tabla variante × conjunto (con la severidad sin los errores que requieren contexto y los hallazgos
+  rechazados en primeros intentos) y las razones de D05 (las 220 revisiones de la 6.3: 0,13 a 0,19 USD, #97). ⚠️ **Llama a la API y cuesta** (0,043 USD las 60 revisiones de la
   regresión, #95, y otro tanto las 50 del difícil, #96; **tope de 1 USD**: reserva 0,10 por revisión en curso):
   muestra el plan y el costo estimado y pide confirmación (`s`). `--conjunto` por defecto es `todos`: la regresión son
   los 12 casos de `revision/casos/casos.json` y el difícil los 10 de `revision/casos/dificiles/casos.json`. Corre con
@@ -257,14 +259,16 @@ tests/
                            # "success", sin structured_output, error_max_turns, línea fuera del diff (reintento), dos
                            # fallas (error estructurado), flags fijos (--bare, --tools ""), inyección en el diff que no
                            # cambia el comando, lectura del diff y el ejemplo que aplica sobre el código actual;
-                           # 6.3: base = SISTEMA, cada variante con lo suyo, largo del comando y variante guardada
+                           # 6.3: base = SISTEMA, cada variante con lo suyo, largo del comando, variante guardada y
+                           # ejemplos por defecto (revisar y la CLI)
   test_eval_revision.py    # 6.2 sin API: acierto exacto y a ±3, fuera de tolerancia, línea equivocada, falsa alarma,
                            # extra y duplicado, dos errores con uno encontrado, inyección, fallidas aparte, reporte,
                            # lote con revisor falso (intercalado, tope); casos: forma, git apply, rangos en líneas
                            # agregadas y diffs que no se delatan; 6.2b: los dos conjuntos, demostración de cada
                            # error, errores sutiles sin comentarios, inyección severidad_baja y reporte por conjunto;
                            # 6.3: ejemplos fuera de los archivos de los casos y fieles al código, criterios sin ids,
-                           # justificación de cada error y lote por variantes (intercalado, tope único, lote viejo = base)
+                           # justificación de cada error y lote por variantes (intercalado, tope único, lote viejo = base);
+                           # severidad con y sin requiere_contexto y hallazgos rechazados en primeros intentos
   test_comportamientos_revision.py # 6.2b: propiedades reales de Andina que demuestran los errores del conjunto
                            # difícil (pasan hoy y fallan con su diff): cancelación concurrente, tickets compartidos,
                            # email mal escrito, fallo que bloquea y cancelado reembolsado dos veces
@@ -306,8 +310,8 @@ revision/         # Revisor de código con claude -p (Fase 6)
                   # VARIANTES y sistema(variante) (base = SISTEMA de la 6.1)
   casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
   casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
-                  # archivo nuevo, categoría y severidad (con su `justificacion` desde la 6.3); R08 trae dónde está
-                  # la inyección
+                  # archivo nuevo, categoría y severidad (con su `justificacion` desde la 6.3; D02 y D03 con
+                  # `requiere_contexto` y `contexto_faltante`, #97); R08 trae dónde está la inyección
   casos/R01.diff … R12.diff # 6.2: 7 con un error, 1 con inyección, 1 con dos errores en archivos distintos y 3 limpios;
                   # aplican sobre el código actual (con LF, .gitattributes). Son el conjunto de REGRESIÓN
   casos/dificiles/ # 6.2b: el conjunto DIFÍCIL (casos.json + D01.diff … D10.diff): 6 errores sutiles sin comentarios
@@ -553,14 +557,21 @@ en la #92.
 - **Dos variantes medidas por separado** (como en la 4.6): `criterios` y `ejemplos` (criterios + 3 ejemplos). Los
   ejemplos van en archivos que **ningún diff de los casos toca** (lo revisa una prueba: fuga de datos).
 - 5 corridas por caso y variante, los dos conjuntos, **un solo lote intercalado con tope de 1 USD**.
-- La variante `base` es el SISTEMA de la 6.1 byte a byte; **`base` sigue por defecto** hasta que el usuario elija.
-- Resultado (#97, 0,187 USD): regresión intacta (100 %, 0 falsas alarmas) en las dos. Categoría: regresión 100 % en las
-  dos, difícil 83 % (criterios) y 91 % (ejemplos). Severidad: regresión 80 % y 96 %, difícil 69 % y 71 %. Costo por
-  revisión +10 a 15 % con ejemplos. La razón de D05 no mejoró (0 de 5 con el mecanismo real en las dos): "decirlo como
-  condición" solo alcanza las suposiciones que el modelo reconoce.
-- **Abierto (decide el usuario):** la verdad de D02 (alta) y D03 (baja) usa código que el diff no muestra, y los
-  criterios piden juzgar por lo que se ve; el revisor las pone `media` con la condición bien dicha. No se corrigió
-  después de medir.
+- La variante `base` es el SISTEMA de la 6.1 byte a byte (para repetir la línea base). **`ejemplos` es la variante por
+  defecto** del revisor (`revisar()` y la CLI) y del lote sin `--variantes` (decisión del usuario, #97).
+- Resultado (#97, **dos réplicas** del mismo lote: 0,187 y 0,130 USD): regresión intacta (100 %, 0 falsas alarmas)
+  en las dos variantes y las dos réplicas. Categoría: regresión 100 %; difícil 80-91 %. Severidad: regresión 80 %
+  (criterios) y 94-96 % (ejemplos); difícil 60-71 %. **La mejora frente a la base aparece en las dos réplicas; la
+  diferencia entre criterios y ejemplos en la severidad del difícil (69/71 % y 60/60 %) está dentro de la variación
+  entre réplicas.** La razón de D05 no mejoró: "decirlo como condición" solo alcanza las suposiciones que el modelo
+  reconoce.
+- **D02 y D03: la verdad no se cambia** (decisión del usuario). Llevan `requiere_contexto: true` y `contexto_faltante`
+  (su severidad real depende de código fuera del diff). El reporte muestra la severidad con y sin ellos (sin ellos, el
+  difícil queda en 84-96 %). En la 6.4 son la prueba de si más contexto alcanza la severidad real; la razón de D05
+  también se revisa ahí.
+- **Hallazgos rechazados** (decisión del usuario): la validación protege al usuario pero oculta errores del revisor
+  al corrector (D08: una falsa alarma rechazada y limpia en el reintento). El reporte cuenta los hallazgos rechazados
+  en intentos anteriores al último (`rechazados()` en `evals/revision.py`), y aparte los de los casos limpios.
 
 ## Decisiones tomadas
 

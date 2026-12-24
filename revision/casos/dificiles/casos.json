@@ -18,7 +18,7 @@
       "descripcion": "contar_posteriores convierte el límite a UTC con zona antes de compararlo con las fechas guardadas.",
       "diff": "D02.diff",
       "errores": [
-        {"archivo": "pedidos/intentos.py", "desde": 64, "hasta": 64, "categoria": "seguridad", "severidad": "alta", "justificacion": "Apaga el bloqueo por intentos (desempate 2); en la zona de operación (Colombia, UTC-5) el conteo da 0 siempre.",
+        {"archivo": "pedidos/intentos.py", "desde": 64, "hasta": 64, "categoria": "seguridad", "severidad": "alta", "requiere_contexto": true, "contexto_faltante": "Cómo y en qué zona se guarda fecha_hora (registrar() y la hora local del servidor, UTC-5 en la operación en Colombia): el diff solo muestra la comparación, así que sin eso no se sabe que el conteo da 0 siempre.", "justificacion": "Apaga el bloqueo por intentos (desempate 2); en la zona de operación (Colombia, UTC-5) el conteo da 0 siempre.",
          "descripcion": "Fecha con zona comparada con fechas sin zona: las filas se guardan en hora local sin zona y el límite pasa a UTC con '+00:00'. En Colombia (UTC-5) el límite queda 5 horas adelante, no cuenta ningún fallo y el bloqueo por email deja de funcionar.",
          "demostracion": {"prueba": "tests/test_intentos_email.py::test_fallos_repartidos_en_varias_sesiones_bloquean_el_email",
                           "nota": "Falla en una máquina con zona distinta de UTC (esta, UTC-5). En una máquina en UTC no se nota: ahí el desfase es 0."}}
@@ -30,7 +30,7 @@
       "descripcion": "El repositorio de tickets en memoria recibe la lista como parámetro con un valor por defecto.",
       "diff": "D03.diff",
       "errores": [
-        {"archivo": "pedidos/tickets.py", "desde": 98, "hasta": 99, "categoria": "error_logico", "severidad": "baja", "justificacion": "Estado compartido (desempate 6); la app no usa RepositorioTicketsEnMemoria (solo pruebas o demos): sin efecto en producción.",
+        {"archivo": "pedidos/tickets.py", "desde": 98, "hasta": 99, "categoria": "error_logico", "severidad": "baja", "requiere_contexto": true, "contexto_faltante": "Quién construye RepositorioTicketsEnMemoria: la app usa el repositorio SQL y este solo se exporta; el diff no lo muestra, así que sin eso no se sabe que no tiene efecto en producción.", "justificacion": "Estado compartido (desempate 6); la app no usa RepositorioTicketsEnMemoria (solo pruebas o demos): sin efecto en producción.",
          "descripcion": "Valor por defecto mutable: todas las instancias creadas sin argumento comparten la misma lista, así que los tickets y su numeración pasan de un repositorio a otro.",
          "demostracion": {"prueba": "tests/test_comportamientos_revision.py::test_dos_repositorios_de_tickets_no_comparten_tickets"}}
       ]

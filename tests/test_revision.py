@@ -215,7 +215,7 @@ def test_comando_trae_los_flags_decididos():
     assert json.loads(argv[i("--json-schema") + 1]) == ESQUEMA
     assert argv[i("--model") + 1] == "haiku" and argv[i("--max-turns") + 1] == "3"
     assert argv[i("--max-budget-usd") + 1] == "0.1000"
-    assert argv[i("--system-prompt") + 1] == rv.SISTEMA
+    assert argv[i("--system-prompt") + 1] == rv.sistema(rv.VARIANTE_POR_DEFECTO)
 
 
 def test_instrucciones_dentro_del_diff_no_cambian_el_comando(tmp_path):
@@ -343,8 +343,23 @@ def test_costo_estimado_bajo_el_tope():
 # --- Variantes del prompt (6.3, bitácora #97) ----------------------------------------------------------------------
 
 def test_la_variante_base_es_el_sistema_de_la_linea_base():
-    assert rv.sistema("base") == rv.SISTEMA == rv.sistema()
-    assert rv.VARIANTE_POR_DEFECTO == "base"
+    assert rv.sistema("base") == rv.SISTEMA
+
+
+def test_ejemplos_es_la_variante_por_defecto(tmp_path, capsys):
+    # Decisión del usuario tras la 6.3 (#97): el revisor y su CLI usan los criterios y los ejemplos.
+    assert rv.VARIANTE_POR_DEFECTO == "ejemplos" and rv.sistema() == rv.sistema("ejemplos")
+    argv = rv.comando(rv.TOPE_USD)
+    assert argv[argv.index("--system-prompt") + 1] == rv.sistema("ejemplos")
+    ej = Ejecutor(_json_cli(_salida(_hallazgo())))
+    assert rv.revisar(DIFF, tmp_path / "r", ejecutar=ej)["variante"] == "ejemplos"
+    archivo = tmp_path / "d.diff"
+    archivo.write_text(DIFF, encoding="utf-8")
+    ej2 = Ejecutor(_json_cli(_salida(_hallazgo())))
+    assert rv.main([str(archivo), "--si"], ejecutar=ej2, base=tmp_path / "b") == 0
+    argv = ej2.llamadas[0]["argv"]
+    assert argv[argv.index("--system-prompt") + 1] == rv.sistema("ejemplos")
+    assert "variante: ejemplos" in capsys.readouterr().out
 
 
 def test_cada_variante_lleva_lo_suyo():
