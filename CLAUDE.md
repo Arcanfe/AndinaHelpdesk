@@ -64,7 +64,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   **Inyección de fallas (5.5):** con `ANDINA_FALLAR_HERRAMIENTA=<herramienta>` esa herramienta devuelve siempre
   `no_disponible` (lo anuncia en el log; un nombre que no existe no arranca). Solo para probar la cobertura en una
   corrida real: se define en la terminal antes de `probar` o del coordinador, que la pasan al servidor y avisan.
-- Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|revision|redaccion}
+- Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|revision|redaccion|unico}
   [--hallazgos CARPETA ...] [--si]`. ⚠️ **Llama a la API y cuesta** (datos ~0,013 USD, tickets ~0,02 USD con Haiku; tope
   0,50 USD por corrida): comprueba sin costo que vea exactamente sus herramientas, muestra el encargo y pide
   confirmación (`s`). Guarda encargo, respuesta, salida validada y costo en `registros/investigacion/<fecha-hora>-<subagente>/`
@@ -72,12 +72,21 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   últimas salidas válidas de datos y tickets; redacción, la última síntesis (si no tienen `resultados.json`, se corren de
   nuevo). No corre con `pytest`.
 - Investigación con el coordinador (5.3): `python -m investigacion.coordinador [--si] [--pregunta TEXTO] [--desde AAAA-MM-DD]
-  [--hasta AAAA-MM-DD]`. ⚠️ **Llama a la API y cuesta** (tope de **1 USD** por investigación, en código): comprueba sin costo
+  [--hasta AAAA-MM-DD] [--modelo-datos MODELO]`. ⚠️ **Llama a la API y cuesta** (tope de **1 USD** por investigación, en código): comprueba sin costo
   las herramientas de los 5 subagentes, muestra el plan (dos vueltas como máximo) y pide confirmación (`s`). Primera
   vuelta en paralelo (datos con dos enfoques y tickets), revisión, segunda vuelta con sus verificaciones, síntesis y
   redacción. Guarda cada paso, `resumen.json`, `resultados.json` (5.4) e `informe.md` en
   `registros/investigacion/<fecha-hora>-coordinador/` (fuera de git); un paso que falla deja `falla.json`. No corre con
-  `pytest`.
+  `pytest`. `--modelo-datos` (5.6) cambia solo el modelo del subagente de datos (por defecto Haiku; el experimento:
+  `claude-sonnet-5-5`, 20 veces el precio por token: ver el lote abajo).
+- Evaluación de la investigación (5.6): `python -m evals.investigacion --calificar CARPETA...` (sin API; acepta comodines,
+  por ejemplo `"registros/investigacion/*-coordinador"`) califica la **síntesis** de cada corrida contra
+  `analitica/causas_esperadas.json` por procedencia (8 criterios + 1 bonus, con su evidencia) y escribe
+  `registros/investigacion/evaluacion-<fecha-hora>.md` (y `.json`). `python -m evals.investigacion --config
+  {coordinador|unico|sonnet_datos} --corridas N [--si]`: ⚠️ **llama a la API y cuesta**: comprueba sin costo las
+  herramientas, muestra el plan y el costo estimado (0,11 / 0,08 / 1,25 USD por corrida), pide confirmación (`s`), corre en
+  serie con un **tope de 3 USD** para el lote y al final califica y escribe el reporte. Cada corrida queda en su carpeta
+  (`-coordinador` o `-unico`). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -152,7 +161,9 @@ mcp_investigacion/ # Servidor MCP andina_investigacion (5.1): solo lectura sobre
   servidor.py     # Publica las 5 herramientas por stdio (sin resources); errores con isError, como andina
 investigacion/    # Subagentes de investigación (5.2, bitácora #72) y su coordinador (5.3, #81)
   subagentes.py   # Las 5 definiciones (datos, tickets, sintesis, revision, redaccion), Haiku: definicion() → AgentDefinition;
-                  # opciones() para correr uno solo (con tope y reanudar); comprobar_herramientas()
+                  # opciones() para correr uno solo (con tope, reanudar y, desde la 5.6, modelo); comprobar_herramientas().
+                  # 5.6: `modelo` opcional por subagente y `unico` (todas las herramientas, salida de la síntesis)
+  unico.py        # 5.6: investigar_unico(): la línea base de un solo agente, corrida como un paso del coordinador
   coordinador.py  # 5.3: investigar(pregunta, periodo, *, correr=): primera vuelta en paralelo, validación y un reintento en
                   # la misma conversación, revisión, segunda vuelta, síntesis y redacción; topes de costo y de vueltas;
                   # python -m investigacion.coordinador. Usa la API. 5.5: estado de cada paso (valido, invalido,
@@ -216,6 +227,11 @@ tests/
                            # falso (tope, API, conexión), no_cubierto con las herramientas que fallaron y el alcance del informe
   test_verificar_numeros.py # 5.4 sin API, con resultados falsos: suma a mano, cita que no respalda, grupo o total,
                            # tickets (contar y buscar), declarados, síntesis, redacción ("1.546", [ID] equivocado o ausente)
+  test_eval_investigacion.py # 5.6 sin API, con resultados reales sobre una analitica.db temporal: completa (todo cumple),
+                           # B en toda la tienda, causa falsa, inicio en septiembre, contradicción a favor del informe,
+                           # trampa, segmento que cruza el inicio, inyección, no calificable, umbrales, reporte y lote
+  test_unico_y_modelo.py   # 5.6 sin API: modelo por subagente (solo a datos), el único (herramientas, encargo,
+                           # validación, reintento, falla) y que el corrector lo lea
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -236,6 +252,8 @@ extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
   conversaciones.py # 23 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
+  investigacion.py # 5.6: corrector por procedencia (síntesis contra causas_esperadas.json, TOLERANCIAS), lote con tope
+                  # (usa la API) y reporte por configuración y criterio
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -373,7 +391,7 @@ usuario la inicie.
 | 5.3 | Coordinador con subagentes en paralelo: diseño híbrido (flujo en código; un modelo, `revision`, decide la segunda vuelta), dos encargos enfocados de datos + tickets en paralelo, un reintento en la misma conversación, tope de 1 USD y 2 vueltas (bitácora #81). Primera investigación: A, control, B dentro del grupo, trampa (5,4 % exacto) y contradicción, 0,086 USD (#82) | ✅ Terminada |
 | 5.4 | Cada número sale de su fuente: `resultados.json` por corrida y verificación en código de cada número medido contra el resultado de sus fuentes (grupo o total), en investigadores, síntesis y los "X de Y" del informe; las fallas usan el reintento de la 5.3 (bitácora #83); historial de intentos (#84). Corrida de cierre: 8 números atrapados en 3 pasos, todos corregidos en el segundo intento, 0,106 USD; se mantiene la regla estricta (#85) | ✅ Terminada |
 | 5.5 | Fallas y cobertura: excepciones de la API clasificadas (transitoria: un reintento; permanente: sin él) sin tumbar la investigación, pasos `incompleto` (salida parcial), errores de herramienta que el investigador debe decir en `no_cubierto`, cobertura en el encargo de síntesis y redacción y "Alcance de esta investigación" en el informe, e inyección de fallas en el servidor (bitácora #86). Corrida con `contar_tickets` caída: la falla llega al "Alcance" del informe y A, B, el control, la trampa y la contradicción se mantienen, 0,102 USD; cierre en la #87 | ✅ Terminada |
-| 5.6 | Evaluación contra las causas plantadas | ⏳ Pendiente |
+| 5.6 | Evaluación contra las causas plantadas: corrector en código por procedencia (`evals/investigacion.py`, 8 criterios + bonus), línea base de un solo agente (`unico`), modelo por subagente (`--modelo-datos`), lote con tope de 3 USD y reporte. Primera calificación de las corridas guardadas: 7, 7 y 8 de 8 (la de la 5.4, sin `resultados.json`, no se califica) (bitácora #88) | ✅ Terminada |
 | 5.7 | Cierre de la fase | ⏳ Pendiente |
 
 ## Decisiones tomadas
@@ -780,6 +798,33 @@ usuario la inicie.
   log); `opciones()` la pasa al servidor explícitamente. El error es `{"tipo": "no_disponible", "reintentable": false}`.
 - Números (5.4): el código **no** garantiza las etiquetas (un número de "todos los motivos" presentado como de un motivo
   pasa si el par está en la fuente; va a la 5.6), los porcentajes sueltos del informe, los números en `no_cubierto` ni las generalizaciones sin base (una conclusión sacada de una muestra de tickets leídos); el significado va a la 5.6.
+- Evaluación (5.6, bitácora #88, decisión del usuario): se califica **solo la síntesis** (lo que la investigación
+  concluye), **por procedencia** y en código, sin modelo-juez: cada número medido de una causa se busca en las filas
+  del resultado de sus fuentes, y la consulta (`fuente`, leída con `ast`) dice su segmento (filtros + la dimensión del
+  grupo), su motivo y su período. Las frases del texto no cuentan.
+- Evaluación (5.6): cada causa es **A** (algún segmento del proveedor o los productos de A), **B** (la transportadora
+  **y** la región de B), **general** (sin segmento: la tienda o un mes; es la trampa) o **falsa** (otro segmento). Ocho
+  criterios (`cumple` / `no_cumple` / `no_aplica`, con los `fuente_id`): A identificada (defectuoso, alto, desde la
+  ventana), inicio de A, control de A (el otro proveedor, o la categoría sin A, bajo después del inicio), B identificada
+  ("llegó tarde" medido dentro de transportadora × región), inicio de B, trampa, contradicción (el informe del lote y una
+  tasa alta de A en la misma contradicción, **y** A como causa) y sin causas falsas; y un **bonus** que no suma (el resto
+  sin A ni B en diciembre, con la tasa del JSON ± 0,005). Un criterio no aplica si su herramienta estaba caída a
+  propósito, o si no hay causa A (o B) para el inicio y el control.
+- Evaluación (5.6, decisión del usuario): el **inicio** cumple si un par (segmento bajo, segmento alto), con el bajo
+  terminando antes de que empiece el alto, lo acota **dentro de la ventana** (A: 25 de octubre a 7 de noviembre; B: 8 a
+  22 de octubre). Se busca entre todos los pares: un segmento que cruza el inicio sale alto y no dice cuándo empezó (lo
+  vio la primera calificación). Con solo meses, B no cumple. Umbrales "bajo" y "alto" por medida en `TOLERANCIAS`; una
+  prueba exige que queden entre el antes y el después del JSON.
+- Evaluación (5.6): `unico` (Haiku, las 5 herramientas, 50 turnos) recibe en un encargo lo de datos, tickets y síntesis
+  y devuelve el formato de la síntesis. Tiene **el mismo trato que un paso del coordinador** (decisión del usuario): se
+  corre con `_Coordinador._paso` (validación, verificación de números, un reintento, fallas). No es de
+  `INVESTIGADORES` (la revisión no le pide verificaciones) ni lo comprueba el coordinador.
+- Evaluación (5.6): `Subagente.modelo` (opcional) y `opciones(modelo=)`; el coordinador pasa `modelo` solo a los pasos
+  del subagente que cambia. `resumen.json` guarda `tipo`, `modelos` (de los subagentes que corrieron) y `duracion_s`; la
+  configuración de una corrida sale de ahí (las viejas, sin `modelos`, son `coordinador`).
+- Evaluación (5.6): el lote corre **en serie**, con `TOPE_LOTE_USD = 3`: antes de cada corrida, si lo gastado más el
+  costo estimado pasa el tope, se detiene; cada corrida recibe como tope lo que queda (nunca más de 1 USD). El reporte
+  trae la nota fija: con N pequeño, una diferencia de una corrida no es concluyente.
 
 ## Pendientes para fases futuras
 

@@ -23,6 +23,7 @@ from mcp_investigacion.consultas import NOMBRES, VARIABLE_FALLAR
 
 SERVIDOR = "andina_investigacion"
 MODELO = "claude-haiku-5-5"  # Fase 5 (#68): todo empieza con Haiku; Sonnet después, como experimento medido
+MODELO_SONNET = "claude-sonnet-5-5"  # 5.6 (#88): el experimento medido (--modelo-datos en el coordinador)
 PREFIJO = f"mcp__{SERVIDOR}__"
 HERRAMIENTAS_SERVIDOR: tuple[str, ...] = tuple(PREFIJO + n for n in NOMBRES)
 
@@ -30,6 +31,8 @@ HERRAMIENTAS_SERVIDOR: tuple[str, ...] = tuple(PREFIJO + n for n in NOMBRES)
 CARPETA_TRABAJO = Path(tempfile.gettempdir()) / "andina-investigacion"
 TOPE_COSTO_USD = 0.50  # max_budget_usd por corrida de probar: si se pasa, el SDK la corta
 INVESTIGADORES = ("datos", "tickets")  # Los que tienen herramientas; a ellos se piden las verificaciones (5.3)
+UNICO = "unico"  # 5.6 (#88): línea base de un solo agente, fuera del coordinador
+DEL_COORDINADOR = ("datos", "tickets", "sintesis", "revision", "redaccion")
 
 
 def _mcp(*nombres: str) -> tuple[str, ...]:
@@ -46,6 +49,10 @@ _CONTEXTO = (
 _SOLO_JSON = (
     "Tu respuesta final es SOLO el JSON del formato de salida del encargo: sin texto antes ni después. Usa exactamente "
     "las claves del formato, sin agregar otras."
+)
+_REGLA_CONTRADICCIONES = (
+    "- Señala las contradicciones: cuando una fuente dice lo contrario de otra, nombra las dos y di cuál "
+    "tiene más respaldo y por qué.\n"
 )
 _REGLAS_INVESTIGADOR = (
     "Reglas:\n"
@@ -76,6 +83,7 @@ class Subagente:
     prompt: str
     herramientas: tuple[str, ...]  # Nombres MCP completos; vacío = ninguna
     max_turnos: int
+    modelo: str | None = None  # 5.6: None = MODELO (Haiku)
 
 
 SUBAGENTES: dict[str, Subagente] = {
@@ -138,8 +146,7 @@ SUBAGENTES: dict[str, Subagente] = {
                 "llegan.\n"
                 "- Copia cada número medido tal como viene en los hallazgos, con su conteo y su base: no sumes ni "
                 "recalcules (el código lo comprueba contra los resultados de las fuentes).\n"
-                "- Señala las contradicciones: cuando una fuente dice lo contrario de otra, nombra las dos y di cuál "
-                "tiene más respaldo y por qué.\n"
+                f"{_REGLA_CONTRADICCIONES}"
                 "- En `no_cubierto` junta lo que los investigadores no cubrieron y lo que la pregunta pide y nadie "
                 "investigó; si mencionas un número, cita en `fuentes` el `fuente_id` con que llegó.\n"
                 # 5.3 (#81): la segunda vuelta verifica algo de la primera
@@ -209,6 +216,33 @@ SUBAGENTES: dict[str, Subagente] = {
             herramientas=(),
             max_turnos=3,
         ),
+        # 5.6 (#88): línea base de un solo agente. Investiga con todas las herramientas y devuelve el formato de la
+        # síntesis, para que el corrector lo califique igual. Mismas reglas que los investigadores y la síntesis.
+        Subagente(
+            nombre=UNICO,
+            descripcion=(
+                "Investiga solo, con todas las herramientas de investigación, y devuelve causas, contradicciones y lo "
+                "no cubierto en JSON (línea base, sin coordinador)."
+            ),
+            prompt=(
+                "Eres un analista de una tienda que investiga solo la pregunta del encargo, de principio a fin, con "
+                "tus herramientas: tasas de devolución, entregas tarde, informes de calidad de los proveedores y los "
+                "tickets que escribieron los clientes (los cuentas con contar_tickets y los lees con "
+                "buscar_tickets). Al final juntas lo que encontraste en causas.\n\n"
+                f"{_CONTEXTO}\n\n{_REGLAS_INVESTIGADOR}\n"
+                "- Un informe de calidad es lo que declara un proveedor: si contradice lo que muestran las tasas, "
+                "repórtalo como contradicción, con las dos fuentes.\n"
+                "- Los conteos de tickets salen de contar_tickets, no de contar lo que leíste; lo que cuentes leyendo "
+                "los textos de buscar_tickets va con origen `declarado`. Lo leído es una muestra: no lo generalices "
+                "sin decirlo.\n"
+                "- Una causa se sostiene con números medidos y las fuentes de tus consultas.\n"
+                f"{_REGLA_CONTRADICCIONES}\n"
+                f"{_SOLO_JSON}"
+            ),
+            herramientas=_mcp("tasa_devoluciones", "entregas_tarde", "informes_calidad", "contar_tickets",
+                              "buscar_tickets"),
+            max_turnos=50,  # datos (30) + tickets (15) + el cierre
+        ),
     )
 }
 
@@ -235,7 +269,7 @@ def definicion(nombre: str) -> AgentDefinition:
         prompt=s.prompt,
         tools=list(s.herramientas),  # Exactamente estas: ninguna integrada (vacío en síntesis y redacción)
         disallowedTools=prohibidas(nombre),  # Defensa en profundidad: hereda los MCP del padre
-        model=MODELO,
+        model=s.modelo or MODELO,
         maxTurns=s.max_turnos,
     )
 
@@ -254,15 +288,16 @@ def _servidor_investigacion() -> dict:
 
 
 def opciones(nombre: str, api_key: str | None = None, *, tope_usd: float = TOPE_COSTO_USD,
-             reanudar: str | None = None) -> ClaudeAgentOptions:
+             reanudar: str | None = None, modelo: str | None = None) -> ClaudeAgentOptions:
     """Opciones para correr el subagente SOLO, como agente principal, desde su misma definición (probar y el
     coordinador). `tope_usd`: max_budget_usd de la corrida; `reanudar`: session_id para seguir la misma conversación
-    (el reintento de una salida inválida, 5.3)."""
+    (el reintento de una salida inválida, 5.3); `modelo` (5.6): otro modelo para esta corrida (el experimento con
+    Sonnet), sin cambiar la definición."""
     s, d = _subagente(nombre), definicion(nombre)
     CARPETA_TRABAJO.mkdir(exist_ok=True)
     return ClaudeAgentOptions(
         system_prompt={"type": "custom", "prompt": d.prompt},
-        model=d.model,
+        model=modelo or d.model,
         max_turns=d.maxTurns,
         max_budget_usd=tope_usd,
         resume=reanudar,

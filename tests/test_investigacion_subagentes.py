@@ -30,6 +30,7 @@ ESPERADAS = {
     "sintesis": set(),
     "revision": set(),  # 5.3 (#81)
     "redaccion": set(),
+    "unico": set(sub.HERRAMIENTAS_SERVIDOR),  # 5.6 (#88): todas
 }
 INTEGRADAS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Task", "Skill",
               "ListMcpResourcesTool", "ReadMcpResourceTool")
@@ -42,7 +43,7 @@ def _llave(monkeypatch):
 
 # ---- Definiciones: exactamente sus herramientas ----
 
-def test_son_los_cinco_subagentes():
+def test_son_los_seis_subagentes():
     assert set(sub.SUBAGENTES) == set(ESPERADAS) == set(sub.definiciones())
 
 
@@ -167,7 +168,7 @@ def test_el_encargo_incluye_todos_los_campos(nombre):
     assert (enc.SECCION_HALLAZGOS in texto) == (nombre in enc.RECEPTORES)
     if nombre in ("datos", "tickets"):
         assert '"no_cubierto"' in texto and '"fuentes"' in texto and '"conteo"' in texto
-    elif nombre == "sintesis":
+    elif nombre in ("sintesis", "unico"):  # 5.6: el único devuelve lo mismo que la síntesis
         assert '"causas"' in texto and '"contradicciones"' in texto and '"no_cubierto"' in texto
     elif nombre == "revision":
         assert '"verificaciones"' in texto and '"subagente"' in texto and '"encargo"' in texto

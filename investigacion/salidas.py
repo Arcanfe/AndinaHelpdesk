@@ -534,13 +534,15 @@ def validar(subagente: str, texto: str, *, fuentes_vistas: set[str] | None = Non
     try:
         if subagente == "sintesis":
             validar_sintesis(datos, fuentes_de(hallazgos_recibidos or {}))
+        elif subagente == "unico":  # 5.6 (#88): formato de la síntesis; sus fuentes son las de sus consultas
+            validar_sintesis(datos, set(fuentes_vistas or ()))
         else:
             validar_investigador(subagente, datos, fuentes_vistas)
     except ErrorSalidaSubagente as e:
         fallas = list(e.fallas)
     if resultados is not None:
-        fallas += (verificar_numeros_sintesis(datos, hallazgos_recibidos or {}, resultados) if subagente == "sintesis"
-                   else verificar_numeros_investigador(datos, resultados))
+        fallas += (verificar_numeros_sintesis(datos, hallazgos_recibidos or {}, resultados)
+                   if subagente in ("sintesis", "unico") else verificar_numeros_investigador(datos, resultados))
     if errores_herramienta and subagente != "sintesis":
         fallas += verificar_errores_reportados(datos, errores_herramienta)
     _lanzar_si_hay(subagente, fallas)

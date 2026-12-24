@@ -24,6 +24,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -39,7 +40,8 @@ from .fallas import FINES_INCOMPLETOS, PERMANENTE, FallaCorrida, clasificar
 from .probar import REGISTROS, Corrida
 from .salidas import (ERRORES_DE_COBERTURA, NOMBRE_TIPO, TIPOS_FALLA, ErrorSalidaSubagente, extraer_json,
                       tipo_de_falla, validar)
-from .subagentes import INVESTIGADORES, SUBAGENTES, TOPE_COSTO_USD, comprobar_herramientas, opciones
+from .subagentes import (DEL_COORDINADOR, INVESTIGADORES, MODELO, MODELO_SONNET, SUBAGENTES, TOPE_COSTO_USD,
+                         comprobar_herramientas, opciones)
 
 TOPE_INVESTIGACION_USD = 1.0  # Toda la investigación; cada corrida además tiene su max_budget_usd
 MAX_VUELTAS = 2  # Primera vuelta + una segunda con las verificaciones de la revisión
@@ -124,6 +126,9 @@ class Investigacion:
     verificaciones: list[dict] = field(default_factory=list)  # Las que pidió la revisión, con su motivo
     cobertura: list[str] = field(default_factory=list)
     informe: str | None = None
+    modelos: dict[str, str] = field(default_factory=dict)  # 5.6: subagente → modelo, solo los que cambian
+    tipo: str = "coordinador"  # 5.6: "coordinador" o "unico" (la línea base de un solo agente)
+    duracion_s: float | None = None  # 5.6: para el tiempo del reporte de la evaluación
 
     @property
     def costo_total(self) -> float:
@@ -144,7 +149,11 @@ class Investigacion:
         return {"pregunta": self.pregunta, "periodo": list(self.periodo), "hoy": self.hoy, "tope_usd": self.tope_usd,
                 "max_vueltas": MAX_VUELTAS, "costo_total_usd": round(self.costo_total, 6),
                 "pasos": [p.resumen() for p in self.pasos], "verificaciones": self.verificaciones,
-                "cobertura": self.cobertura, "informe": self.informe is not None}
+                "cobertura": self.cobertura, "informe": self.informe is not None,
+                "tipo": self.tipo, "duracion_s": self.duracion_s,
+                # 5.6: el modelo de cada subagente que corrió (el corrector separa las configuraciones con esto)
+                "modelos": {n: self.modelos.get(n) or SUBAGENTES[n].modelo or MODELO
+                            for n in sorted({p.subagente for p in self.pasos})}}
 
 
 class _Coordinador:
@@ -245,7 +254,9 @@ class _Coordinador:
         corta; una permanente (o la transitoria que se repite) se lanza como FallaCorrida."""
         for intento_api in (1, 2):
             try:
-                return await self.correr(paso.subagente, texto, tope_usd=tope_corrida, reanudar=reanudar)
+                # 5.6: `modelo` solo si la investigación lo cambia para ese subagente (los falsos no lo reciben)
+                extra = {"modelo": m} if (m := self.inv.modelos.get(paso.subagente)) else {}
+                return await self.correr(paso.subagente, texto, tope_usd=tope_corrida, reanudar=reanudar, **extra)
             except Exception as e:  # CancelledError no es Exception: cancelar sigue cancelando
                 falla = clasificar(e)
                 paso.fallas_api.append({**falla.a_dict(), "intento_api": intento_api})
@@ -388,25 +399,34 @@ class _Coordinador:
 
 async def investigar(pregunta: str, periodo: tuple[str, str], *, correr: Correr = probar.correr,
                      hoy: str | None = None, tope_usd: float = TOPE_INVESTIGACION_USD,
-                     carpeta: Path | None = None, espera: float = ESPERA_TRANSITORIA_S) -> Investigacion:
+                     carpeta: Path | None = None, espera: float = ESPERA_TRANSITORIA_S,
+                     modelos: dict[str, str] | None = None) -> Investigacion:
     """Corre la investigación completa y la registra. `correr` se inyecta (las pruebas usan subagentes falsos);
-    `espera`, los segundos antes de reintentar una falla transitoria (las pruebas usan 0)."""
+    `espera`, los segundos antes de reintentar una falla transitoria (las pruebas usan 0); `modelos` (5.6),
+    subagente → modelo para los que no usan el de su definición (el experimento con Sonnet en datos)."""
     carpeta = carpeta or REGISTROS / f"{datetime.now():%Y-%m-%d_%H%M%S}-coordinador"
     carpeta.mkdir(parents=True, exist_ok=True)
     inv = Investigacion(pregunta=pregunta, periodo=periodo, hoy=hoy or fecha_de_corte(), tope_usd=tope_usd,
-                        carpeta=carpeta)
+                        carpeta=carpeta, modelos=dict(modelos or {}))
+    inicio = time.monotonic()
     try:
         await _Coordinador(inv, correr, espera).investigar()
     finally:  # Aunque algo falle a mitad, queda lo que se hizo y lo que costó
-        if inv.informe:
-            (carpeta / "informe.md").write_text(inv.informe, encoding="utf-8")
-        (carpeta / "resumen.json").write_text(json.dumps(inv.resumen(), ensure_ascii=False, indent=2),
-                                              encoding="utf-8")
-        # 5.4: todos los resultados que vio la investigación, para revisar cada número a mano
-        todos = {i: r for p in inv.pasos for i, r in p.resultados_vistos.items()}
-        (carpeta / probar.ARCHIVO_RESULTADOS).write_text(json.dumps(dict(sorted(todos.items())), ensure_ascii=False,
-                                                                    indent=2), encoding="utf-8")
+        guardar_investigacion(inv, inicio)
     return inv
+
+
+def guardar_investigacion(inv: Investigacion, inicio: float) -> None:
+    """informe.md (si hay), resumen.json y resultados.json en la carpeta de la investigación (también la del único)."""
+    inv.duracion_s = round(time.monotonic() - inicio, 1)
+    carpeta = inv.carpeta
+    if inv.informe:
+        (carpeta / "informe.md").write_text(inv.informe, encoding="utf-8")
+    (carpeta / "resumen.json").write_text(json.dumps(inv.resumen(), ensure_ascii=False, indent=2), encoding="utf-8")
+    # 5.4: todos los resultados que vio la investigación, para revisar cada número a mano
+    todos = {i: r for p in inv.pasos for i, r in p.resultados_vistos.items()}
+    (carpeta / probar.ARCHIVO_RESULTADOS).write_text(json.dumps(dict(sorted(todos.items())), ensure_ascii=False,
+                                                                indent=2), encoding="utf-8")
 
 
 # ---- Comando ----
@@ -424,7 +444,7 @@ def _plan(pregunta: str, periodo: tuple[str, str], hoy: str) -> str:
 
 
 async def _comprobar_todos() -> list[str]:
-    nombres = list(SUBAGENTES)
+    nombres = list(DEL_COORDINADOR)  # 5.6: el único no es del coordinador
     vistos = await asyncio.gather(*(inspeccionar(opciones(n)) for n in nombres))
     return [f"{n}: " + "; ".join(p) for n, (h, s) in zip(nombres, vistos) if (p := comprobar_herramientas(n, h, s))]
 
@@ -434,9 +454,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pregunta", default=PREGUNTA_PRUEBA)
     parser.add_argument("--desde", default=PERIODO_PRUEBA[0])
     parser.add_argument("--hasta", default=PERIODO_PRUEBA[1])
+    parser.add_argument("--modelo-datos", default=MODELO,
+                        help=f"Modelo del subagente de datos (5.6). Por defecto {MODELO}; el experimento: "
+                             f"{MODELO_SONNET}.")
     parser.add_argument("--si", action="store_true", help="No pedir confirmación.")
     args = parser.parse_args(argv)
     periodo = (args.desde, args.hasta)
+    modelos = {"datos": args.modelo_datos} if args.modelo_datos != MODELO else {}
     try:
         hoy = fecha_de_corte()
     except ErrorArranqueInvestigacion as e:
@@ -448,12 +472,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print("Cada subagente ve exactamente sus herramientas.\n")
     print(_plan(args.pregunta, periodo, hoy))
+    if modelos:
+        print(f"Modelo de datos: {modelos['datos']} (los demás, {MODELO}).")
     if fallar := os.environ.get(VARIABLE_FALLAR):
         print(f"\n⚠️  Inyección de fallas activa ({VARIABLE_FALLAR}): {fallar} devolverá siempre no_disponible.")
     if not args.si and input("\nEsto llama a la API. ¿Investigar? (s/n) ").strip().lower() != "s":
         print("No se corrió.")
         return 0
-    inv = asyncio.run(investigar(args.pregunta, periodo, hoy=hoy))
+    inv = asyncio.run(investigar(args.pregunta, periodo, hoy=hoy, modelos=modelos))
     print("\n" + (inv.informe or "(sin informe)"))
     reintentos, tipos = inv.reintentos_por_tipo()
     por_tipo = ", ".join(f"{NOMBRE_TIPO[t]}: {n}" for t, n in tipos.items() if n)

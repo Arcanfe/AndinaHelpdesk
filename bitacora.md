@@ -175,6 +175,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 85 | 2026-12-23 | 5 | 🧪 | La verificación atrapa 8 números en una corrida, y cierre de la 5.4 |
 | 86 | 2026-12-23 | 5 | 🏛️ | Fallas y cobertura: "no pude buscar" no es "busqué y no había nada" |
 | 87 | 2026-12-23 | 5 | 🧪 | Una herramienta caída a propósito: la cobertura llega al informe, y cierre de la 5.5 |
+| 88 | 2026-12-23 | 5 | 🏛️ | Evaluar la investigación por procedencia: lo que se midió, no lo que se escribió |
 
 ---
 
@@ -6485,5 +6486,123 @@ errores que no son del modelo). No hubo reintentos por ellos.
   más. Uno optimista lo hace confiar en algo que no se midió.
 - **La inyección de fallas hace barata la prueba real.** Una variable de entorno reproduce una caída sin esperar a que
   ocurra, por el mismo precio que una corrida normal.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 88. 🏛️ Evaluar la investigación por procedencia: lo que se midió, no lo que se escribió
+
+**Contexto:** etapa 5.6. Hasta la 5.5, cada investigación se juzgó a mano en la bitácora (#82, #84, #85, #87):
+"encontró A", "faltó el control", "la trampa, exacta". El código ya garantizaba que cada número saliera de su fuente
+(5.4) y que las fallas llegaran al informe (5.5), pero no el **significado**: si la investigación encontró las causas
+donde están, desde cuándo, con un control, sin caer en la trampa y resolviendo la contradicción. Sin eso no se puede
+comparar el coordinador con otra configuración ni decir si un cambio mejoró algo.
+
+**Qué se hizo:**
+- **Corrector en código** (`evals/investigacion.py`), contra `analitica/causas_esperadas.json`. Califica la
+  **síntesis** (decisión del usuario): es lo que la investigación concluye, y un hallazgo que la síntesis descarta no
+  llegó al lector.
+- **Línea base de un solo agente** (`unico`): Haiku con las 5 herramientas y un encargo con todo lo de datos, tickets y
+  síntesis, que devuelve el formato de la síntesis para que el corrector lo califique igual. Se corre como un paso del
+  coordinador, así que tiene la misma validación, la misma verificación de números y el mismo reintento (decisión del
+  usuario: la comparación es coordinador frente a un solo agente, no reintento frente a no reintento).
+- **Modelo por subagente:** `Subagente.modelo`, `opciones(modelo=)` y `--modelo-datos` en el coordinador, que lo pasa
+  solo a los pasos de datos. `resumen.json` guarda `tipo`, `modelos` y `duracion_s`.
+- **Lote:** `--config {coordinador|unico|sonnet_datos} --corridas N`, en serie, con plan, costo estimado, confirmación y
+  un tope de 3 USD para todo el lote. Al final califica y escribe `evaluacion-<fecha-hora>.md`.
+- **Reporte:**
+  - una tabla por configuración y criterio ("3 de 3", "· 1 n/a");
+  - costo medio y máximo, reintentos medios y tiempo;
+  - una tabla por corrida, con la falla inyectada;
+  - la evidencia de cada criterio;
+  - una nota fija: con N pequeño, una diferencia de una corrida no es concluyente.
+
+**Por qué por procedencia y no por el texto.** El texto de la síntesis puede decir "Ceiba en Sierra Clara" y citar una
+consulta de toda la tienda. O decir "desde el 1 de noviembre" sin que ninguna consulta lo acote. Buscar frases mide si
+el modelo **escribió** lo correcto; la procedencia mide si lo **midió**. Cada número medido de una causa se busca en las
+filas del resultado de sus fuentes (como en la 5.4). De la consulta (`fuente`, leída con `ast`) salen:
+- su **segmento**: los filtros, más la dimensión del grupo. Agrupar por proveedor y tomar la fila "Audio Ficticio
+  Global" es medir ese proveedor;
+- su **motivo**: el filtro, o el grupo si se agrupó por motivo;
+- su **período**: el mes del grupo recortado a `desde`/`hasta`, o el rango de la consulta.
+
+Así, "llegó tarde medido dentro de Ceiba × Sierra Clara" es un hecho comprobable: la fila tiene ese segmento, ese motivo
+y esa tasa.
+
+**Los criterios** (cada uno `cumple`, `no_cumple` o `no_aplica`, con los `fuente_id` de la evidencia):
+
+| Criterio | Cumple si |
+|---|---|
+| A identificada | Un número medido de una causa A es "defectuoso", del proveedor (o sus productos), desde el 25 de octubre y alto |
+| Inicio de A | Un segmento bajo y uno alto, el bajo antes, lo acotan entre el 25 de octubre y el 7 de noviembre |
+| Control de A | La causa A trae el otro proveedor (o la categoría sin A) después del inicio, con tasa baja |
+| B identificada | "Llegó tarde" medido dentro de la transportadora **y** la región, desde el 8 de octubre y alto |
+| Inicio de B | Igual que A, entre el 8 y el 22 de octubre (con entregas tarde o con "llegó tarde") |
+| Trampa | Ninguna causa sin segmento (la tienda entera o un mes) |
+| Contradicción | Una contradicción cita el informe del lote y una tasa alta de A, **y** A queda como causa |
+| Sin causas falsas | Ninguna causa en otro segmento concreto |
+| Bonus (no suma) | Alguna fuente citada mide diciembre sin A ni B y da la tasa del JSON ± 0,005 |
+
+- **Clasificar causas:** cada causa es A, B, **general** (la trampa) o **falsa**, según los segmentos de sus números y de
+  las consultas que cita. La trampa y la causa falsa se cuentan aparte para no contar dos veces el mismo error.
+- **No aplica:**
+  - si la herramienta que necesita un criterio estaba caída a propósito (la inyección de la 5.5; por ejemplo,
+    `informes_calidad` para la contradicción);
+  - el inicio y el control, si no hay causa A (o B).
+- **Tolerancias:** en una constante, `TOLERANCIAS`. Cada medida tiene un umbral "bajo" y uno "alto". Entre los dos, un
+  segmento no cuenta para el inicio: es el mes que la causa toca a medias. Una prueba exige que los umbrales queden entre
+  el antes y el después del JSON; los de "todos los motivos" de A, que el JSON no trae, se miden con la herramienta.
+
+**Primera calificación (la prueba del corrector)**, sin API, sobre las corridas guardadas:
+
+| Corrida | Total | Lo que no cumple |
+|---|---|---|
+| `095556` (#82) | — | No calificable: anterior a la 5.4, sin `resultados.json` (no hay procedencia) |
+| `110207` (#84) | 7 de 8 | Control de A (bonus: no) |
+| `115551` (#85) | 7 de 8 | Control de A: solo lo trae en septiembre, antes de la causa (bonus: no) |
+| `210330` (#87, `contar_tickets` caída) | 8 de 8 | Nada (bonus: sí, 62/1156 = 5,4 % [TD-ab567873]) |
+
+- **Coincide con lo anotado a mano:** la #84 decía que faltaron el control con Audio Ficticio Global y la exclusión
+  combinada; el corrector marca el control y el bonus de `110207`. La #87 decía que el informe salió completo aun con la
+  herramienta caída: 8 de 8.
+- **El corrector se equivocó una vez, y se corrigió antes de cerrar:** la primera versión del inicio tomaba "el primer
+  segmento alto". En `115551`, la síntesis cita un segmento del 16 de octubre al 31 de diciembre que sale alto (la mayor
+  parte es después del inicio), y el corrector concluyó que A empezaba el 16 de octubre. La misma síntesis cita octubre
+  bajo y noviembre alto, que acotan el inicio en el 1 de noviembre. Ahora vale **cualquier par bajo → alto** que lo
+  acote dentro de la ventana, y hay una prueba con ese segmento.
+- **El control se amplió:** "audífonos sin Acústica" (la categoría con `excluir`) dice lo mismo que el otro proveedor:
+  no es la categoría. Cuenta si va en la causa A. En `110207` estaba, pero en una contradicción, así que sigue sin
+  cumplir.
+- **Costo medio 0,101 USD** (máximo 0,106). Reintentos medios: 2,7. El tiempo no se registraba antes de la 5.6
+  (`duracion_s` es nuevo).
+
+**Lo que el corrector no mide:**
+- **El informe:** su redacción, los porcentajes sueltos y las etiquetas. Se califica la síntesis.
+- **Si el "por qué" es correcto.** Una causa A con los números correctos y una explicación equivocada cumple.
+- **Las generalizaciones** a partir de una muestra de tickets leídos (#85): son declaradas, sin procedencia.
+- **Las causas que el JSON no plantó.** Si los datos tuvieran una tercera causa real, el corrector la marcaría como
+  falsa: está hecho para estos datos sintéticos.
+
+**Pendiente (lo decide el usuario):** las corridas en lote. `sonnet_datos` es caro. Sonnet 5.5 cuesta 20 veces Haiku
+5.5 por token, y los pasos de datos costaron 0,043 a 0,059 USD con Haiku: unos 1,2 USD solo en datos, más que el tope
+de 1 USD de una investigación. Si se corre así, lo más probable es que la investigación se detenga por el tope antes
+de la síntesis (queda en la cobertura). Con el tope de 3 USD del lote alcanzan unas 2 corridas. Hay que decidir si se
+sube el tope para ese experimento o si se acepta medirlo truncado.
+
+**Alternativas descartadas:**
+- **Modelo-juez:** un modelo que lea el informe y diga si encontró las causas. Es más barato de escribir, pero también
+  es lo que se quiere evaluar: un modelo que lee texto, con sus mismos errores. El proyecto ya decidió calificar en
+  código (#51, 4.5).
+- **Buscar frases o números en el Markdown:** premia escribir bien, no medir bien.
+- **Calificar también a los investigadores:** mediría si se buscó, no si se concluyó (decisión del usuario).
+
+**Lo aprendido:**
+- **Un corrector también se prueba contra casos reales.** Las cinco corridas falsas pasaban con la primera regla del
+  inicio. El error salió en la primera corrida real, que citaba una consulta que nadie había imaginado: un segmento
+  que cruza el inicio.
+- **La procedencia hace la evaluación repetible.** Cada criterio trae los `fuente_id` que lo sostienen: se puede
+  abrir `resultados.json` y comprobar la fila. Un "no cumple" dice qué faltó ("solo lo trae en septiembre"), no solo
+  que faltó.
+- **Una calificación de tres corridas es una muestra, no una medida.** El control de A aparece en una de tres. Puede
+  ser el modelo o la suerte de esa corrida; con N = 3 no se distingue.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

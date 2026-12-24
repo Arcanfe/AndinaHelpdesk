@@ -125,12 +125,12 @@ def recoger(mensajes: Iterable[Any]) -> Corrida:
 
 
 async def correr(nombre: str, encargo: str, *, tope_usd: float = TOPE_COSTO_USD,
-                 reanudar: str | None = None) -> Corrida:
+                 reanudar: str | None = None, modelo: str | None = None) -> Corrida:
     """Corre el subagente con `encargo` como mensaje. `reanudar`: session_id de una corrida anterior, para seguir la
-    misma conversación (el reintento del coordinador, 5.3)."""
+    misma conversación (el reintento del coordinador, 5.3). `modelo` (5.6): otro modelo para esta corrida."""
     corrida = Corrida()
     try:
-        async with ClaudeSDKClient(options=opciones(nombre, tope_usd=tope_usd, reanudar=reanudar)) as cliente:
+        async with ClaudeSDKClient(options=opciones(nombre, tope_usd=tope_usd, reanudar=reanudar, modelo=modelo)) as cliente:
             await cliente.query(encargo)
             async for mensaje in cliente.receive_response():
                 procesar(mensaje, corrida)

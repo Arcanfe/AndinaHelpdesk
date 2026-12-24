@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .salidas import fuentes_de, fuentes_de_sintesis
-from .subagentes import INVESTIGADORES, SUBAGENTES
+from .subagentes import INVESTIGADORES, SUBAGENTES, UNICO
 
 RECEPTORES = ("sintesis", "revision", "redaccion")  # Reciben hallazgos en vez de investigar
 
@@ -66,6 +66,8 @@ _INSTRUCCION_FORMATO = {
     "datos": "Responde SOLO con un JSON con esta forma (los valores son un ejemplo):",
     "tickets": "Responde SOLO con un JSON con esta forma (los valores son un ejemplo):",
     "sintesis": "Responde SOLO con un JSON con esta forma (los valores son un ejemplo):",
+    UNICO: ("Responde SOLO con un JSON con esta forma (los valores son un ejemplo). Las `fuentes` son los `fuente_id` "
+            "de tus consultas, copiados tal como llegan:"),
     "revision": ("Responde SOLO con un JSON con esta forma (los valores son un ejemplo). `verificaciones` lleva de "
                  "cero a dos elementos; vacía si nada merece otra medición:"),
     "redaccion": (
@@ -75,8 +77,8 @@ _INSTRUCCION_FORMATO = {
     ),
 }
 _FORMATO = {"datos": FORMATO_INVESTIGADOR, "tickets": FORMATO_INVESTIGADOR, "sintesis": FORMATO_SINTESIS,
-            "revision": FORMATO_REVISION}
-_CON_ORIGEN = ("datos", "tickets", "sintesis")  # Los formatos con números (la regla de origen)
+            UNICO: FORMATO_SINTESIS, "revision": FORMATO_REVISION}  # 5.6: el único devuelve lo mismo que la síntesis
+_CON_ORIGEN = ("datos", "tickets", "sintesis", UNICO)  # Los formatos con números (la regla de origen)
 
 _REGLA_ORIGEN = (
     "Un número que declara un texto (un informe, un ticket) va con `origen: \"declarado\"` y, si el texto no da el "
@@ -157,6 +159,7 @@ PRACTICAS: dict[str, tuple[str, ...]] = {
         "contar_tickets (o del `total` de una búsqueda).",
     ),
 }
+PRACTICAS[UNICO] = PRACTICAS["datos"] + PRACTICAS["tickets"]  # 5.6: el único hace el trabajo de los dos
 
 
 @dataclass(frozen=True)
@@ -196,9 +199,9 @@ def _validar(e: Encargo) -> None:
         raise ValueError("El encargo necesita al menos un punto en qué fijarse.")
     if e.subagente in RECEPTORES and not e.hallazgos:
         raise ValueError(f"{e.subagente} trabaja con hallazgos: el encargo debe traerlos.")
-    if e.subagente in INVESTIGADORES and e.hallazgos:
+    if e.subagente in (*INVESTIGADORES, UNICO) and e.hallazgos:
         raise ValueError(f"{e.subagente} investiga por su cuenta: su encargo no lleva hallazgos de otros.")
-    if e.subagente in INVESTIGADORES and e.fuentes:
+    if e.subagente in (*INVESTIGADORES, UNICO) and e.fuentes:
         raise ValueError(f"{e.subagente} cita los fuente_id que le devuelven sus herramientas: no recibe fuentes.")
     if e.enfoque is not None and e.enfoque not in ENFOQUES.get(e.subagente, {}):
         validos = ", ".join(ENFOQUES.get(e.subagente, {})) or "ninguno"
@@ -243,6 +246,8 @@ def armar_encargo(e: Encargo) -> str:
     ]
     if e.enfoque:
         partes.append(f"{SECCION_ENFOQUE}\n{ENFOQUES[e.subagente][e.enfoque]}")
+    if e.subagente == UNICO:  # 5.6: los dos enfoques de la primera vuelta del coordinador, en el mismo encargo
+        partes.append(f"{SECCION_ENFOQUE}\n" + "\n".join(f"- {t}" for t in ENFOQUES["datos"].values()))
     if e.verificacion:
         partes.append(f"{SECCION_VERIFICACION}\nEsta es una segunda medición que pidió la revisión de los hallazgos. "
                       f"Concéntrate en esto:\n\n{e.verificacion.strip()}")
@@ -297,6 +302,9 @@ EN_QUE_FIJARSE_PRUEBA: dict[str, tuple[str, ...]] = {
         "Que cada número lleve su conteo y su fuente.",
     ),
 }
+# 5.6 (#88): el único recibe lo de datos y tickets y lo que se le pide a la síntesis
+EN_QUE_FIJARSE_PRUEBA[UNICO] = (EN_QUE_FIJARSE_PRUEBA["datos"] + EN_QUE_FIJARSE_PRUEBA["tickets"]
+                                + EN_QUE_FIJARSE_PRUEBA["sintesis"])
 
 
 def encargo_de_prueba(subagente: str, hallazgos: dict | None = None, fuentes: dict | None = None, *,
