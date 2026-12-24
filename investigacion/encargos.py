@@ -90,6 +90,8 @@ SECCION_FUENTES = "## Fuentes citadas"  # fuente_id → consulta completa, para 
 SECCION_PRACTICAS = "## Cómo investigar"
 SECCION_ENFOQUE = "## Enfoque"
 SECCION_VERIFICACION = "## Verificación pedida"
+SECCION_COBERTURA = "## Cobertura de la investigación"  # 5.5 (#86): lo que no se pudo hacer, para síntesis y redacción
+CON_COBERTURA = ("sintesis", "redaccion")
 
 # Encargos enfocados de datos para la primera vuelta del coordinador (5.3, #81): uno pregunta qué grupo explica la
 # subida y el otro mira las entregas. Generales, sin nombrar proveedores, transportadoras, regiones ni meses.
@@ -170,6 +172,7 @@ class Encargo:
     fuentes: dict | None = field(default=None)  # fuente_id → consulta completa de lo citado (receptores)
     enfoque: str | None = field(default=None)  # 5.3: "que_cambio" o "entregas" (solo datos)
     verificacion: str | None = field(default=None)  # 5.3: lo que pide la revisión (solo investigadores, vuelta dos)
+    cobertura: tuple[str, ...] | None = field(default=None)  # 5.5: limitaciones del coordinador (síntesis y redacción)
 
 
 def _validar(e: Encargo) -> None:
@@ -203,6 +206,8 @@ def _validar(e: Encargo) -> None:
     if e.verificacion is not None and (e.subagente not in INVESTIGADORES or not e.verificacion.strip()):
         raise ValueError(f"La verificación es para un investigador ({', '.join(INVESTIGADORES)}) y no puede ir "
                          f"vacía; llegó para {e.subagente}.")
+    if e.cobertura and e.subagente not in CON_COBERTURA:
+        raise ValueError(f"La cobertura es para {' y '.join(CON_COBERTURA)}; llegó para {e.subagente}.")
 
 
 def citadas(subagente: str, hallazgos: dict | None) -> set[str]:
@@ -253,6 +258,10 @@ def armar_encargo(e: Encargo) -> str:
         partes.append(f"{SECCION_HALLAZGOS}\n```json\n{json.dumps(e.hallazgos, ensure_ascii=False, indent=2)}\n```")
     if fuentes := fuentes_citadas(e):
         partes.append(f"{SECCION_FUENTES}\n" + "\n".join(f"- {i}: `{f}`" for i, f in sorted(fuentes.items())))
+    if e.cobertura:
+        partes.append(f"{SECCION_COBERTURA}\nLo que no se pudo hacer en esta investigación (pasos que fallaron o "
+                      "quedaron incompletos, herramientas que no respondieron, topes). Donde no se pudo buscar, no hay "
+                      "evidencia de que algo no exista:\n" + "\n".join(f"- {c.strip()}" for c in e.cobertura))
     return "\n\n".join(partes) + "\n"
 
 

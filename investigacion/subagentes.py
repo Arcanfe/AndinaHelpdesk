@@ -10,6 +10,7 @@ definiciones también prohíben (`disallowedTools`) lo que no les toca.
 No llama a la API: lo prueban `tests/test_investigacion_subagentes.py`.
 """
 
+import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ from claude_agent_sdk import AgentDefinition, ClaudeAgentOptions
 
 import config
 from agente.configuracion import servidor_mcp
-from mcp_investigacion.consultas import NOMBRES
+from mcp_investigacion.consultas import NOMBRES, VARIABLE_FALLAR
 
 SERVIDOR = "andina_investigacion"
 MODELO = "claude-haiku-5-5"  # Fase 5 (#68): todo empieza con Haiku; Sonnet después, como experimento medido
@@ -60,6 +61,9 @@ _REGLAS_INVESTIGADOR = (
     "las escribas de memoria.\n"
     "- Compara antes de afirmar: un cambio es un cambio frente a otro período o a otro grupo.\n"
     "- Mira `cobertura`: hasta qué fecha llegan los datos.\n"
+    # 5.5 (#86): un error de herramienta es "no pude buscar", no "no hay datos"
+    "- Si una herramienta devuelve un error y no pudiste obtener lo que buscabas, dilo en `no_cubierto` con el nombre de "
+    "la herramienta: un error no es lo mismo que un resultado vacío, y no permite concluir que no hay datos.\n"
     "- Lo que el encargo pide y no pudiste comprobar va en `no_cubierto`, con el motivo. Es mejor decirlo que adivinar. "
     "Si ahí mencionas un número medido, cita su `fuente_id` en `fuentes`, como en un hallazgo."
 )
@@ -140,7 +144,10 @@ SUBAGENTES: dict[str, Subagente] = {
                 "investigó; si mencionas un número, cita en `fuentes` el `fuente_id` con que llegó.\n"
                 # 5.3 (#81): la segunda vuelta verifica algo de la primera
                 "- Los hallazgos con `vuelta` dos son verificaciones pedidas sobre los de la primera vuelta: si "
-                "contradicen un hallazgo de la primera, señálalo como contradicción, con las fuentes de los dos.\n\n"
+                "contradicen un hallazgo de la primera, señálalo como contradicción, con las fuentes de los dos.\n"
+                # 5.5 (#86)
+                "- Si el encargo trae la cobertura de la investigación, lo que dice que no se pudo hacer va a "
+                "`no_cubierto`: donde no se pudo buscar, no concluyas que algo no existe.\n\n"
                 f"{_SOLO_JSON}"
             ),
             herramientas=(),
@@ -192,6 +199,10 @@ SUBAGENTES: dict[str, Subagente] = {
                 # 5.4 (#83): el código busca cada "X de Y" en los resultados de los ids de su oración o viñeta
                 "- Cada número escrito como «X de Y» o «X sobre Y» lleva, en la misma oración o viñeta, entre "
                 "corchetes, el `fuente_id` que trae ese par, y se copia tal como llega.\n"
+                # 5.5 (#86): la validación exige la sección si el encargo trae cobertura
+                "- Si el encargo trae la cobertura de la investigación, incluye una sección «## Alcance de esta "
+                "investigación» que diga qué no se pudo hacer y qué significa para las conclusiones. Distingue lo que "
+                "no se pudo buscar de lo que se buscó y no se encontró.\n"
                 "- No agregues números, causas ni conclusiones que no estén en lo que recibes.\n"
                 "- Tu respuesta final es SOLO el informe en Markdown."
             ),
@@ -233,6 +244,15 @@ def definiciones() -> dict[str, AgentDefinition]:
     return {nombre: definicion(nombre) for nombre in SUBAGENTES}
 
 
+def _servidor_investigacion() -> dict:
+    """andina_investigacion, con la variable de inyección de fallas si está definida (5.5, #86): explícita, sin
+    depender de que el CLI pase su entorno al servidor."""
+    servidor = servidor_mcp(SERVIDOR)
+    if valor := os.environ.get(VARIABLE_FALLAR):
+        servidor["env"] = {**servidor["env"], VARIABLE_FALLAR: valor}
+    return servidor
+
+
 def opciones(nombre: str, api_key: str | None = None, *, tope_usd: float = TOPE_COSTO_USD,
              reanudar: str | None = None) -> ClaudeAgentOptions:
     """Opciones para correr el subagente SOLO, como agente principal, desde su misma definición (probar y el
@@ -247,7 +267,7 @@ def opciones(nombre: str, api_key: str | None = None, *, tope_usd: float = TOPE_
         max_budget_usd=tope_usd,
         resume=reanudar,
         # Solo andina_investigacion, y solo si usa herramientas; ignora .mcp.json, los MCP del usuario y conectores.
-        mcp_servers={SERVIDOR: servidor_mcp(SERVIDOR)} if s.herramientas else {},
+        mcp_servers={SERVIDOR: _servidor_investigacion()} if s.herramientas else {},
         strict_mcp_config=True,
         tools=[],  # Ninguna integrada: ni Bash, ni Read, ni Agent
         allowed_tools=list(d.tools),  # Se aprueban solas (solo leen); allowed_tools no restringe: lo hacen tools y

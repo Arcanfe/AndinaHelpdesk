@@ -173,6 +173,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 83 | 2026-12-23 | 5 | 🏛️ | Cada número sale de su fuente: verificación en código contra los resultados de las herramientas |
 | 84 | 2026-12-23 | 5 | 🧪 | Primera investigación con la verificación de números, y el historial de intentos que faltaba |
 | 85 | 2026-12-23 | 5 | 🧪 | La verificación atrapa 8 números en una corrida, y cierre de la 5.4 |
+| 86 | 2026-12-23 | 5 | 🏛️ | Fallas y cobertura: "no pude buscar" no es "busqué y no había nada" |
 
 ---
 
@@ -6318,5 +6319,97 @@ reintentos: es el precio de que los números estén respaldados.
   ese rango y usa su total" se cumplió en todos los casos.
 - **Una regla estricta rechaza aciertos, y está bien.** Los 4 rechazos de sumas correctas cuestan una consulta más cada
   uno. A cambio, cada número del informe se puede repetir con una consulta.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 86. 🏛️ Fallas y cobertura: "no pude buscar" no es "busqué y no había nada"
+
+**Contexto:** etapa 5.5. El coordinador de la 5.3 manejaba bien una salida inválida (un reintento en la misma
+conversación), pero no otras tres maneras de fallar:
+- **Una excepción de la API** (conexión, límite de tasa, servidor caído, llave inválida) salía de `asyncio.gather` y
+  tumbaba toda la investigación, también lo que ya había terminado.
+- **Un subagente que se quedaba sin turnos o sin presupuesto** se trataba igual que uno que respondió mal, y se
+  reintentaba.
+- **Una herramienta que devolvía error** dentro de un subagente solo sumaba en un contador. Nada impedía que el modelo
+  escribiera "no hay datos de entregas" cuando lo que pasó fue que no pudo consultarlas.
+
+Además, lo que el coordinador sabía que no se pudo hacer (su `cobertura`) quedaba en `resumen.json` y no llegaba al
+informe.
+
+**Qué se hizo:**
+- **Excepciones clasificadas** (`investigacion/fallas.py`, puro):
+  - **transitoria** (conexión, 429, 5xx, error de la API sin estado): **un** reintento tras una espera corta (5 s);
+  - **permanente** (autenticación, petición inválida, configuración y todo lo desconocido): sin reintento.
+
+  Si al final falla, el paso queda `estado: "fallo"` con `{clase, tipo, mensaje, intentado, intento}`, deja
+  `falla.json` y una línea en la cobertura, y **la investigación sigue** con los demás. `correr()` traduce lo que llega
+  del SDK: un `ResultMessage` con `is_error` y `api_error_status`, o un `ResultError`.
+- **`gather` con `return_exceptions=True`:** si un paso se rompe por un error del código, los que terminaron se
+  conservan, y el roto queda `fallo` de tipo `interno`.
+- **Fin por tope = `incompleto`**, no inválido, y **sin reintento**. Si la última salida es válida, se usa marcada
+  `parcial: true` (así la ve la síntesis); si no, se anota.
+- **Errores de herramienta por herramienta y tipo** en cada corrida. Si un investigador tuvo errores que dicen "no pude
+  buscar" (`no_disponible`, `transitorio`, `interno`), su `no_cubierto` debe nombrar cada herramienta. Si no, es una
+  falla con reintento: "la herramienta X falló N veces (…); dilo en no_cubierto, con su nombre, no concluyas que no hay
+  datos: no se pudo buscar".
+- **La cobertura llega al informe.** Síntesis y redacción reciben la sección "Cobertura de la investigación". Con
+  cobertura, el informe debe tener **"Alcance de esta investigación"**: la validación lo comprueba y, si falta,
+  reintenta.
+- **Inyección de fallas para una corrida real:** con `ANDINA_FALLAR_HERRAMIENTA=<herramienta>`, esa herramienta del
+  servidor de investigación devuelve siempre `{"tipo": "no_disponible", "reintentable": false}`. Solo se activa con la
+  variable, lo anuncia en el log y no arranca con un nombre que no existe. El coordinador y `probar` avisan en la
+  consola.
+- **Observabilidad:** el `historial` de la #84 sigue igual; `tipo_de_falla` suma el tipo `cobertura`; la consola
+  muestra el estado de cada paso que no quedó válido.
+- **Pruebas sin API:**
+  - una excepción transitoria que se recupera, y una que se repite y termina en fallo;
+  - una permanente: no se reintenta, la investigación sigue sin ese paso y lo dice hasta el informe;
+  - un paso incompleto con salida válida (parcial) y otro sin ella (no se reintenta);
+  - una herramienta con error no reportada (reintento con el mensaje) y reportada (pasa);
+  - la cobertura en el encargo de síntesis y de redacción, y la redacción sin alcance, que se reintenta;
+  - `gather` que no pierde los pasos que terminaron;
+  - la clasificación;
+  - `correr()` con un cliente falso;
+  - la inyección por stdio.
+
+**"Busqué y no había nada" frente a "no pude buscar":**
+- **Busqué y no había nada** es un **dato**. La herramienta respondió: una lista vacía, un conteo 0, ningún informe del
+  lote. Dice algo del mundo: en esos datos, eso no aparece. Se puede citar (tiene `fuente_id`) y repetir.
+- **No pude buscar** es un **hueco**. La herramienta devolvió un error, la corrida se cortó o se acabó el presupuesto.
+  No dice nada del mundo: lo que se iba a mirar sigue sin mirarse. No tiene fuente, porque no hubo resultado.
+- **Por qué un modelo los confunde:** para el modelo, los dos son "no obtuve lo que buscaba". Y la conclusión más
+  natural de "no obtuve" es "no hay". Un informe que dice "no hay retrasos en Sierra Clara" porque `entregas_tarde` no
+  respondió es peor que uno que no dice nada: afirma lo contrario de lo que podría ser verdad, con la apariencia de un
+  hallazgo.
+- **Cómo los separa el código:** no se le pide al modelo que distinga. El código ya sabe cuándo hubo un error (el
+  resultado tiene `is_error` y un `tipo`), cuenta cuántos y de qué herramienta, y **exige** que se digan en
+  `no_cubierto`. Un resultado vacío no activa nada: es un dato válido. El coordinador hace lo mismo un nivel más arriba:
+  un paso que falló o quedó incompleto va a la cobertura, la cobertura va al encargo de redacción, y el informe tiene
+  que mostrar su alcance.
+
+**Alternativas descartadas:**
+- **Reintentar también lo desconocido.** Un error que no se entiende puede repetirse igual y gastar. Se trata como
+  permanente: el paso queda en `fallo`, con el mensaje para entenderlo.
+- **Reintentar los incompletos.** Un tope de turnos o de presupuesto no se arregla repitiendo: pide más turnos o más
+  dinero, y eso es una decisión, no un reintento. Se usa lo que haya, marcado como parcial.
+- **Exigir en `no_cubierto` todos los errores, también los de validación** (decisión del usuario: no). Un filtro mal
+  escrito que el modelo corrige en la llamada siguiente es "busqué mal y corregí", no "no pude buscar". Exigirlo
+  llenaría `no_cubierto` de ruido y provocaría reintentos por errores ya resueltos. Se cuentan igual en el resumen.
+- **Que el modelo clasifique sus propios fallos.** Es justo lo que confunde. El código tiene la información exacta
+  (`is_error`, `tipo`, `api_error_status`, `subtype`) y no la tiene que adivinar.
+
+**Pendiente:** una corrida real con la inyección (lo decide el usuario), por ejemplo `ANDINA_FALLAR_HERRAMIENTA=
+entregas_tarde`. Hay que mirar si el subagente de entregas lo dice en `no_cubierto` o hace falta el reintento, si la
+causa B se pierde o se marca como no comprobada, y si "Alcance de esta investigación" lo explica sin concluir que no
+hay retrasos.
+
+**Lo aprendido:**
+- **Una falla que tumba todo esconde lo que sí funcionó.** Con `gather` sin `return_exceptions`, un 529 en tickets se
+  llevaba los dos pasos de datos ya pagados. Aislar cada paso es lo que permite decir "esto no se pudo" en vez de "nada
+  se pudo".
+- **Clasificar es decidir qué vale la pena repetir.** Lo transitorio se repite una vez; lo permanente y lo desconocido,
+  no. La lista de qué es transitorio vive en código, con pruebas, no en la intuición de cada corrida.
+- **La cobertura es parte de la respuesta.** Un informe sin su alcance hace pasar un hueco por un hallazgo. Lo que no se
+  pudo hacer tiene que llegar hasta el lector, y el código lo exige.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

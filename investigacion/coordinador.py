@@ -10,13 +10,19 @@ Diseño híbrido (C, decisión del usuario): el FLUJO va en código y un modelo 
   4. Segunda vuelta, en paralelo, con esas verificaciones. Nunca hay una tercera (MAX_VUELTAS).
   5. Síntesis con los hallazgos de las dos vueltas (los de la segunda, marcados `vuelta: 2`) y después redacción.
 Límites en código: tope de costo por investigación (se reparte entre las corridas en paralelo y, si se alcanza, se
-detiene y lo dice en la cobertura) y máximo de vueltas. Todo queda en registros/investigacion/<fecha-hora>-coordinador/.
+detiene y lo dice en la cobertura) y máximo de vueltas.
+Fallas (5.5, bitácora #86): una excepción de la API se clasifica (transitoria: un reintento tras una espera corta;
+permanente: sin reintento) y el paso queda `fallo` sin tumbar la investigación; un fin por tope de turnos o de
+presupuesto deja el paso `incompleto` (su salida, si es válida, se usa como parcial); los errores de herramienta se
+cuentan y el investigador debe decirlos en no_cubierto. La cobertura llega a síntesis y redacción, y el informe la
+muestra en "Alcance de esta investigación". Todo queda en registros/investigacion/<fecha-hora>-coordinador/.
 `correr` se inyecta: las pruebas usan subagentes falsos, sin API.
 """
 
 import argparse
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,17 +30,20 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from agente.configuracion import inspeccionar
-from mcp_investigacion.consultas import ErrorArranqueInvestigacion, fecha_de_corte
+from mcp_investigacion.consultas import VARIABLE_FALLAR, ErrorArranqueInvestigacion, fecha_de_corte
 
 from . import probar
 from .encargos import (EN_QUE_FIJARSE_ENFOQUE, EN_QUE_FIJARSE_PRUEBA, EN_QUE_FIJARSE_VERIFICACION, PERIODO_PRUEBA,
                        PREGUNTA_PRUEBA, Encargo, armar_encargo)
+from .fallas import FINES_INCOMPLETOS, PERMANENTE, FallaCorrida, clasificar
 from .probar import REGISTROS, Corrida
-from .salidas import NOMBRE_TIPO, TIPOS_FALLA, ErrorSalidaSubagente, extraer_json, tipo_de_falla, validar
+from .salidas import (ERRORES_DE_COBERTURA, NOMBRE_TIPO, TIPOS_FALLA, ErrorSalidaSubagente, extraer_json,
+                      tipo_de_falla, validar)
 from .subagentes import INVESTIGADORES, SUBAGENTES, TOPE_COSTO_USD, comprobar_herramientas, opciones
 
 TOPE_INVESTIGACION_USD = 1.0  # Toda la investigación; cada corrida además tiene su max_budget_usd
 MAX_VUELTAS = 2  # Primera vuelta + una segunda con las verificaciones de la revisión
+ESPERA_TRANSITORIA_S = 5.0  # 5.5: antes del único reintento de una falla transitoria de la API
 
 # Primera vuelta: (clave del paso, subagente, enfoque)
 PRIMERA_VUELTA = (("datos·que_cambio", "datos", "que_cambio"), ("datos·entregas", "datos", "entregas"),
@@ -66,16 +75,42 @@ class Paso:
     resultados_vistos: dict[str, dict] = field(default_factory=dict)  # 5.4: fuente_id → resultado de la herramienta
     llamadas_modelo: int = 0
     fin: str | None = None
+    # 5.5 (#86)
+    parcial: bool = False  # Terminó por un tope con una salida válida: se usa, marcada como parcial
+    falla: dict | None = None  # {clase, tipo, mensaje, intentado, intento}: la corrida no terminó (excepción o API)
+    fallas_api: list[dict] = field(default_factory=list)  # Cada falla de la API, también las que se recuperaron
+    errores_herramienta: dict[str, dict[str, int]] = field(default_factory=dict)  # herramienta → tipo → n
+    cobertura_recibida: tuple[str, ...] | None = None  # Síntesis y redacción: la que trajo su encargo
 
     @property
     def valida(self) -> bool:
+        """Hay una salida que se puede usar (también la parcial de un paso incompleto)."""
         return self.salida is not None
+
+    @property
+    def estado(self) -> str:
+        if self.falla is not None:
+            return "fallo"
+        if self.fin in FINES_INCOMPLETOS:
+            return "incompleto"
+        return "valido" if self.valida else "invalido"
+
+    @property
+    def intentado(self) -> str:
+        """Qué encargo se intentó, en una línea (el texto completo queda en encargo.md de su carpeta)."""
+        if self.enfoque:
+            return f"{self.subagente}, con el enfoque {self.enfoque}"
+        if self.verificacion:
+            return f"{self.subagente}, verificación: {self.verificacion['motivo']}"
+        return self.subagente
 
     def resumen(self) -> dict:
         return {"clave": self.clave, "subagente": self.subagente, "vuelta": self.vuelta, "enfoque": self.enfoque,
-                "verificacion": self.verificacion, "valida": self.valida, "intentos": self.intentos,
-                "costo_usd": round(self.costo_usd, 6), "llamadas_modelo": self.llamadas_modelo, "fin": self.fin,
-                "fallas": self.fallas, "historial": self.historial}
+                "verificacion": self.verificacion, "estado": self.estado, "valida": self.valida,
+                "parcial": self.parcial, "intentos": self.intentos, "costo_usd": round(self.costo_usd, 6),
+                "llamadas_modelo": self.llamadas_modelo, "fin": self.fin, "fallas": self.fallas,
+                "historial": self.historial, "falla": self.falla, "fallas_api": self.fallas_api,
+                "errores_herramienta": self.errores_herramienta, "cobertura_recibida": self.cobertura_recibida}
 
 
 @dataclass
@@ -113,8 +148,8 @@ class Investigacion:
 
 
 class _Coordinador:
-    def __init__(self, inv: Investigacion, correr: Correr):
-        self.inv, self.correr = inv, correr
+    def __init__(self, inv: Investigacion, correr: Correr, espera: float = ESPERA_TRANSITORIA_S):
+        self.inv, self.correr, self.espera = inv, correr, espera
 
     # ---- Un paso: correr, validar, un reintento, registrar ----
 
@@ -151,19 +186,29 @@ class _Coordinador:
         texto, reanudar, sufijo = encargo, None, ""
         while True:
             paso.intentos += 1
-            corrida = await self.correr(paso.subagente, texto, tope_usd=tope_corrida, reanudar=reanudar)
+            try:
+                corrida = await self._correr_seguro(paso, texto, tope_corrida, reanudar)
+            except FallaCorrida as f:
+                self._registrar_falla(paso, f, texto, sufijo)
+                return paso
             paso.costo_usd += corrida.costo_usd or 0.0
             paso.llamadas_modelo += len(corrida.mensajes_modelo)
             paso.fin = corrida.fin
             paso.fuentes_vistas.update(corrida.fuentes_vistas)  # Las del reintento se suman: misma conversación
             paso.resultados_vistos.update(corrida.resultados_vistos)
+            for herramienta, por_tipo in corrida.errores_por_herramienta.items():  # 5.5: se suman entre intentos
+                suma = paso.errores_herramienta.setdefault(herramienta, {})
+                for tipo, n in por_tipo.items():
+                    suma[tipo] = suma.get(tipo, 0) + n
             # 5.4: cada número se verifica contra los resultados; los investigadores, contra los suyos; síntesis y
             # redacción, contra los de toda la cadena
             resultados = paso.resultados_vistos if investigador else resultados_recibidos or {}
             error = None
             try:
                 paso.salida = validar(paso.subagente, corrida.texto_final, fuentes_vistas=set(paso.fuentes_vistas),
-                                      hallazgos_recibidos=recibidos, resultados=resultados)
+                                      hallazgos_recibidos=recibidos, resultados=resultados,
+                                      errores_herramienta=paso.errores_herramienta if investigador else None,
+                                      cobertura=paso.cobertura_recibida)
                 paso.fallas = []
             except ErrorSalidaSubagente as e:
                 paso.fallas, error = e.fallas, e.a_json()
@@ -173,16 +218,62 @@ class _Coordinador:
                           None if investigador else resultados)
             if paso.valida or paso.intentos > 1:
                 break
+            if corrida.fin in FINES_INCOMPLETOS:
+                break  # 5.5: un tope no se arregla reintentando (pide más turnos o más presupuesto)
             if not corrida.sesion or self.inv.costo_total >= self.inv.tope_usd:
                 break  # Sin sesión no hay conversación que seguir; sin presupuesto, no se reintenta
             self._guardar_intento1(paso, corrida.texto_final)
             texto = MENSAJE_REINTENTO.format(fallas="\n".join(f"- {f}" for f in paso.fallas))
             reanudar, sufijo = corrida.sesion, "-reintento"
-        if not paso.valida:
-            detalle = "; ".join(paso.fallas[:3]) + (" …" if len(paso.fallas) > 3 else "")
+        detalle = "; ".join(paso.fallas[:3]) + (" …" if len(paso.fallas) > 3 else "")
+        if paso.estado == "incompleto":
+            paso.parcial = paso.valida
+            self.inv.cobertura.append(
+                f"{paso.clave}: terminó por un tope ({paso.fin}); se usa su salida como parcial: puede faltarle lo "
+                "que no alcanzó a investigar." if paso.valida else
+                f"{paso.clave}: terminó por un tope ({paso.fin}) sin una salida válida; se siguió sin ella ({detalle})")
+        elif not paso.valida:
             self.inv.cobertura.append(f"{paso.clave}: salida inválida tras {paso.intentos} intento(s), se siguió sin "
                                       f"ella (fin: {paso.fin}; {detalle})")
+        self._cobertura_herramientas(paso)
         return paso
+
+    # ---- Fallas (5.5, bitácora #86) ----
+
+    async def _correr_seguro(self, paso: Paso, texto: str, tope_corrida: float, reanudar: str | None) -> Corrida:
+        """Una corrida que no tumba la investigación: una falla transitoria se reintenta UNA vez, tras una espera
+        corta; una permanente (o la transitoria que se repite) se lanza como FallaCorrida."""
+        for intento_api in (1, 2):
+            try:
+                return await self.correr(paso.subagente, texto, tope_usd=tope_corrida, reanudar=reanudar)
+            except Exception as e:  # CancelledError no es Exception: cancelar sigue cancelando
+                falla = clasificar(e)
+                paso.fallas_api.append({**falla.a_dict(), "intento_api": intento_api})
+                if not falla.transitoria or intento_api == 2:
+                    raise falla from e
+            await asyncio.sleep(self.espera)
+        raise AssertionError("inalcanzable")
+
+    def _registrar_falla(self, paso: Paso, f: FallaCorrida, texto: str, sufijo: str) -> None:
+        paso.falla = {**f.a_dict(), "intentado": paso.intentado, "intento": paso.intentos}
+        carpeta = self._carpeta(paso, sufijo)
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / "encargo.md").write_text(texto, encoding="utf-8")
+        (carpeta / "falla.json").write_text(json.dumps(paso.falla, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.inv.cobertura.append(f"{paso.clave}: falló ({f.clase}, {f.tipo}) y no se pudo hacer: {paso.intentado}. "
+                                  f"{f.mensaje}")
+        self._cobertura_herramientas(paso)
+
+    def _cobertura_herramientas(self, paso: Paso) -> None:
+        """Herramientas que no se pudieron usar (no_disponible, transitorio, interno): lo que dependía de ellas no se
+        buscó. Los errores de validación no entran: son del modelo, que corrige la llamada (decisión del usuario)."""
+        for herramienta, por_tipo in sorted(paso.errores_herramienta.items()):
+            cuenta = {t: n for t, n in por_tipo.items() if t in ERRORES_DE_COBERTURA}
+            if cuenta:
+                n = sum(cuenta.values())
+                self.inv.cobertura.append(f"{paso.clave}: la herramienta {herramienta} devolvió error {n} "
+                                          f"{'vez' if n == 1 else 'veces'} ({', '.join(sorted(cuenta))}): lo que "
+                                          "dependía de ella no se pudo buscar.")
 
     # ---- Una fase: varios pasos en paralelo, con el tope repartido ----
 
@@ -196,8 +287,18 @@ class _Coordinador:
         tope_corrida = min(TOPE_COSTO_USD, restante / len(trabajos))
         for paso, *_ in trabajos:
             self.inv.pasos.append(paso)  # Antes de correr: el número de carpeta sigue el orden del plan
-        return list(await asyncio.gather(*(self._paso(paso, encargo, tope_corrida, recibidos, fuentes, resultados)
-                                           for paso, encargo, recibidos, fuentes, resultados in trabajos)))
+        # 5.5: return_exceptions: un paso que se rompe (un error del código) no se lleva a los que terminaron
+        hechos = await asyncio.gather(*(self._paso(paso, encargo, tope_corrida, recibidos, fuentes, resultados)
+                                        for paso, encargo, recibidos, fuentes, resultados in trabajos),
+                                      return_exceptions=True)
+        for (paso, *_), hecho in zip(trabajos, hechos):
+            if isinstance(hecho, BaseException):
+                paso.salida = None
+                paso.falla = {"clase": PERMANENTE, "tipo": "interno", "mensaje": f"{type(hecho).__name__}: {hecho}",
+                              "intentado": paso.intentado, "intento": paso.intentos}
+                self.inv.cobertura.append(f"{paso.clave}: error interno del coordinador ({type(hecho).__name__}); se "
+                                          f"siguió sin este paso: {paso.intentado}.")
+        return [paso for paso, *_ in trabajos]
 
     # ---- El flujo ----
 
@@ -212,6 +313,8 @@ class _Coordinador:
                     marca["enfoque"] = p.enfoque
                 if p.verificacion:
                     marca["verificacion"] = p.verificacion["motivo"]
+                if p.parcial:
+                    marca["parcial"] = True  # 5.5: terminó por un tope; puede faltarle algo
                 hallazgos[p.clave] = {**marca, **p.salida}
                 fuentes.update(p.fuentes_vistas)
                 resultados.update(p.resultados_vistos)
@@ -219,8 +322,11 @@ class _Coordinador:
 
     async def _receptor(self, nombre: str, recibidos: dict, fuentes: dict[str, str],
                         resultados: dict[str, dict]) -> Paso | None:
-        paso = Paso(clave=nombre, subagente=nombre, vuelta=None)
-        encargo = self._encargo(nombre, EN_QUE_FIJARSE_PRUEBA[nombre], hallazgos=recibidos, fuentes=fuentes)
+        # 5.5: síntesis y redacción reciben la cobertura (lo que no se pudo hacer hasta aquí)
+        cobertura = tuple(self.inv.cobertura) if nombre in ("sintesis", "redaccion") and self.inv.cobertura else None
+        paso = Paso(clave=nombre, subagente=nombre, vuelta=None, cobertura_recibida=cobertura)
+        encargo = self._encargo(nombre, EN_QUE_FIJARSE_PRUEBA[nombre], hallazgos=recibidos, fuentes=fuentes,
+                                cobertura=cobertura)
         hechos = await self._fase(nombre, [(paso, encargo, recibidos, fuentes, resultados)])
         return hechos[0] if hechos else None
 
@@ -245,8 +351,10 @@ class _Coordinador:
             return self.inv
         if revision.valida:
             self.inv.verificaciones = revision.salida["verificaciones"]
-        else:
+        elif revision.estado != "fallo":  # Si falló, _registrar_falla ya lo anotó
             self.inv.cobertura.append("Sin segunda vuelta: la revisión no entregó una salida válida.")
+        else:
+            self.inv.cobertura.append("Sin segunda vuelta: la revisión falló.")
 
         # 3. Segunda vuelta, en paralelo (MAX_VUELTAS: nunca una tercera)
         if self.inv.verificaciones and MAX_VUELTAS >= 2:
@@ -266,26 +374,29 @@ class _Coordinador:
         if sintesis is None:
             return self.inv
         if not sintesis.valida:
-            self.inv.cobertura.append("Sin informe: la síntesis no entregó una salida válida.")
+            self.inv.cobertura.append("Sin informe: la síntesis no entregó una salida válida."
+                                      if sintesis.estado != "fallo" else "Sin informe: la síntesis falló.")
             return self.inv
         redaccion = await self._receptor("redaccion", sintesis.salida, fuentes, resultados)
         if redaccion is not None and redaccion.valida:
             self.inv.informe = redaccion.salida
         elif redaccion is not None:
-            self.inv.cobertura.append("Sin informe: la redacción no entregó una salida válida.")
+            self.inv.cobertura.append("Sin informe: la redacción no entregó una salida válida."
+                                      if redaccion.estado != "fallo" else "Sin informe: la redacción falló.")
         return self.inv
 
 
 async def investigar(pregunta: str, periodo: tuple[str, str], *, correr: Correr = probar.correr,
                      hoy: str | None = None, tope_usd: float = TOPE_INVESTIGACION_USD,
-                     carpeta: Path | None = None) -> Investigacion:
-    """Corre la investigación completa y la registra. `correr` se inyecta (las pruebas usan subagentes falsos)."""
+                     carpeta: Path | None = None, espera: float = ESPERA_TRANSITORIA_S) -> Investigacion:
+    """Corre la investigación completa y la registra. `correr` se inyecta (las pruebas usan subagentes falsos);
+    `espera`, los segundos antes de reintentar una falla transitoria (las pruebas usan 0)."""
     carpeta = carpeta or REGISTROS / f"{datetime.now():%Y-%m-%d_%H%M%S}-coordinador"
     carpeta.mkdir(parents=True, exist_ok=True)
     inv = Investigacion(pregunta=pregunta, periodo=periodo, hoy=hoy or fecha_de_corte(), tope_usd=tope_usd,
                         carpeta=carpeta)
     try:
-        await _Coordinador(inv, correr).investigar()
+        await _Coordinador(inv, correr, espera).investigar()
     finally:  # Aunque algo falle a mitad, queda lo que se hizo y lo que costó
         if inv.informe:
             (carpeta / "informe.md").write_text(inv.informe, encoding="utf-8")
@@ -337,6 +448,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print("Cada subagente ve exactamente sus herramientas.\n")
     print(_plan(args.pregunta, periodo, hoy))
+    if fallar := os.environ.get(VARIABLE_FALLAR):
+        print(f"\n⚠️  Inyección de fallas activa ({VARIABLE_FALLAR}): {fallar} devolverá siempre no_disponible.")
     if not args.si and input("\nEsto llama a la API. ¿Investigar? (s/n) ").strip().lower() != "s":
         print("No se corrió.")
         return 0
@@ -348,6 +461,12 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(inv.verificaciones)} · reintentos: {reintentos}" + (f" ({por_tipo})" if por_tipo else ""))
     for v in inv.verificaciones:
         print(f"  - {v['subagente']}: {v['motivo']}")
+    for p in inv.pasos:
+        if p.estado != "valido":
+            motivo = (f"{p.falla['clase']}, {p.falla['tipo']}" if p.falla else
+                      ("parcial" if p.parcial else f"fin: {p.fin}") if p.estado == "incompleto" else
+                      f"{len(p.fallas)} falla(s)")
+            print(f"  · {p.clave}: {p.estado} ({motivo})")
     if inv.cobertura:
         print("Cobertura:\n" + "\n".join(f"  - {c}" for c in inv.cobertura))
     print(f"Guardado en {inv.carpeta}")

@@ -459,8 +459,10 @@ def verificar_pares_informe(texto: str, resultados: dict[str, dict]) -> list[str
 
 # ---- Tipo de cada falla (observabilidad de los reintentos, #84) ----
 
-TIPOS_FALLA = ("numero_sin_respaldo", "cita", "formato")
-NOMBRE_TIPO = {"numero_sin_respaldo": "número sin respaldo", "cita": "cita", "formato": "formato"}
+TIPOS_FALLA = ("numero_sin_respaldo", "cita", "cobertura", "formato")
+NOMBRE_TIPO = {"numero_sin_respaldo": "número sin respaldo", "cita": "cita", "cobertura": "cobertura",
+               "formato": "formato"}
+_FALLA_COBERTURA = re.compile(r"dilo en no_cubierto|Alcance de esta investigación")
 _FALLA_NUMERO = re.compile(r"no aparece (?:como grupo|en los resultados)|no coincide con ningún número")
 _FALLA_CITA = re.compile(r"fuente_id|\.fuentes\[|necesita citar|faltan\b.*\bfuentes\b")
 
@@ -469,19 +471,61 @@ def tipo_de_falla(falla: str) -> str:
     """número sin respaldo (5.4), cita (fuente_id inválido, no devuelto, ausente o un par sin [ID]) o formato (lo demás)."""
     if _FALLA_NUMERO.search(falla):
         return "numero_sin_respaldo"
+    if _FALLA_COBERTURA.search(falla):  # 5.5 (#86): una herramienta que falló sin decirlo, o el informe sin alcance
+        return "cobertura"
     if _FALLA_CITA.search(falla):
         return "cita"
     return "formato"
 
 
+# ---- Cobertura: "no pude buscar" no es "no había nada" (5.5, bitácora #86) ----
+
+# Errores que dicen "no pude buscar" (decisión del usuario): se exige decirlos en no_cubierto. Uno de `validacion` es
+# del modelo (un filtro mal escrito que corrige en la llamada siguiente): se cuenta, pero no se exige.
+ERRORES_DE_COBERTURA = frozenset({"no_disponible", "transitorio", "interno"})
+TITULO_ALCANCE = "Alcance de esta investigación"
+_TITULO_ALCANCE = re.compile(rf"^#{{1,6}}\s*{TITULO_ALCANCE}\s*$", re.MULTILINE | re.IGNORECASE)
+
+
+def _normalizar(texto: str) -> str:
+    return " ".join(texto.lower().replace("_", " ").split())
+
+
+def verificar_errores_reportados(salida: Any, errores_por_herramienta: dict[str, dict[str, int]]) -> list[str]:
+    """Cada herramienta con errores de cobertura debe aparecer (con _ o con espacios) en algún texto de no_cubierto."""
+    textos = " | ".join(_normalizar(x["texto"]) for x in (salida.get("no_cubierto") or [] if isinstance(salida, dict)
+                                                          else []) if isinstance(x, dict) and isinstance(x.get("texto"), str))
+    fallas = []
+    for herramienta, por_tipo in sorted(errores_por_herramienta.items()):
+        cuenta = {t: n for t, n in por_tipo.items() if t in ERRORES_DE_COBERTURA}
+        if cuenta and _normalizar(herramienta) not in textos:
+            n = sum(cuenta.values())
+            fallas.append(f"la herramienta {herramienta} falló {n} {'vez' if n == 1 else 'veces'} "
+                          f"({', '.join(sorted(cuenta))}); dilo en no_cubierto, con su nombre, no concluyas que no hay "
+                          "datos: no se pudo buscar.")
+    return fallas
+
+
+def verificar_alcance(informe: str, cobertura: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Con cobertura no vacía, el informe necesita una sección con el título de alcance."""
+    if cobertura and not _TITULO_ALCANCE.search(informe):
+        return [f"el encargo trae limitaciones en la cobertura y el informe no tiene la sección «## {TITULO_ALCANCE}»: "
+                "agrégala y di qué no se pudo hacer y qué significa para las conclusiones."]
+    return []
+
+
 def validar(subagente: str, texto: str, *, fuentes_vistas: set[str] | None = None,
-            hallazgos_recibidos: dict | None = None, resultados: dict[str, dict] | None = None) -> Any:
+            hallazgos_recibidos: dict | None = None, resultados: dict[str, dict] | None = None,
+            errores_herramienta: dict[str, dict[str, int]] | None = None,
+            cobertura: list[str] | tuple[str, ...] | None = None) -> Any:
     """Punto único: valida la respuesta final de cualquier subagente según su tipo. Con `resultados` (5.4), además
-    verifica los números contra sus fuentes; esas fallas van en el mismo error, así que el reintento las corrige."""
+    verifica los números contra sus fuentes; con `errores_herramienta` (5.5), que el investigador diga en no_cubierto
+    cada herramienta que no pudo usar; con `cobertura` (5.5), que el informe tenga su sección de alcance. Todas esas
+    fallas van en el mismo error, así que el reintento las corrige."""
     if subagente == "redaccion":
         informe = validar_informe(texto)
-        if resultados is not None:
-            _lanzar_si_hay("redaccion", verificar_pares_informe(informe, resultados))
+        fallas = verificar_pares_informe(informe, resultados) if resultados is not None else []
+        _lanzar_si_hay("redaccion", fallas + verificar_alcance(informe, cobertura))
         return informe
     datos = extraer_json(subagente, texto)
     if subagente == "revision":
@@ -497,5 +541,7 @@ def validar(subagente: str, texto: str, *, fuentes_vistas: set[str] | None = Non
     if resultados is not None:
         fallas += (verificar_numeros_sintesis(datos, hallazgos_recibidos or {}, resultados) if subagente == "sintesis"
                    else verificar_numeros_investigador(datos, resultados))
+    if errores_herramienta and subagente != "sintesis":
+        fallas += verificar_errores_reportados(datos, errores_herramienta)
     _lanzar_si_hay(subagente, fallas)
     return datos

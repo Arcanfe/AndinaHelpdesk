@@ -40,6 +40,30 @@ class ErrorArranqueInvestigacion(RuntimeError):
     """analitica.db no existe o no tiene el esquema de esquema_analitica.sql."""
 
 
+# ---- Inyección de fallas (5.5, bitácora #86): solo con la variable, para probar la cobertura en una corrida real ----
+
+VARIABLE_FALLAR = "ANDINA_FALLAR_HERRAMIENTA"
+
+
+class ErrorNoDisponible(ErrorHerramienta):
+    """La herramienta no responde. No es un error de quien llama: no hay que cambiar la consulta, y reintentar no sirve."""
+
+    tipo = "no_disponible"
+    reintentable = False
+
+
+def herramienta_a_fallar(entorno: dict[str, str] | None = None) -> str | None:
+    """El nombre de la herramienta que debe fallar siempre, o None. Un nombre que no existe detiene el arranque."""
+    import os
+    nombre = (os.environ if entorno is None else entorno).get(VARIABLE_FALLAR, "").strip()
+    if not nombre:
+        return None
+    if nombre not in NOMBRES:
+        raise ErrorArranqueInvestigacion(f"{VARIABLE_FALLAR}={nombre!r} no es una herramienta de este servidor. "
+                                         f"Las válidas son: {', '.join(NOMBRES)}.")
+    return nombre
+
+
 def comprobar_base(ruta: Path | None = None) -> None:
     """Fallar rápido (#57): la base existe y tiene todas las tablas y columnas de esquema_analitica.sql. Solo lee."""
     ruta = ruta or config.RUTA_ANALITICA

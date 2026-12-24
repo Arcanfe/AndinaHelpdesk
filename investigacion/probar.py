@@ -13,6 +13,7 @@ la última síntesis válida.
 import argparse
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -23,8 +24,9 @@ from claude_agent_sdk import (AssistantMessage, ClaudeSDKClient, ResultMessage, 
                               ToolUseBlock, UserMessage)
 
 from agente.configuracion import inspeccionar
-from mcp_investigacion.consultas import ErrorArranqueInvestigacion, fecha_de_corte
+from mcp_investigacion.consultas import VARIABLE_FALLAR, ErrorArranqueInvestigacion, fecha_de_corte
 
+from .fallas import FINES_INCOMPLETOS, FallaCorrida, clasificar, falla_de_resultado
 from .encargos import armar_encargo, encargo_de_prueba, fuentes_citadas
 from .salidas import ErrorSalidaSubagente, validar
 from .subagentes import SUBAGENTES, TOPE_COSTO_USD, comprobar_herramientas, opciones
@@ -45,11 +47,29 @@ class Corrida:
     # herramientas en paralelo, y el CLI parte cada respuesta en un AssistantMessage por bloque, con el mismo id.
     mensajes_modelo: list[str] = field(default_factory=list)
     errores_herramienta: int = 0
+    # 5.5 (#86): herramienta (nombre corto) → tipo de error → cuántas veces. Un error de herramienta no es "no hay datos"
+    errores_por_herramienta: dict[str, dict[str, int]] = field(default_factory=dict)
+    usos_herramienta: dict[str, str] = field(default_factory=dict)  # tool_use_id → herramienta, para los errores
     costo_usd: float | None = None
     turnos: int | None = None  # num_turns del SDK: NO es lo que limita max_turns (cuenta ~1 por herramienta, #74)
     uso: dict[str, Any] | None = None
     fin: str | None = None  # subtype del ResultMessage (success, error_max_turns, error_max_budget_usd, …)
     sesion: str | None = None  # session_id: el coordinador la reanuda para el reintento (5.3)
+    es_error: bool = False  # is_error del ResultMessage (5.5): error de la API o fin por tope
+    api_error_status: int | None = None  # Estado HTTP de la llamada que falló, si lo dice el CLI
+
+
+def _tipo_error(bloque: ToolResultBlock) -> str:
+    """El `tipo` del JSON de error de la herramienta ({"error": {"tipo", …}}), o "desconocido"."""
+    for texto in _textos_resultado(bloque):
+        try:
+            datos = json.loads(texto)
+        except ValueError:
+            continue
+        error = datos.get("error") if isinstance(datos, dict) else None
+        if isinstance(error, dict) and isinstance(error.get("tipo"), str):
+            return error["tipo"]
+    return "desconocido"
 
 
 def _textos_resultado(bloque: ToolResultBlock) -> list[str]:
@@ -66,6 +86,7 @@ def procesar(mensaje: Any, corrida: Corrida) -> None:
         for bloque in mensaje.content:
             if isinstance(bloque, ToolUseBlock):
                 corrida.llamadas.append(bloque.name)
+                corrida.usos_herramienta[bloque.id] = bloque.name.rsplit("__", 1)[-1]
             elif isinstance(bloque, TextBlock) and bloque.text.strip():
                 corrida.texto_final = bloque.text
     elif isinstance(mensaje, UserMessage) and isinstance(mensaje.content, list):
@@ -74,6 +95,10 @@ def procesar(mensaje: Any, corrida: Corrida) -> None:
                 continue
             if bloque.is_error:
                 corrida.errores_herramienta += 1
+                herramienta = corrida.usos_herramienta.get(bloque.tool_use_id, "desconocida")
+                por_tipo = corrida.errores_por_herramienta.setdefault(herramienta, {})
+                tipo = _tipo_error(bloque)
+                por_tipo[tipo] = por_tipo.get(tipo, 0) + 1
                 continue
             for texto in _textos_resultado(bloque):
                 try:
@@ -87,6 +112,7 @@ def procesar(mensaje: Any, corrida: Corrida) -> None:
         corrida.costo_usd, corrida.turnos, corrida.uso, corrida.fin = (mensaje.total_cost_usd, mensaje.num_turns,
                                                                        mensaje.usage, mensaje.subtype)
         corrida.sesion = mensaje.session_id or corrida.sesion
+        corrida.es_error, corrida.api_error_status = bool(mensaje.is_error), mensaje.api_error_status
         if mensaje.result:
             corrida.texto_final = mensaje.result
 
@@ -103,10 +129,21 @@ async def correr(nombre: str, encargo: str, *, tope_usd: float = TOPE_COSTO_USD,
     """Corre el subagente con `encargo` como mensaje. `reanudar`: session_id de una corrida anterior, para seguir la
     misma conversación (el reintento del coordinador, 5.3)."""
     corrida = Corrida()
-    async with ClaudeSDKClient(options=opciones(nombre, tope_usd=tope_usd, reanudar=reanudar)) as cliente:
-        await cliente.query(encargo)
-        async for mensaje in cliente.receive_response():
-            procesar(mensaje, corrida)
+    try:
+        async with ClaudeSDKClient(options=opciones(nombre, tope_usd=tope_usd, reanudar=reanudar)) as cliente:
+            await cliente.query(encargo)
+            async for mensaje in cliente.receive_response():
+                procesar(mensaje, corrida)
+    except FallaCorrida:
+        raise
+    except Exception as e:
+        # 5.5 (#86): un fin por tope puede llegar también como excepción, después del ResultMessage: es incompleta
+        if corrida.fin in FINES_INCOMPLETOS:
+            return corrida
+        raise clasificar(e) from e
+    falla = falla_de_resultado(corrida.es_error, corrida.fin, corrida.api_error_status, corrida.texto_final)
+    if falla is not None:
+        raise falla
     return corrida
 
 
@@ -165,6 +202,7 @@ def _guardar(carpeta: Path, nombre: str, encargo: str, corrida: Corrida, salida:
                "costo_usd": corrida.costo_usd, "llamadas_modelo": len(corrida.mensajes_modelo),
                "max_turnos": SUBAGENTES[nombre].max_turnos, "num_turns_sdk": corrida.turnos, "fin": corrida.fin,
                "uso": corrida.uso, "llamadas": corrida.llamadas, "errores_herramienta": corrida.errores_herramienta,
+               "errores_por_herramienta": corrida.errores_por_herramienta,  # 5.5: herramienta → tipo → n
                # Investigadores: los que devolvieron sus herramientas; síntesis y redacción: los que recibieron
                "fuentes": dict(sorted(fuentes.items()))}
     (carpeta / "resumen.json").write_text(json.dumps(resumen, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -196,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"Ve exactamente sus herramientas: {', '.join(herramientas) or 'ninguna'}.\n")
     print(encargo)
+    if fallar := os.environ.get(VARIABLE_FALLAR):
+        print(f"⚠️  Inyección de fallas activa ({VARIABLE_FALLAR}): {fallar} devolverá siempre no_disponible.")
     if not args.si:
         respuesta = input(f"Esto llama a la API ({SUBAGENTES[nombre].max_turnos} llamadas al modelo como máximo, tope "
                           f"{TOPE_COSTO_USD} USD). ¿Correr {nombre}? (s/n) ").strip().lower()
@@ -203,10 +243,16 @@ def main(argv: list[str] | None = None) -> int:
             print("No se corrió.")
             return 0
 
-    corrida = asyncio.run(correr(nombre, encargo))
+    try:
+        corrida = asyncio.run(correr(nombre, encargo))
+    except FallaCorrida as f:  # 5.5 (#86)
+        print(f"La corrida falló ({f.clase}, {f.tipo}): {f.mensaje}", file=sys.stderr)
+        return 1
     salida, error = None, None
     try:
         salida = validar(nombre, corrida.texto_final, fuentes_vistas=set(corrida.fuentes_vistas),
+                         errores_herramienta=corrida.errores_por_herramienta if SUBAGENTES[nombre].herramientas
+                         else None,
                          hallazgos_recibidos=hallazgos, resultados=(corrida.resultados_vistos if SUBAGENTES[nombre]
                                                                     .herramientas else resultados_recibidos or {}))
     except ErrorSalidaSubagente as e:
@@ -220,6 +266,11 @@ def main(argv: list[str] | None = None) -> int:
           else json.dumps(salida, ensure_ascii=False, indent=2))
     print(f"\nFin: {corrida.fin} · llamadas al modelo: {len(corrida.mensajes_modelo)} de "
           f"{SUBAGENTES[nombre].max_turnos} · herramientas: {len(corrida.llamadas)} · costo: {corrida.costo_usd} USD")
+    if corrida.errores_por_herramienta:
+        print("Errores de herramienta: " + "; ".join(f"{h}: {por_tipo}" for h, por_tipo in
+                                                      sorted(corrida.errores_por_herramienta.items())))
+    if corrida.fin in FINES_INCOMPLETOS:
+        print(f"Incompleta: terminó por un tope ({corrida.fin}).")
     print("Salida válida." if salida is not None else f"Salida inválida: {error}")
     print(f"Guardado en {carpeta.relative_to(RAIZ)}")
     return 0 if salida is not None else 2

@@ -61,6 +61,9 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   está en `.mcp.json` como `andina_investigacion` (mismo `ANDINA_PYTHON` que `andina`) y sus 5 herramientas están en
   `allow`. Abre `analitica.db` **en solo lectura**; si falta o tiene el esquema viejo, no arranca (correr
   `python scripts/generar_analitica.py`). `ANDINA_RUTA_ANALITICA` (opcional) cambia la base; la usan las pruebas.
+  **Inyección de fallas (5.5):** con `ANDINA_FALLAR_HERRAMIENTA=<herramienta>` esa herramienta devuelve siempre
+  `no_disponible` (lo anuncia en el log; un nombre que no existe no arranca). Solo para probar la cobertura en una
+  corrida real: se define en la terminal antes de `probar` o del coordinador, que la pasan al servidor y avisan.
 - Probar un subagente de investigación solo (5.2): `python -m investigacion.probar {datos|tickets|sintesis|revision|redaccion}
   [--hallazgos CARPETA ...] [--si]`. ⚠️ **Llama a la API y cuesta** (datos ~0,013 USD, tickets ~0,02 USD con Haiku; tope
   0,50 USD por corrida): comprueba sin costo que vea exactamente sus herramientas, muestra el encargo y pide
@@ -73,7 +76,8 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   las herramientas de los 5 subagentes, muestra el plan (dos vueltas como máximo) y pide confirmación (`s`). Primera
   vuelta en paralelo (datos con dos enfoques y tickets), revisión, segunda vuelta con sus verificaciones, síntesis y
   redacción. Guarda cada paso, `resumen.json`, `resultados.json` (5.4) e `informe.md` en
-  `registros/investigacion/<fecha-hora>-coordinador/` (fuera de git). No corre con `pytest`.
+  `registros/investigacion/<fecha-hora>-coordinador/` (fuera de git); un paso que falla deja `falla.json`. No corre con
+  `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -151,13 +155,17 @@ investigacion/    # Subagentes de investigación (5.2, bitácora #72) y su coord
                   # opciones() para correr uno solo (con tope y reanudar); comprobar_herramientas()
   coordinador.py  # 5.3: investigar(pregunta, periodo, *, correr=): primera vuelta en paralelo, validación y un reintento en
                   # la misma conversación, revisión, segunda vuelta, síntesis y redacción; topes de costo y de vueltas;
-                  # python -m investigacion.coordinador. Usa la API
+                  # python -m investigacion.coordinador. Usa la API. 5.5: estado de cada paso (valido, invalido,
+                  # incompleto, fallo), un reintento de las fallas transitorias y la cobertura a síntesis y redacción
+  fallas.py       # 5.5, puro: clasificar() una excepción de la corrida (transitoria o permanente, con tipo), FallaCorrida,
+                  # FINES_INCOMPLETOS y falla_de_resultado() (un ResultMessage con is_error)
   encargos.py     # Encargo y armar_encargo(): pregunta, período, fecha del análisis (#77), en qué fijarse, prácticas
                   # (datos #73, tickets #75), formato, hallazgos y solo las fuentes citadas (#77); encargos de prueba
   salidas.py      # Validación en código de cada salida; ErrorSalidaSubagente (salida_invalida, con fallas); 5.4: pares_de()
                   # y la verificación de cada número contra el resultado de sus fuentes (investigadores, síntesis, redacción)
   probar.py       # python -m investigacion.probar: corre un subagente solo; recoge del stream los fuente_id, las llamadas
-                  # al modelo (lo que limita max_turns, #74), los resultados (5.4, resultados.json) y el costo. Usa la API
+                  # al modelo (lo que limita max_turns, #74), los resultados (5.4, resultados.json), los errores por
+                  # herramienta y tipo (5.5) y el costo; correr() lanza FallaCorrida y devuelve las incompletas. Usa la API
 tests/
   conftest.py     # Base temporal sembrada por prueba; reemplaza _repo_pedidos/_repo_reembolsos/_repo_tickets; vigila andina.db
   test_reglas_reembolso.py # Reglas de reembolso (bordes del límite, total, motivo, no entregado)
@@ -202,7 +210,10 @@ tests/
   test_coordinador.py      # 5.3 sin API, con subagentes falsos: paralelo, reintento en la misma conversación, revisión
                            # (0 a 2, subagente que existe), segunda vuelta con el encargo de la revisión, topes y registro;
                            # suma a mano reintentada y cadena verificada (5.4); historial de intentos, salida_intento1
-                           # y tipo de cada falla (#84)
+                           # y tipo de cada falla (#84); fallas (5.5): transitoria que se recupera, permanente, incompleto,
+                           # herramienta con error, cobertura a síntesis y redacción, gather que no pierde pasos
+  test_fallas.py           # 5.5 sin API: clasificar, falla_de_resultado, errores por herramienta, correr() con un cliente
+                           # falso (tope, API, conexión), no_cubierto con las herramientas que fallaron y el alcance del informe
   test_verificar_numeros.py # 5.4 sin API, con resultados falsos: suma a mano, cita que no respalda, grupo o total,
                            # tickets (contar y buscar), declarados, síntesis, redacción ("1.546", [ID] equivocado o ausente)
 pytest.ini        # testpaths = tests, pythonpath = .
@@ -361,7 +372,7 @@ usuario la inicie.
 | 5.2 | Subagentes: `investigacion/` con datos, tickets, síntesis y redacción (Haiku), encargo armado en código, salida validada en código y `probar` para correr uno solo; datos y tickets corridos una vez (0,026 USD, bitácora #72). Ajustes #73 a #79 (números declarados, `fuente_id`, `contar_tickets`, fecha del análisis, `no_cubierto` con fuentes); cadena completa datos → tickets → síntesis → redacción, válida, 0,036 USD; cierre en la #80 | ✅ Terminada |
 | 5.3 | Coordinador con subagentes en paralelo: diseño híbrido (flujo en código; un modelo, `revision`, decide la segunda vuelta), dos encargos enfocados de datos + tickets en paralelo, un reintento en la misma conversación, tope de 1 USD y 2 vueltas (bitácora #81). Primera investigación: A, control, B dentro del grupo, trampa (5,4 % exacto) y contradicción, 0,086 USD (#82) | ✅ Terminada |
 | 5.4 | Cada número sale de su fuente: `resultados.json` por corrida y verificación en código de cada número medido contra el resultado de sus fuentes (grupo o total), en investigadores, síntesis y los "X de Y" del informe; las fallas usan el reintento de la 5.3 (bitácora #83); historial de intentos (#84). Corrida de cierre: 8 números atrapados en 3 pasos, todos corregidos en el segundo intento, 0,106 USD; se mantiene la regla estricta (#85) | ✅ Terminada |
-| 5.5 | Fallos de subagentes y cobertura parcial | ⏳ Pendiente |
+| 5.5 | Fallas y cobertura: excepciones de la API clasificadas (transitoria: un reintento; permanente: sin él) sin tumbar la investigación, pasos `incompleto` (salida parcial), errores de herramienta que el investigador debe decir en `no_cubierto`, cobertura en el encargo de síntesis y redacción y "Alcance de esta investigación" en el informe, e inyección de fallas en el servidor (bitácora #86) | ✅ Terminada |
 | 5.6 | Evaluación contra las causas plantadas | ⏳ Pendiente |
 | 5.7 | Cierre de la fase | ⏳ Pendiente |
 
@@ -748,6 +759,25 @@ usuario la inicie.
   hecha, porque la herramienta da el total del rango y así cada número se puede repetir con una consulta. La práctica
   "no sumes filas a mano" sola no bastó (Haiku sumó 6 veces); la verificación en código, con la acción concreta en la
   falla, sí.
+- Fallas (5.5, bitácora #86): una excepción de una corrida se **clasifica** (`investigacion/fallas.py`): **transitoria**
+  (conexión, 429, 5xx, error de la API sin estado) → **un** reintento tras `ESPERA_TRANSITORIA_S` (5 s); **permanente**
+  (401/403, 400, configuración y todo lo desconocido) → sin reintento. Si al final falla, el paso queda `estado: "fallo"`
+  con `falla = {clase, tipo, mensaje, intentado, intento}`, `falla.json` en su carpeta y una línea en la cobertura; la
+  investigación sigue. `asyncio.gather(..., return_exceptions=True)`: un error del código en un paso no se lleva a los
+  que terminaron (queda `fallo`, tipo `interno`).
+- Fallas (5.5): un fin por **tope** de turnos o de presupuesto deja el paso `incompleto`, **sin reintento** (un tope no
+  se arregla repitiendo). Si su salida es válida, se usa con `parcial: true` (marcada así en los hallazgos de síntesis);
+  si no, se anota en la cobertura.
+- Fallas (5.5, decisión del usuario): cada corrida cuenta los errores de herramienta **por herramienta y tipo**. Si un
+  investigador tuvo errores `no_disponible`, `transitorio` o `interno` ("no pude buscar"), su `no_cubierto` debe nombrar
+  cada herramienta; si no, es una falla con reintento. Los de `validacion` (un filtro mal escrito que el modelo corrige)
+  se cuentan pero no se exigen.
+- Cobertura (5.5): síntesis y redacción reciben en el encargo la sección "Cobertura de la investigación" (pasos
+  fallidos o incompletos, herramientas con error, topes). Con cobertura, el informe debe tener una sección
+  **"Alcance de esta investigación"** (lo comprueba la validación; falla con reintento). "No pude buscar" (un error) no
+  es "busqué y no había nada" (un resultado vacío o un 0, que es un dato).
+- Inyección de fallas (5.5): `ANDINA_FALLAR_HERRAMIENTA` en `mcp_investigacion` (solo con la variable, anunciada en el
+  log); `opciones()` la pasa al servidor explícitamente. El error es `{"tipo": "no_disponible", "reintentable": false}`.
 - Números (5.4): el código **no** garantiza las etiquetas (un número de "todos los motivos" presentado como de un motivo
   pasa si el par está en la fuente; va a la 5.6), los porcentajes sueltos del informe, los números en `no_cubierto` ni las generalizaciones sin base (una conclusión sacada de una muestra de tickets leídos); el significado va a la 5.6.
 

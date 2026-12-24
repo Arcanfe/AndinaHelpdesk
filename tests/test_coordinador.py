@@ -46,6 +46,8 @@ VERIFICACION = {"subagente": "datos", "motivo": "Se midió 'llegó tarde' en tod
 SINTESIS = {"causas": [{"causa": "Un grupo.", "periodo": "Desde un mes.", "numeros": [NUM], "fuentes": [F_DATOS]}],
             "contradicciones": [], "no_cubierto": []}
 INFORME = "# Informe\n\nRespuesta [" + F_DATOS + "]."
+# 5.5: con cobertura en el encargo, la redacción agrega la sección de alcance (como pide su prompt)
+INFORME_CON_ALCANCE = INFORME + "\n\n## Alcance de esta investigación\n\nNo se pudo hacer todo."
 
 
 class Falso:
@@ -70,7 +72,9 @@ class Falso:
             return json.dumps({"verificaciones": self.verificaciones}), {}
         if nombre == "sintesis":
             return json.dumps(SINTESIS), {}
-        return INFORME, {}
+        # Con cobertura en el encargo, o si el reintento pide la sección, la incluye
+        con_alcance = enc.SECCION_COBERTURA in texto or "Alcance de esta investigación" in texto
+        return (INFORME_CON_ALCANCE if con_alcance else INFORME), {}
 
     async def __call__(self, nombre: str, texto: str, *, tope_usd: float, reanudar: str | None = None) -> Corrida:
         self.llamadas.append({"nombre": nombre, "texto": texto, "tope_usd": tope_usd, "reanudar": reanudar})
@@ -212,7 +216,7 @@ def test_un_paso_que_falla_y_luego_pasa_conserva_las_fallas_en_el_historial(tmp_
     tickets = next(p for p in inv.pasos if p.clave == "tickets")
     assert tickets.historial == [{"intento": 1, "valida": True, "fallas": []}]
     assert not list((tmp_path / "03-tickets").glob("salida_intento1.*"))
-    assert inv.reintentos_por_tipo() == (1, {"numero_sin_respaldo": 1, "cita": 0, "formato": 0})
+    assert inv.reintentos_por_tipo() == (1, {"numero_sin_respaldo": 1, "cita": 0, "cobertura": 0, "formato": 0})
 
 
 def test_salida_intento1_de_texto_y_de_redaccion(tmp_path):
@@ -220,7 +224,7 @@ def test_salida_intento1_de_texto_y_de_redaccion(tmp_path):
     inv = _investigar(falso, tmp_path)
     assert (tmp_path / "03-tickets" / "salida_intento1.txt").read_text(encoding="utf-8") == "no es JSON"
     assert (tmp_path / "07-redaccion" / "salida_intento1.md").read_text(encoding="utf-8") == "sin título"
-    assert inv.reintentos_por_tipo() == (2, {"numero_sin_respaldo": 0, "cita": 0, "formato": 2})
+    assert inv.reintentos_por_tipo() == (2, {"numero_sin_respaldo": 0, "cita": 0, "cobertura": 0, "formato": 2})
 
 
 def test_un_paso_que_falla_dos_veces_no_cuenta_un_tercer_reintento(tmp_path):
@@ -401,7 +405,8 @@ def test_el_resumen_registra_pasos_verificaciones_costo_y_cobertura(tmp_path):
     assert [p["clave"] for p in resumen["pasos"]] == [p.clave for p in inv.pasos]
     assert resumen["verificaciones"] == [VERIFICACION] and resumen["cobertura"] == inv.cobertura
     assert next(p for p in resumen["pasos"] if p["clave"] == "tickets")["intentos"] == 2
-    assert (tmp_path / "informe.md").read_text(encoding="utf-8") == INFORME
+    assert (tmp_path / "informe.md").read_text(encoding="utf-8") == INFORME_CON_ALCANCE  # Hubo cobertura (5.5)
+    assert next(p for p in resumen["pasos"] if p["clave"] == "tickets")["estado"] == "invalido"
     for numero, carpeta in enumerate(["datos-que_cambio", "datos-entregas", "tickets", "revision",
                                       "datos-verificacion-1", "sintesis", "redaccion"], start=1):
         assert (tmp_path / f"{numero:02d}-{carpeta}" / "encargo.md").exists(), carpeta
@@ -411,3 +416,155 @@ def test_el_plan_dice_las_vueltas_y_el_tope():
     plan = coord._plan(PREGUNTA, PERIODO, HOY)
     assert "datos·que_cambio" in plan and "datos·entregas" in plan and "tickets" in plan
     assert f"{coord.TOPE_INVESTIGACION_USD} USD" in plan and f"máximo de vueltas: {coord.MAX_VUELTAS}" in plan
+
+
+# ---- Fallas y cobertura (5.5, bitácora #86) ----
+
+from claude_agent_sdk import ResultError  # noqa: E402
+
+
+def _api(estado: int) -> ResultError:
+    return ResultError("API Error", data={"is_error": True, "subtype": "success", "api_error_status": estado,
+                                          "terminal_reason": "api_error"}, exit_code=1)
+
+
+def _con_excepciones(falso: Falso, lanzar: dict[str, list[Exception]]):
+    """Envuelve el falso: las primeras llamadas de cada subagente lanzan las excepciones de la lista."""
+    async def correr(nombre, texto, *, tope_usd, reanudar=None):
+        if lanzar.get(nombre):
+            raise lanzar[nombre].pop(0)
+        return await falso(nombre, texto, tope_usd=tope_usd, reanudar=reanudar)
+    return correr
+
+
+def _investigar_con(correr, tmp_path) -> coord.Investigacion:
+    return asyncio.run(coord.investigar(PREGUNTA, PERIODO, correr=correr, hoy=HOY, carpeta=tmp_path, espera=0))
+
+
+def test_excepcion_transitoria_se_recupera_al_reintentar(tmp_path):
+    falso = Falso()
+    inv = _investigar_con(_con_excepciones(falso, {"tickets": [_api(429)]}), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "tickets")
+    assert paso.estado == "valido" and paso.falla is None
+    assert paso.fallas_api == [{"clase": "transitoria", "tipo": "limite_de_tasa", "mensaje": "API Error (exit code: 1)",
+                                "intento_api": 1}]
+    assert inv.cobertura == [] and inv.informe == INFORME and len(falso.de("tickets")) == 1
+
+
+def test_transitoria_que_se_repite_deja_el_paso_en_fallo(tmp_path):
+    inv = _investigar_con(_con_excepciones(Falso(), {"tickets": [_api(529), _api(529)]}), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "tickets")
+    assert paso.estado == "fallo" and paso.falla["clase"] == "transitoria" and len(paso.fallas_api) == 2
+
+
+def test_excepcion_permanente_la_investigacion_sigue_sin_ese_paso_y_lo_dice(tmp_path):
+    lanzar = {"tickets": [_api(401), _api(401)]}
+    falso = Falso()
+    inv = _investigar_con(_con_excepciones(falso, lanzar), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "tickets")
+    assert len(lanzar["tickets"]) == 1  # Permanente: no se reintentó
+    assert paso.estado == "fallo" and not paso.valida
+    assert paso.falla == {"clase": "permanente", "tipo": "autenticacion", "mensaje": "API Error (exit code: 1)",
+                          "intentado": "tickets", "intento": 1}
+    assert any(c.startswith("tickets: falló (permanente, autenticacion)") for c in inv.cobertura)
+    # Los demás pasos siguieron, y síntesis y redacción recibieron la cobertura
+    assert all(p.valida for p in inv.pasos if p.clave != "tickets") and inv.informe == INFORME_CON_ALCANCE
+    sintesis, redaccion = falso.de("sintesis")[0]["texto"], falso.de("redaccion")[0]["texto"]
+    assert enc.SECCION_COBERTURA in sintesis and "falló (permanente, autenticacion)" in redaccion
+    assert '"tickets"' not in sintesis.split(enc.SECCION_HALLAZGOS)[1].split(enc.SECCION_FUENTES)[0]
+    # Registro: falla.json y encargo.md del paso, y el estado en resumen.json
+    assert json.loads((tmp_path / "03-tickets" / "falla.json").read_text(encoding="utf-8"))["tipo"] == "autenticacion"
+    assert (tmp_path / "03-tickets" / "encargo.md").exists()
+    resumen = json.loads((tmp_path / "resumen.json").read_text(encoding="utf-8"))
+    assert next(p for p in resumen["pasos"] if p["clave"] == "tickets")["estado"] == "fallo"
+
+
+def _con_fin(falso: Falso, nombre: str, fin: str):
+    async def correr(n, texto, *, tope_usd, reanudar=None):
+        corrida = await falso(n, texto, tope_usd=tope_usd, reanudar=reanudar)
+        if n == nombre:
+            corrida.fin = fin
+        return corrida
+    return correr
+
+
+def test_paso_incompleto_con_salida_valida_se_usa_como_parcial(tmp_path):
+    falso = Falso()
+    inv = _investigar_con(_con_fin(falso, "tickets", "error_max_turns"), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "tickets")
+    assert paso.estado == "incompleto" and paso.parcial and paso.valida
+    assert '"parcial": true' in falso.de("sintesis")[0]["texto"]
+    assert any("tickets: terminó por un tope (error_max_turns); se usa su salida como parcial" in c
+               for c in inv.cobertura)
+
+
+def test_paso_incompleto_sin_salida_valida_no_se_reintenta_y_se_anota(tmp_path):
+    falso = Falso(respuestas={"tickets": [("no es JSON", {})]})
+    inv = _investigar_con(_con_fin(falso, "tickets", "error_max_budget_usd"), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "tickets")
+    assert paso.estado == "incompleto" and not paso.parcial and not paso.valida
+    assert len(falso.de("tickets")) == 1  # Un tope no se arregla reintentando
+    assert any("sin una salida válida" in c for c in inv.cobertura)
+
+
+def _con_errores_de_herramienta(falso: Falso, menciona_en_el_primero: bool):
+    """datos·entregas recibe dos no_disponible de entregas_tarde en su primera corrida."""
+    con_mencion = json.dumps({"hallazgos": _investigador(F_ENTREGAS)["hallazgos"],
+                              "no_cubierto": [{"texto": "entregas_tarde no respondió: no se midieron.", "fuentes": []}]})
+
+    async def correr(nombre, texto, *, tope_usd, reanudar=None):
+        corrida = await falso(nombre, texto, tope_usd=tope_usd, reanudar=reanudar)
+        if nombre == "datos" and "entregas tarde (qué transportadora" in texto:
+            corrida.errores_por_herramienta = {"entregas_tarde": {"no_disponible": 2}}
+            if menciona_en_el_primero:
+                corrida.texto_final = con_mencion
+        elif nombre == "datos" and "dilo en no_cubierto" in texto:  # El reintento corrige
+            corrida.texto_final = con_mencion
+        return corrida
+    return correr
+
+
+def test_herramienta_con_error_no_reportada_se_reintenta_con_el_mensaje(tmp_path):
+    falso = Falso()
+    inv = _investigar_con(_con_errores_de_herramienta(falso, False), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "datos·entregas")
+    assert paso.valida and paso.intentos == 2 and paso.errores_herramienta == {"entregas_tarde": {"no_disponible": 2}}
+    reintento = next(l for l in falso.de("datos") if l["reanudar"])
+    assert "la herramienta entregas_tarde falló 2 veces (no_disponible); dilo en no_cubierto" in reintento["texto"]
+    assert inv.reintentos_por_tipo()[1]["cobertura"] == 1
+    assert any("datos·entregas: la herramienta entregas_tarde devolvió error 2 veces" in c for c in inv.cobertura)
+    assert inv.informe == INFORME_CON_ALCANCE
+
+
+def test_herramienta_con_error_reportada_pasa_a_la_primera(tmp_path):
+    inv = _investigar_con(_con_errores_de_herramienta(Falso(), True), tmp_path)
+    paso = next(p for p in inv.pasos if p.clave == "datos·entregas")
+    assert paso.valida and paso.intentos == 1
+
+
+def test_redaccion_sin_alcance_con_cobertura_se_reintenta(tmp_path):
+    falso = Falso(respuestas={"redaccion": [(INFORME, {})]})  # Primero sin la sección de alcance
+    inv = _investigar_con(_con_excepciones(falso, {"tickets": [_api(401)]}), tmp_path)
+    redaccion = falso.de("redaccion")
+    assert len(redaccion) == 2 and "Alcance de esta investigación" in redaccion[1]["texto"]
+    assert inv.informe == INFORME_CON_ALCANCE
+
+
+def test_gather_no_pierde_los_pasos_que_terminaron(tmp_path, monkeypatch):
+    """Un paso que se rompe por un error del código (no de la API) no se lleva a los otros dos."""
+    original = coord.validar
+
+    def roto(subagente, texto, **kw):
+        if subagente == "tickets":
+            raise RuntimeError("un error del código")
+        return original(subagente, texto, **kw)
+
+    monkeypatch.setattr(coord, "validar", roto)
+    inv = _investigar_con(Falso(), tmp_path)
+    tickets = next(p for p in inv.pasos if p.clave == "tickets")
+    assert tickets.estado == "fallo" and tickets.falla["tipo"] == "interno" and "RuntimeError" in tickets.falla["mensaje"]
+    for clave, carpeta in (("datos·que_cambio", "01-datos-que_cambio"), ("datos·entregas", "02-datos-entregas")):
+        assert next(p for p in inv.pasos if p.clave == clave).valida
+        assert (tmp_path / carpeta / "salida.json").exists()
+    assert any("tickets: error interno del coordinador (RuntimeError)" in c for c in inv.cobertura)
+    assert inv.informe == INFORME_CON_ALCANCE

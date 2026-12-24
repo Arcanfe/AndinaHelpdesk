@@ -499,3 +499,53 @@ def test_contar_tickets_cuenta_todos_y_separa_sin_producto_y_sin_pedido(base):
 def test_contar_tickets_invalido_es_validacion(base, entrada, en_mensaje):
     error = _error(base, "contar_tickets", **entrada)
     assert error["tipo"] == "validacion" and en_mensaje in error["mensaje"], error
+
+
+# ---- Inyección de fallas (5.5, bitácora #86) ----
+
+async def _sesion_con_falla(ruta: Path, herramienta: str) -> dict:
+    params = StdioServerParameters(command=sys.executable, args=["-m", "mcp_investigacion"], cwd=str(RAIZ),
+                                   env={"ANDINA_RUTA_ANALITICA": str(ruta), consultas.VARIABLE_FALLAR: herramienta})
+    async with stdio_client(params) as (lectura, escritura):
+        async with ClientSession(lectura, escritura) as sesion:
+            await sesion.initialize()
+            fallada = await sesion.call_tool(herramienta, {"agrupar_por": "mes"})
+            otra = await sesion.call_tool("tasa_devoluciones", {"agrupar_por": "mes"})
+    return {"fallada": fallada, "otra": otra}
+
+
+def test_inyeccion_la_herramienta_devuelve_siempre_no_disponible(base):
+    r = asyncio.run(_sesion_con_falla(base, "entregas_tarde"))
+    assert r["fallada"].is_error
+    error = json.loads(r["fallada"].content[0].text)["error"]
+    assert error == {"tipo": "no_disponible", "reintentable": False,
+                     "mensaje": "La herramienta no está disponible en este momento."}
+    assert not r["otra"].is_error  # Las demás responden normal
+
+
+def test_inyeccion_con_un_nombre_que_no_existe_no_arranca(base, monkeypatch):
+    monkeypatch.setenv(consultas.VARIABLE_FALLAR, "no_existe")
+    proceso = _arrancar(base)
+    assert proceso.returncode == 1 and "no_existe" in proceso.stderr and proceso.stdout == ""
+
+
+def test_inyeccion_se_anuncia_en_el_log(base, monkeypatch):
+    monkeypatch.setenv(consultas.VARIABLE_FALLAR, "buscar_tickets")
+    proceso = _arrancar(base)  # stdin cerrado: arranca, anuncia y termina
+    assert "inyección de fallas activa" in proceso.stderr and "buscar_tickets" in proceso.stderr
+
+
+def test_sin_la_variable_no_hay_inyeccion():
+    assert consultas.herramienta_a_fallar({}) is None
+    assert consultas.herramienta_a_fallar({consultas.VARIABLE_FALLAR: " "}) is None
+    assert consultas.herramienta_a_fallar({consultas.VARIABLE_FALLAR: "contar_tickets"}) == "contar_tickets"
+    with pytest.raises(consultas.ErrorArranqueInvestigacion):
+        consultas.herramienta_a_fallar({consultas.VARIABLE_FALLAR: "procesar_reembolso"})
+
+
+def test_opciones_pasa_la_variable_al_servidor(monkeypatch):
+    from investigacion.subagentes import SERVIDOR, opciones
+    monkeypatch.delenv(consultas.VARIABLE_FALLAR, raising=False)
+    assert consultas.VARIABLE_FALLAR not in opciones("datos", "llave-falsa").mcp_servers[SERVIDOR]["env"]
+    monkeypatch.setenv(consultas.VARIABLE_FALLAR, "entregas_tarde")
+    assert opciones("datos", "llave-falsa").mcp_servers[SERVIDOR]["env"][consultas.VARIABLE_FALLAR] == "entregas_tarde"
