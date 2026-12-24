@@ -3,3 +3,4 @@ anthropic>=0.116
 mcp>=2.3
 pytest>=8
 claude-agent-sdk>=0.2.200
+jsonschema>=4

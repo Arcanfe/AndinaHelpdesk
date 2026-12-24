@@ -1,0 +1,15 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -567,9 +567,9 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
+     Dos casos: un pedido entregado (plazo y retornables) o uno cancelado que se pagó (4.3b: sin plazo ni retornables).
+     En los dos, el total y el límite sin supervisor. El mismo orden que `_disponibilidad` (#47).
+     """
+-    if pedido.estado not in (EstadoPedido.ENTREGADO, EstadoPedido.CANCELADO):
++    if pedido.estado == EstadoPedido.PENDIENTE:
+         raise ReglaBloqueada(
+-            f"Solo se pueden reembolsar pedidos en estado 'entregado', o cancelados que ya se pagaron; "
++            f"Un pedido pendiente todavía no se puede reembolsar; "
+             f"el pedido {pedido.numero} está '{pedido.estado.value}'."
+         )
+     cancelado = pedido.estado == EstadoPedido.CANCELADO

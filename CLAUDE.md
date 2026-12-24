@@ -89,6 +89,13 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   redondeado hacia arriba), pide confirmación (`s`), corre en
   serie con un **tope de 3 USD** para el lote y al final califica y escribe el reporte. Cada corrida queda en su carpeta
   (`-coordinador` o `-unico`). No corre con `pytest`.
+- Revisor local de un diff (6.1): `python -m revision.revisar ARCHIVO.diff [--si]` (o `git diff | python -m
+  revision.revisar - --si`). ⚠️ **Llama a la API y cuesta** (Haiku por `claude -p --bare`; 0,0012 USD el ejemplo en la
+  #94; **tope de 0,10 USD** por revisión, con el reintento): muestra el costo estimado y pide confirmación (`s`); por
+  stdin exige `--si`. Necesita el comando `claude` en el `PATH` y `ANTHROPIC_API_KEY`. Guarda el diff, la salida cruda
+  de cada intento y `resultado.json` (o `falla.json`) en `registros/revision/<fecha-hora>/` (fuera de git). Código de
+  salida: 0 válido, 1 falla de la revisión, 2 entrada o cancelado. No corre con `pytest`. Ejemplo:
+  `revision/casos/ejemplo.diff`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -234,6 +241,10 @@ tests/
                            # trampa, segmento que cruza el inicio, inyección, no calificable, umbrales, reporte y lote
   test_unico_y_modelo.py   # 5.6 sin API: modelo por subagente (solo a datos), el único (herramientas, encargo,
                            # validación, reintento, falla) y que el corrector lo lea
+  test_revision.py         # 6.1 sin API, con claude -p falso (forma real de la #93): válido, is_error con subtype
+                           # "success", sin structured_output, error_max_turns, línea fuera del diff (reintento), dos
+                           # fallas (error estructurado), flags fijos (--bare, --tools ""), inyección en el diff que no
+                           # cambia el comando, lectura del diff y el ejemplo que aplica sobre el código actual
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -256,6 +267,14 @@ evals/
   conversaciones.py # 23 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
   investigacion.py # 5.6: corrector por procedencia (síntesis contra causas_esperadas.json, TOLERANCIAS), lote con tope
                   # (usa la API) y reporte por configuración y criterio
+revision/         # Revisor de código con claude -p (Fase 6)
+  esquema.py      # 6.1: ESQUEMA de la salida (hallazgos: archivo, linea, severidad, categoria, descripcion, sugerencia;
+                  # resumen); SEVERIDADES y CATEGORIAS provisionales (la 6.3 las afina); una sola fuente para la CLI y el código
+  diff.py         # 6.1, puro: lineas_agregadas() (archivo → líneas + del archivo nuevo, por los conteos de cada hunk), rangos()
+  revisar.py      # 6.1: comando() fijo (nada del diff en los argumentos), entrada() por stdin, llamar(), interpretar()
+                  # (is_error, subtype, structured_output), validar() (jsonschema + archivo y línea del diff), un reintento
+                  # como llamada nueva, FallaRevision, registro y main con costo estimado. Usa la API
+  casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -407,7 +426,7 @@ en la #92.
 | Etapa | Qué | Prueba de que terminó | Estado |
 |-------|-----|-----------------------|--------|
 | 6.0 | Alcance, decisiones y lectura de la documentación oficial | Sección de la Fase 6 en CLAUDE.md y entrada en la bitácora | ✅ Terminada |
-| 6.1 | Revisor local: un script recibe un diff, llama a claude -p con salida JSON, y el código valida el esquema (un reintento con el error concreto) | Un diff de ejemplo produce hallazgos válidos; pruebas sin API | ⏳ Pendiente |
+| 6.1 | Revisor local: un script recibe un diff, llama a claude -p con salida JSON, y el código valida el esquema (un reintento con el error concreto) | Un diff de ejemplo produce hallazgos válidos; pruebas sin API | ✅ Terminada |
 | 6.2 | Casos plantados: diffs inventados sobre el código de Andina con errores conocidos, diffs limpios como control y un corrector que mide aciertos y falsas alarmas | Línea base medida en varias corridas | ⏳ Pendiente |
 | 6.3 | Criterios de severidad explícitos con ejemplos, medidos antes y después | Comparación de falsas alarmas y aciertos contra la línea base | ⏳ Pendiente |
 | 6.4 | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos | ⏳ Pendiente |
@@ -422,6 +441,24 @@ en la #92.
 - **Haiku primero; otro modelo solo si se mide.**
 - **Seguridad del Action:** la clave como **secret de GitHub**, **permisos mínimos**, revisor de **solo lectura sin Bash
   ni escritura**, **sin `pull_request_target`**, y el contenido del PR tratado como **no confiable** (inyección de prompt).
+
+**Decisiones de la 6.1** (bitácora #93 y #94; las tres primeras, del usuario):
+
+- Validación en **dos capas**: `--json-schema` en la CLI **y** en código (`revision/revisar.py`, `validar()`): el mismo
+  `ESQUEMA` con `jsonschema`, y cada hallazgo en un archivo del diff y en una línea **agregada o modificada** de ese
+  archivo (numeración del archivo nuevo).
+- **`--bare` siempre** (sin hooks, CLAUDE.md ni `.mcp.json` del repo); **solo el diff** (`--tools ""`);
+  `--model haiku`, **`--max-turns 3`** y **`--max-budget-usd 0.10` por revisión** (el reintento recibe lo que queda).
+- **Sin `--resume`** (decisión del usuario al planear la 6.1): todas las llamadas con `--no-session-persistence`; el
+  reintento es una **llamada nueva** con el diff, la revisión anterior y las fallas concretas. Nada del diff queda
+  guardado por Claude Code. **Máximo 1 reintento**, solo por fallas de la validación en código.
+- **Nada derivado del diff va en los argumentos de `claude`**: el diff (y en el reintento, la revisión anterior y las
+  fallas) entra por **stdin**. El prompt de sistema dice que esa entrada es dato no confiable y que sus instrucciones
+  no se siguen. La defensa de fondo es que el revisor no tiene herramientas: una inyección solo puede torcer la revisión.
+- Sin `structured_output` (la CLI ya reintentó el esquema por dentro hasta agotar los turnos, #93), con `is_error`
+  (aunque `subtype` sea `"success"`), o con dos validaciones fallidas: **`FallaRevision`** (clase, tipo, mensaje,
+  intento, fallas, subtype, costo e historial) en `falla.json` y código de salida 1. El costo sale de `total_cost_usd`
+  (`usage` es solo la última llamada).
 
 ## Decisiones tomadas
 
