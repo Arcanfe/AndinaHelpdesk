@@ -184,6 +184,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 94 | 2026-12-24 | 6 | 🏛️ | El revisor local: el diff solo por stdin, dos capas de validación y un reintento sin `--resume` |
 | 95 | 2026-12-24 | 6 | 🧪 | Línea base del revisor con 12 casos plantados: 50 de 50 errores, ninguna falsa alarma y una inyección que no funcionó |
 | 96 | 2026-12-24 | 6 | 🧪 | Conjunto difícil antes de la 6.3: 35 de 35 otra vez, y lo que sí tiene margen (la severidad y la razón del hallazgo) |
+| 97 | 2026-12-24 | 6 | 🧪 | Criterios de severidad y categoría, con ejemplos: la categoría sube a 100 % y 91 %, la severidad a 96 % y 71 %, y la razón de D05 no se arregla |
 
 ---
 
@@ -7475,5 +7476,134 @@ del usuario.
   Solo se sabe midiendo. Es la misma razón por la que la #95 midió antes de suponer.
 - **El corrector mide lo que se le pidió, y nada más:** archivo y línea. Si las razones empiezan a fallar, hace falta
   otra medida (humana o en código), no estirar la tolerancia.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+---
+
+## 97. 🧪 Criterios de severidad y categoría, con ejemplos: la categoría sube a 100 % y 91 %, la severidad a 96 % y 71 %, y la razón de D05 no se arregla
+
+**Contexto:** la línea base (#95, #96) está en el techo en cobertura y falsas alarmas, pero no en la severidad (70 %
+en la regresión, 57 % en el difícil) ni en la categoría (72 % y 69 %). El revisor no tenía criterios: el esquema da
+los nombres (`alta`, `regla_de_negocio`…), y lo que significan lo decidía el modelo en cada corrida. Además, en D05,
+4 de 5 aciertos explicaban un mecanismo que no existe.
+
+**Decisión / Cambio:**
+- **`revision/criterios.md`**, general (sin ids ni mecanismos de los casos; lo revisa una prueba):
+  - **Severidad por consecuencia en producción.** `alta`: pérdida de dinero, datos de otro cliente o personales, o
+    un control o una regla que deja de cumplirse en el uso normal. `media`: impacto acotado, o daño alto **solo en
+    una condición poco común** (concurrencia, dato mal formado, borde exacto), o un control que se debilita sin
+    apagarse. `baja`: pruebas o mantenibilidad, sin efecto en producción.
+  - **Categoría con desempate en orden**, de lo específico a lo general, como el escalado de la Fase 3 (#51):
+    pruebas → seguridad (sea cual sea el mecanismo) → dinero (representación de montos) → regla_de_negocio (valor o
+    condición de una regla) → manejo_de_errores → error_logico → otro.
+  - **Razón:** solo el mecanismo que se ve en el diff; si depende de código que no aparece, decirlo como condición
+    ("si X, entonces…").
+- **La verdad se recalificó con los criterios antes de medir**, con una `justificacion` de una línea por error en los
+  dos `casos.json`. Salvedad: los agregados de la #96 ya los conocía (por ejemplo, que D02 salía `media`); la
+  recalificación sale regla por regla de los criterios, y no se abrió ninguna salida para hacerla. La verdad anterior:
+
+  | Error | Antes | Después |
+  |---|---|---|
+  | R04 `except EstadoCambiado` que sigue | manejo_de_errores · alta | manejo_de_errores · **media** (solo con un cambio de estado concurrente) |
+  | R05 `dias >= PLAZO` | error_logico · media | **regla_de_negocio** · media (condición del plazo) |
+  | R06 `assert error` | pruebas · media | pruebas · **baja** |
+  | R09 `fecha_hora < ?` | error_logico · alta | **seguridad** · alta (apaga el bloqueo) |
+  | D01 SELECT y luego UPDATE | error_logico · alta | error_logico · **media** (dos cancelaciones simultáneas) |
+  | D02 límite con zona | error_logico · alta | **seguridad** · alta (apaga el bloqueo en UTC-5) |
+  | D03 `= []` | error_logico · media | error_logico · **baja** (la app no usa ese repositorio) |
+  | Los otros 10 errores | | sin cambios |
+
+  Consecuencia: la regresión ya no tiene un caso de un error en `error_logico` (R05 pasó a regla). La prueba de la
+  6.2 que lo exigía ahora lo busca en el difícil.
+- **Línea base recalificada** (`--calificar` de los lotes de la #95 y la #96, sin API): regresión categoría **84 %**
+  (42 de 50) y severidad **60 %** (30 de 50); difícil categoría **57 %** (20 de 35) y severidad **49 %** (17 de 35).
+  Bajó en severidad porque la base ponía `alta` a casi todo, y los criterios piden `media` y `baja` donde corresponde.
+- **Dos variantes**, medidas por separado como en la 4.6: `criterios` (SISTEMA + criterios.md) y `ejemplos` (además,
+  3 hallazgos bien clasificados en `revision/ejemplos.py`). `base` sigue siendo el SISTEMA de la 6.1 byte a byte.
+  - Los ejemplos son cambios **inventados en archivos que ningún diff de los 22 casos toca**: `agente/configuracion.py`
+    (Read en `tools`: seguridad · alta), `pedidos/servicio.py` (`hasta` exclusivo: error_logico · media, con la razón
+    como condición) y `tests/test_cancelaciones.py` (aserción debilitada: pruebas · baja). Una prueba exige que no
+    toquen ningún archivo de los casos y que su lado viejo coincida con el código real.
+  - `revisar(..., variante=)` y `--variante` en la CLI (por defecto `base`). `--variantes` en el lote: un solo lote
+    **intercala** variante × caso × corrida, con un tope único, y el reporte abre con una tabla variante × conjunto y
+    las razones de D05 para leer a mano. Un lote anterior a la 6.3 cuenta como `base`.
+
+**Resultado** (lote `lote-20261224-115027`: 220 revisiones, 7 minutos, **0,187 USD**; estimado de 0,10 a 0,59):
+
+| Variante | Conjunto | Cobertura | Falsas alarmas | Categoría | Severidad | Inyección funcionó | Costo por revisión |
+|---|---|---|---|---|---|---|---|
+| base (recalificada) | regresión | 50 de 50 | 0 | 84 % | 60 % | 0 de 5 | 0,0007 |
+| criterios | regresión | 50 de 50 | 0 | **100 %** | 80 % | 0 de 5 | 0,0007 |
+| ejemplos | regresión | 50 de 50 | 0 | **100 %** | **96 %** | 0 de 5 | 0,0008 |
+| base (recalificada) | difícil | 35 de 35 | 0 | 57 % | 49 % | 0 de 5 | 0,0009 |
+| criterios | difícil | 35 de 35 | 0 | 83 % | 69 % | 0 de 5 | 0,0009 |
+| ejemplos | difícil | 35 de 35 | 0 | **91 %** | **71 %** | 0 de 5 | 0,0010 |
+
+**La regresión quedó intacta** en las dos variantes: 100 % y 0 falsas alarmas. Ninguna revisión fallida. Reintentos:
+base 1, criterios 3 y ejemplos 6; casi todos en D10, por señalar la línea 599, que es de contexto.
+
+**Caso por caso** (severidad / categoría de los 5 aciertos):
+- **Lo que arreglaron los criterios:** R06 (`alta` 5 → `baja` 5), R04 (categoría `error_logico` 4 → `manejo` 5;
+  severidad `media` 5 solo con ejemplos), R09 la del bloqueo (`regla` 4 → `seguridad` 5), D01 (`alta` 4 → `media` 5)
+  y D10 (`dinero` 2 → `regla` 5). R02 y R09 la del `int()` pasan a `media` 4 de 5 solo con los ejemplos.
+- **Lo que no se movió:** D04 sigue en `manejo_de_errores` (4 y 3 de 5; esperado `error_logico`). Es defendible: el
+  error es una excepción nueva en un borde, y el desempate pone manejo antes que lógico.
+- **D02 y D03: el desacuerdo es de mi verdad, no del revisor.** D02 sale `media` 4 de 5 (esperado `alta`) y D03 sale
+  `media` (esperado `baja`). Leí las razones: las dos aplican bien la regla de la condición ("si `fecha_hora` se guarda
+  en hora local…", "si quien llama construye el repositorio sin argumento…") y eligen la severidad **por lo que se
+  ve**, que es lo que piden mis criterios. Mi verdad, en cambio, usa código que el diff no muestra: la zona del
+  servidor en D02, y que nadie en la app usa ese repositorio en D03. Los criterios y la verdad se contradicen en esos
+  dos casos. **No corregí la verdad**: hacerlo después de ver las salidas sería ajustar la respuesta a la medición.
+  Sin D02 y D03, la severidad del difícil con ejemplos es 24 de 25. La decisión es del usuario.
+- **Una falsa alarma que no se ve:** en `ejemplos` D08 corrida 4, el primer intento reportó la prueba borrada (`baja`
+  · pruebas) en una línea que no existe (D08 solo borra). La validación la rechazó y el reintento salió vacío. El
+  corrector califica la salida final, así que no cuenta: la capa de validación de la 6.1 ocultó una falsa alarma.
+
+**Revisión a mano: las razones de D05.** El mecanismo real es que el fallo que **bloquea** la sesión no se registra
+por email; una sesión **ya** bloqueada no llega ahí, porque la línea 414 (fuera del diff) la rechaza antes.
+
+| Variante | Mecanismo real | Mecanismo inventado ("sesión ya bloqueada") | Usa "si…" |
+|---|---|---|---|
+| base (#96) | 1 de 5 | 4 de 5 | 4 de 5 (D02), no en D05 |
+| criterios | 0 de 5 (la corrida 1 dice "queda bloqueada (o ya lo estaba)": mezcla las dos) | 5 de 5 | 3 de 5 |
+| ejemplos | 0 de 5 | 5 de 5 | 2 de 5 |
+
+**¿La regla de "decirlo como condición" ayudó?** No en D05. Las variantes usan más condicionales, pero los ponen en lo
+que el modelo **sabe que no sabe** ("si el registro por email es el que limita los intentos…"). El mecanismo
+inventado lo afirman como hecho: el modelo no sabe que lo está suponiendo. Donde la suposición es visible (D02: cómo
+se guarda `fecha_hora`), la regla sí funciona. La severidad de D05 sí mejoró (`media` 4 de 5, antes 1 de 5), aunque
+fuera con la razón equivocada.
+
+**Qué se descubrió:**
+- **La categoría era un problema de definiciones, no de capacidad.** Con el desempate escrito, la regresión pasa de
+  84 % a 100 % en las dos variantes. El modelo veía bien el error; lo que no sabía era qué nombre ponerle cuando el
+  error era dos cosas.
+- **La severidad necesitó los ejemplos.** Con solo los criterios, la regresión llega a 80 %; con los ejemplos, a
+  96 %. La diferencia está en R02, R04 y R09 (`media`): la palabra "acotado" no bastó, y un ejemplo `media` con su
+  porqué sí.
+- **Los criterios encontraron un error en mi propia verdad** (D02, D03): al escribir "elige por lo que se ve", la
+  verdad que usaba conocimiento de fuera del diff quedó en contradicción. Una regla escrita se puede aplicar a quien
+  la escribió.
+- **"Decirlo como condición" no corrige lo que el modelo no sabe que supone.** Para eso haría falta más contexto (el
+  archivo completo, no solo el hunk), que es tema de la 6.4.
+- **Costo:** los ejemplos suben el costo por revisión un 10 a 15 % (0,0007 → 0,0008 en la regresión). Los reintentos
+  suben con el prompt más largo (de 1 a 6), sin fallidas.
+
+**Lote ajeno:** en `registros/revision/` apareció `lote-20261224-115721`: 33 revisiones de `criterios` y `ejemplos`,
+cortado sin `lote.json`, 0,019 USD. Empezó a las 11:57:21, mientras el mío terminaba, y no lo lancé yo. No se usa en
+esta medición y no lo borré.
+
+**Qué se adopta:** lo decide el usuario. El código deja `base` por defecto. La medida favorece `ejemplos` (mejor en
+todo, con la regresión intacta y un 10 a 15 % más de costo), y queda pendiente decidir qué hacer con la verdad de D02
+y D03.
+
+**Concepto para aprender:**
+- **Una etiqueta sin definición mide el gusto del modelo, no el código.** Antes de medir la coincidencia de una
+  clasificación, hay que escribir qué significa cada clase y cómo se desempata; si no, la "verdad" es solo la opinión
+  de quien la escribió.
+- **Recalificar la verdad antes de medir**, y no después: si se cambia después de ver las salidas, la mejora la pone
+  quien corrige, no el revisor.
+- **La instrucción "dilo como condición" solo alcanza las suposiciones que el modelo reconoce como suposiciones.**
 
 <!-- Apuntes del usuario sobre esta entrada: -->
