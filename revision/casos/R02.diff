@@ -1,0 +1,12 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -626,7 +626,7 @@
+ 
+ def _total_reembolsado(reembolsos: list[Reembolso]) -> Decimal:
+     """Suma de los reembolsos de un pedido. La usan el detalle y las reglas, para que siempre coincidan."""
+-    return sum((r.monto for r in reembolsos), Decimal("0"))
++    return Decimal(sum(float(r.monto) for r in reembolsos))
+ 
+ 
+ def _valor_retornable(pedido: Pedido) -> Decimal:

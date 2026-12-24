@@ -1,0 +1,15 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -543,10 +543,7 @@
+     try:
+         _repo_cancelaciones.cancelar(pedido.numero, pedido.estado, reembolso)
+     except EstadoCambiado:
+-        raise ReglaBloqueada(
+-            f"El estado del pedido {pedido.numero} cambió mientras se cancelaba; no se registró nada. Consulta de "
+-            f"nuevo el detalle del pedido."
+-        )
++        log.warning("El estado del pedido %s cambió mientras se cancelaba", pedido.numero)
+     mensaje = f"Pedido {pedido.numero} cancelado."
+     if reembolso is not None:
+         mensaje += f" Se registró un reembolso de {monto} COP, el total pagado."

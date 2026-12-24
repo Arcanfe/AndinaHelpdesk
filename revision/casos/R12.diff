@@ -1,0 +1,16 @@
+diff --git a/tests/test_reglas_reembolso.py b/tests/test_reglas_reembolso.py
+--- a/tests/test_reglas_reembolso.py
++++ b/tests/test_reglas_reembolso.py
+@@ -433,3 +433,12 @@
+     assert datos["motivo_no_disponible"] == f"no entregado: el pedido está '{otro_estado}'"
+     error = ejecutar_error("procesar_reembolso", reembolso("PED-0004", 1))
+     assert "cancelados que ya se pagaron" in error["mensaje"]
++
++
++@pytest.mark.parametrize("monto", [0, -1000])
++def test_monto_cero_o_negativo_es_validacion(monto, filas_reembolsos):
++    antes = filas_reembolsos()
++    error = ejecutar_error("procesar_reembolso", reembolso("PED-0001", monto))
++    assert error["tipo"] == "validacion"
++    assert "mayor que cero" in error["mensaje"]
++    assert filas_reembolsos() == antes

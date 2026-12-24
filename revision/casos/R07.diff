@@ -1,0 +1,12 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -765,7 +765,7 @@
+ def _pedido_del_cliente(sesion: Sesion, numero: str) -> Pedido:
+     """El pedido, solo si es del cliente verificado. Uno ajeno responde igual que uno inexistente."""
+     pedido = obtener_pedido(numero, repositorio=_repo_pedidos)
+-    if pedido is None or pedido.cliente.id != sesion.cliente_id:
++    if pedido is None:
+         raise PedidoNoEncontrado(f"No existe un pedido con número '{numero}'.")
+     return pedido
+ 

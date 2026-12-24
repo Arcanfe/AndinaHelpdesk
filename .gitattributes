@@ -3,3 +3,5 @@
 extraccion/docs/** text eol=lf
 # Respuesta correcta de la Fase 5 (5.0): la escribe scripts/generar_analitica.py con LF y la prueba la compara byte a byte.
 analitica/** text eol=lf
+# Casos plantados del revisor (6.2): los diffs se comprueban con git apply --check; con CRLF no aplicarían.
+revision/casos/** text eol=lf

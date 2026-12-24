@@ -1,0 +1,18 @@
+diff --git a/base_datos/conexion.py b/base_datos/conexion.py
+--- a/base_datos/conexion.py
++++ b/base_datos/conexion.py
+@@ -41,12 +41,12 @@
+ 
+ def _columnas(con: sqlite3.Connection) -> dict[str, set[str]]:
+     """Tabla → nombres de sus columnas (sin las tablas internas de SQLite)."""
+-    tablas = [
++    nombres = [
+         fila[0]
+         for fila in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+     ]
+     # El nombre de la tabla sale de sqlite_master, no de quien llama: no hay riesgo de inyección en el PRAGMA.
+-    return {t: {c[1] for c in con.execute(f"PRAGMA table_info({t})")} for t in tablas}
++    return {t: {c[1] for c in con.execute(f"PRAGMA table_info({t})")} for t in nombres}
+ 
+ 
+ def diferencias_de_esquema(ruta: Path, esquema: Path = ESQUEMA) -> list[str]:

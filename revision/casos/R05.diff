@@ -1,0 +1,12 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -588,7 +588,7 @@
+             f"puede verificar el plazo de {PLAZO_REEMBOLSO_DIAS} días para reembolsos. No se registró el reembolso "
+             f"de {monto} COP. Disponible para reembolso: 0 COP."
+         )
+-    if not cancelado and dias > PLAZO_REEMBOLSO_DIAS:
++    if not cancelado and dias >= PLAZO_REEMBOLSO_DIAS:
+         raise ReglaBloqueada(
+             f"Los reembolsos solo se pueden pedir dentro de los {PLAZO_REEMBOLSO_DIAS} días siguientes a la "
+             f"entrega. El pedido {pedido.numero} se entregó el {pedido.fecha_entrega.isoformat()} (hace {dias} "

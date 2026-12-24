@@ -1,0 +1,15 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -635,7 +635,10 @@
+ 
+ 
+ def _dias_desde_entrega(pedido: Pedido) -> int | None:
+-    """Días entre la entrega y hoy (`_hoy()`), o None si el pedido no tiene fecha de entrega."""
++    """Días completos desde la fecha de entrega hasta hoy (`_hoy()`): 0 el mismo día de la entrega.
++
++    None si el pedido no tiene fecha de entrega; las reglas de reembolso bloquean ese caso.
++    """
+     if pedido.fecha_entrega is None:
+         return None
+     return (_hoy() - pedido.fecha_entrega).days

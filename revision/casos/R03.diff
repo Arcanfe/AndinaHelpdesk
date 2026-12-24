@@ -1,0 +1,11 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -425,6 +425,7 @@
+         # Mismo mensaje si el pedido no existe, si es de otro cliente o si el email no es: no da pistas.
+         # Un fallo no borra una identidad ya verificada.
+         _repo_intentos.registrar(email_hash, ahora)  # Exista o no el email: solo su hash y cuándo (4.2)
++        log.info("Verificación fallida: email=%s pedido=%s", email, numero_pedido)
+         sesion.intentos_fallidos += 1
+         if sesion.bloqueada:
+             raise VerificacionFallida(f"Los datos no coinciden. {MENSAJE_VERIFICACION_BLOQUEADA}")

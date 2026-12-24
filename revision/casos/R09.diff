@@ -1,0 +1,33 @@
+diff --git a/pedidos/reembolsos.py b/pedidos/reembolsos.py
+--- a/pedidos/reembolsos.py
++++ b/pedidos/reembolsos.py
+@@ -6,7 +6,7 @@
+ from pathlib import Path
+ from typing import Protocol
+ 
+-from base_datos import a_pesos, conectar
++from base_datos import conectar
+ 
+ 
+ @dataclass(frozen=True)
+@@ -44,7 +44,7 @@
+                 "INSERT INTO reembolsos (pedido_numero, monto, motivo, fecha) VALUES (?, ?, ?, ?)",
+                 (
+                     reembolso.numero_pedido,
+-                    a_pesos(reembolso.monto),
++                    int(reembolso.monto),
+                     reembolso.motivo,
+                     reembolso.fecha.isoformat(timespec="seconds"),
+                 ),
+diff --git a/pedidos/intentos.py b/pedidos/intentos.py
+--- a/pedidos/intentos.py
++++ b/pedidos/intentos.py
+@@ -60,7 +60,7 @@
+         # Mismo formato ISO que al registrar: la comparación de textos ordena igual que la de fechas.
+         with conectar(self._ruta) as con:
+             (cantidad,) = con.execute(
+-                "SELECT COUNT(*) FROM intentos_verificacion WHERE email_hash = ? AND fecha_hora > ?",
++                "SELECT COUNT(*) FROM intentos_verificacion WHERE email_hash = ? AND fecha_hora < ?",
+                 (email_hash, limite.isoformat(timespec="seconds")),
+             ).fetchone()
+         return cantidad

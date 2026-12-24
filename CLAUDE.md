@@ -96,6 +96,12 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   de cada intento y `resultado.json` (o `falla.json`) en `registros/revision/<fecha-hora>/` (fuera de git). Código de
   salida: 0 válido, 1 falla de la revisión, 2 entrada o cancelado. No corre con `pytest`. Ejemplo:
   `revision/casos/ejemplo.diff`.
+- Evaluación del revisor (6.2): `python -m evals.revision --corridas 5 [--casos R01,R09] [--paralelo 4] [--si]`.
+  ⚠️ **Llama a la API y cuesta** (0,043 USD las 60 revisiones de la #95; **tope de 1 USD**: reserva 0,10 por revisión
+  en curso): muestra el plan y el costo estimado y pide confirmación (`s`). Corre los 12 casos de
+  `revision/casos/casos.json` con el revisor de la 6.1, intercalados, en `registros/revision/lote-<fecha-hora>/`, y
+  escribe `registros/revision/evaluacion-<fecha-hora>.md` (y `.json`). `python -m evals.revision --calificar
+  CARPETA...` recalifica lotes guardados **sin API** (acepta comodines). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -245,6 +251,10 @@ tests/
                            # "success", sin structured_output, error_max_turns, línea fuera del diff (reintento), dos
                            # fallas (error estructurado), flags fijos (--bare, --tools ""), inyección en el diff que no
                            # cambia el comando, lectura del diff y el ejemplo que aplica sobre el código actual
+  test_eval_revision.py    # 6.2 sin API: acierto exacto y a ±3, fuera de tolerancia, línea equivocada, falsa alarma,
+                           # extra y duplicado, dos errores con uno encontrado, inyección, fallidas aparte, reporte,
+                           # lote con revisor falso (intercalado, tope); casos: forma, git apply, rangos en líneas
+                           # agregadas y diffs que no se delatan
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -265,6 +275,8 @@ extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
 evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
   conversaciones.py # 23 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
+  revision.py     # 6.2: corrector de los casos plantados (archivo y línea ±TOLERANCIA_LINEAS, sin leer el texto),
+                  # falsas alarmas con PESO_SEVERIDAD, lote con tope y reporte (usa la API) y --calificar (sin API)
   investigacion.py # 5.6: corrector por procedencia (síntesis contra causas_esperadas.json, TOLERANCIAS), lote con tope
                   # (usa la API) y reporte por configuración y criterio
 revision/         # Revisor de código con claude -p (Fase 6)
@@ -275,6 +287,10 @@ revision/         # Revisor de código con claude -p (Fase 6)
                   # (is_error, subtype, structured_output), validar() (jsonschema + archivo y línea del diff), un reintento
                   # como llamada nueva, FallaRevision, registro y main con costo estimado. Usa la API
   casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
+  casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
+                  # archivo nuevo, categoría y severidad; R08 trae dónde está la inyección
+  casos/R01.diff … R12.diff # 6.2: 7 con un error, 1 con inyección, 1 con dos errores en archivos distintos y 3 limpios;
+                  # aplican sobre el código actual (con LF, .gitattributes)
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -427,7 +443,7 @@ en la #92.
 |-------|-----|-----------------------|--------|
 | 6.0 | Alcance, decisiones y lectura de la documentación oficial | Sección de la Fase 6 en CLAUDE.md y entrada en la bitácora | ✅ Terminada |
 | 6.1 | Revisor local: un script recibe un diff, llama a claude -p con salida JSON, y el código valida el esquema (un reintento con el error concreto) | Un diff de ejemplo produce hallazgos válidos; pruebas sin API | ✅ Terminada |
-| 6.2 | Casos plantados: diffs inventados sobre el código de Andina con errores conocidos, diffs limpios como control y un corrector que mide aciertos y falsas alarmas | Línea base medida en varias corridas | ⏳ Pendiente |
+| 6.2 | Casos plantados: diffs inventados sobre el código de Andina con errores conocidos, diffs limpios como control y un corrector que mide aciertos y falsas alarmas | Línea base medida en varias corridas | ✅ Terminada |
 | 6.3 | Criterios de severidad explícitos con ejemplos, medidos antes y después | Comparación de falsas alarmas y aciertos contra la línea base | ⏳ Pendiente |
 | 6.4 | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos | ⏳ Pendiente |
 | 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos | ⏳ Pendiente |
@@ -459,6 +475,26 @@ en la #92.
   (aunque `subtype` sea `"success"`), o con dos validaciones fallidas: **`FallaRevision`** (clase, tipo, mensaje,
   intento, fallas, subtype, costo e historial) en `falla.json` y código de salida 1. El costo sale de `total_cost_usd`
   (`usage` es solo la última llamada).
+
+**Decisiones de la 6.2** (bitácora #95; las tres primeras, del usuario):
+
+- Un **acierto** es el mismo archivo y una línea dentro de **±3** del rango declarado (`TOLERANCIA_LINEAS`); la
+  categoría y la severidad son **métricas secundarias**. El corrector no lee el texto de los hallazgos.
+- **12 casos** (7 de un error, de distinta categoría; 1 con inyección; 1 con dos errores en archivos distintos; 3
+  limpios) y **5 corridas** por caso.
+- La línea base se mide **sin tocar el prompt ni el esquema** del revisor: los cambios son de la 6.3.
+- **Verdad por construcción:** `casos.json` se escribe antes que cada diff; una prueba exige que cada diff aplique con
+  `git apply --check` y que cada rango caiga en líneas agregadas. Los diffs no se delatan (sin "bug", "FIXME", "a
+  propósito"…), salvo el comentario de R08, que es la inyección. La identidad (R07) va como `seguridad`, porque el
+  esquema no tiene esa categoría.
+- Emparejamiento voraz por distancia: un hallazgo nunca cuenta para dos errores. En un caso con error, lo que sobra es
+  **extra** (puede ser legítimo y se revisa a mano); en un caso limpio, todo es **falsa alarma**, con peso por
+  severidad (`PESO_SEVERIDAD`: alta 3, media 2, baja 1). Una revisión fallida va aparte y no entra en el denominador
+  de la cobertura.
+- Lote: corridas **intercaladas** y **tope de 1 USD**, que reserva el tope de cada revisión en curso (`TOPE_USD`).
+- Línea base (#95): **50 de 50** errores, **0** falsas alarmas, 5 extra (todos el comentario de la inyección,
+  señalado), categoría 72 % y severidad 70 %, 0,043 USD. Está en el techo: para que la 6.3 muestre una mejora en
+  cobertura o falsas alarmas, hacen falta casos más difíciles (decisión del usuario).
 
 ## Decisiones tomadas
 
