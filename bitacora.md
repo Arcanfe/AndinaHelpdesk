@@ -174,6 +174,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 84 | 2026-12-23 | 5 | 🧪 | Primera investigación con la verificación de números, y el historial de intentos que faltaba |
 | 85 | 2026-12-23 | 5 | 🧪 | La verificación atrapa 8 números en una corrida, y cierre de la 5.4 |
 | 86 | 2026-12-23 | 5 | 🏛️ | Fallas y cobertura: "no pude buscar" no es "busqué y no había nada" |
+| 87 | 2026-12-23 | 5 | 🧪 | Una herramienta caída a propósito: la cobertura llega al informe, y cierre de la 5.5 |
 
 ---
 
@@ -6411,5 +6412,78 @@ hay retrasos.
   no. La lista de qué es transitorio vive en código, con pruebas, no en la intuición de cada corrida.
 - **La cobertura es parte de la respuesta.** Un informe sin su alcance hace pasar un hueco por un hallazgo. Lo que no se
   pudo hacer tiene que llegar hasta el lector, y el código lo exige.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 87. 🧪 Una herramienta caída a propósito: la cobertura llega al informe, y cierre de la 5.5
+
+**Contexto:** primera investigación real con la inyección de fallas de la 5.5 (#86): `2026-12-23_210330-coordinador`,
+del usuario, con `ANDINA_FALLAR_HERRAMIENTA=contar_tickets`, la pregunta y el período de prueba. `contar_tickets`
+devolvió siempre `{"tipo": "no_disponible", "reintentable": false}`. Es la herramienta de conteo del subagente de
+tickets (#75).
+
+**La cadena de la falla funcionó de punta a punta:**
+1. **Aviso de la inyección** en la consola y en el log del servidor.
+2. **`errores_herramienta`** registrado en el paso de tickets: `contar_tickets`, `no_disponible` ×4.
+3. **Cobertura del coordinador:** una línea con la herramienta, las veces y el tipo.
+4. **`cobertura_recibida`** en síntesis y redacción: la sección "Cobertura de la investigación" llegó a los dos encargos.
+5. **"Alcance de esta investigación"** en el informe.
+
+**El subagente de tickets no inventó.** Sin `contar_tickets`, usó el `total` de `buscar_tickets` con `limite=1` como
+conteo real: es un número que devuelve la herramienta, citable y verificable (la 5.4 lo acepta). Lo que contó leyendo
+las muestras de textos lo marcó como `declarado`. Encontró otra vía legítima en lugar de concluir "no hay tickets" o de
+contar a ojo y llamarlo medido.
+
+**El "Alcance" exagera un poco lo perdido:** dice que no hubo conteos de tickets por categoría y mes, pero el subagente
+sí los obtuvo por la vía de `buscar_tickets`. **Se equivoca hacia la prudencia:** declara un hueco más grande que el
+real, no esconde uno. Es el error barato. El contrario, decir "no hay datos" cuando no se pudo buscar, es justo lo que
+la 5.5 quería evitar. Que el alcance describa con exactitud qué se recuperó por otra vía es significado, y va a la 5.6.
+
+**Aun con la herramienta caída, el informe salió completo:**
+- **Causa A:** 83/389 frente a 8/442, los dos modelos (Brisa Pro y Brisa Lite) por separado y el **control** con Audio
+  Ficticio Global.
+- **Causa B:** 25/196 con **tres controles**.
+- **Trampa:** 5,36 % en diciembre.
+- **Contradicción** con el informe de calidad.
+
+La herramienta que faltó era de apoyo (tickets) y había un camino alternativo; las dos causas salen de las herramientas
+de datos. Una caída de `tasa_devoluciones` o `entregas_tarde` pondría a prueba otra cosa: si el informe marca la causa
+como no comprobada en lugar de descartarla.
+
+**Reintentos: 3**, cada uno corregido en el segundo intento:
+- una **cita equivocada** real (un número citado a una fuente que no lo tenía);
+- una **suma rechazada por diseño** (la regla estricta de la #85);
+- un **formato**.
+
+Ninguno fue por no reportar la herramienta caída: el subagente de tickets nombró `contar_tickets` en `no_cubierto` a la
+primera.
+
+**Los errores de validación** (4, filtros mal escritos y corregidos en la llamada siguiente) quedaron **registrados** en
+`errores_herramienta` y **no se exigieron** en `no_cubierto`. Así lo decidió el usuario (opción 1 de la #86: solo los
+errores que no son del modelo). No hubo reintentos por ellos.
+
+**Costo:** **0,102 USD**, frente a 0,106 USD (#85) y 0,094 USD (#84). La falla no encareció la investigación.
+
+**Cierre de la 5.5:**
+- **Hecho:**
+  - excepciones clasificadas (transitoria: un reintento; permanente: sin él), sin tumbar la investigación;
+  - pasos `fallo` e `incompleto` (salida parcial);
+  - errores de herramienta contados por herramienta y tipo, y exigidos en `no_cubierto` cuando son "no pude buscar";
+  - cobertura hasta el informe, con "Alcance de esta investigación";
+  - inyección de fallas en el servidor.
+- **Medido:** una corrida real con una herramienta caída. La falla se registró en cada nivel, el informe la declaró y las
+  causas, el control, la trampa y la contradicción se mantuvieron.
+- **No probado en real:** las excepciones de la API (429, 5xx, autenticación) y los fines por tope. Están cubiertos con
+  pruebas sin API; provocarlos a propósito en una corrida real no tiene una vía limpia como la inyección.
+- **Queda para la 5.6:** que el alcance describa con exactitud lo perdido y lo recuperado por otra vía.
+
+**Lo aprendido:**
+- **Una herramienta caída no es una investigación perdida** si cada nivel sabe que cayó. El subagente buscó otra vía, el
+  coordinador lo anotó y el informe lo dijo. Nada de eso dependió de que el modelo "se diera cuenta": lo exigió el
+  código.
+- **Con un hueco, mejor exagerarlo que esconderlo.** Un alcance prudente de más hace que el lector desconfíe un poco de
+  más. Uno optimista lo hace confiar en algo que no se midió.
+- **La inyección de fallas hace barata la prueba real.** Una variable de entorno reproduce una caída sin esperar a que
+  ocurra, por el mismo precio que una corrida normal.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
