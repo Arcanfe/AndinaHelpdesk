@@ -1,0 +1,14 @@
+diff --git a/pedidos/intentos.py b/pedidos/intentos.py
+--- a/pedidos/intentos.py
++++ b/pedidos/intentos.py
+@@ -15,8 +15,8 @@
+ 
+ 
+ def normalizar_email(email: str) -> str:
+-    """Minúsculas y sin espacios (en ningún lugar): ' Ana.Gomez@Example.com ' → 'ana.gomez@example.com'."""
+-    return "".join(email.split()).lower()
++    """Sin espacios (en ningún lugar): ' Ana.Gomez@Example.com ' → 'Ana.Gomez@Example.com'."""
++    return "".join(email.split())
+ 
+ 
+ def hash_email(email: str, clave: str) -> str:

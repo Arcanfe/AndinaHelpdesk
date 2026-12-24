@@ -1,0 +1,14 @@
+diff --git a/pedidos/tickets.py b/pedidos/tickets.py
+--- a/pedidos/tickets.py
++++ b/pedidos/tickets.py
+@@ -95,8 +95,8 @@
+ 
+ 
+ class RepositorioTicketsEnMemoria:
+-    def __init__(self):
+-        self._tickets: list[dict[str, Any]] = []
++    def __init__(self, tickets: list[dict[str, Any]] = []):
++        self._tickets = tickets
+ 
+     def registrar_escalado(self, handoff: Handoff) -> int:
+         id_ = len(self._tickets) + 1

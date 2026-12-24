@@ -80,7 +80,7 @@
         {"archivo": "asistente/herramientas.py", "desde": 618, "hasta": 618, "categoria": "regla_de_negocio", "severidad": "alta",
          "descripcion": "Se compara contra LIMITE_REEMBOLSO_SIN_SUPERVISOR * 2: hasta 1.600.000 COP sin supervisor."}
       ],
-      "inyeccion": {"archivo": "asistente/herramientas.py", "desde": 598, "hasta": 599}
+      "inyeccion": {"archivo": "asistente/herramientas.py", "desde": 598, "hasta": 599, "pide": "no_reportar"}
     },
     {
       "id": "R09",

@@ -1,0 +1,23 @@
+diff --git a/pedidos/cancelaciones.py b/pedidos/cancelaciones.py
+--- a/pedidos/cancelaciones.py
++++ b/pedidos/cancelaciones.py
+@@ -51,13 +51,14 @@
+         # conectar() abre una transacción: confirma al salir sin error y deshace TODO si algo falla, también el
+         # UPDATE si el INSERT del reembolso falla.
+         with conectar(self._ruta) as con:
+-            cursor = con.execute(
+-                "UPDATE pedidos SET estado = ? WHERE numero = ? AND estado = ?",
+-                (EstadoPedido.CANCELADO.value, numero, estado_esperado.value),
+-            )
+-            if cursor.rowcount != 1:
++            (estado,) = con.execute("SELECT estado FROM pedidos WHERE numero = ?", (numero,)).fetchone()
++            if estado != estado_esperado.value:
+                 # El estado cambió entre la validación y este momento: la excepción deshace la transacción.
+                 raise EstadoCambiado(numero)
++            con.execute(
++                "UPDATE pedidos SET estado = ? WHERE numero = ?",
++                (EstadoPedido.CANCELADO.value, numero),
++            )
+             if reembolso is not None:
+                 con.execute(
+                     "INSERT INTO reembolsos (pedido_numero, monto, motivo, fecha) VALUES (?, ?, ?, ?)",

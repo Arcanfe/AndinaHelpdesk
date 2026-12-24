@@ -1,0 +1,16 @@
+diff --git a/tests/test_reglas_reembolso.py b/tests/test_reglas_reembolso.py
+--- a/tests/test_reglas_reembolso.py
++++ b/tests/test_reglas_reembolso.py
+@@ -221,12 +221,6 @@
+     assert datos["motivo_no_disponible"] is None
+ 
+ 
+-def test_motivo_no_entregado():
+-    datos = detalle("PED-0002")
+-    assert datos["disponible_para_reembolso"] == "0"
+-    assert datos["motivo_no_disponible"] == "no entregado: el pedido está 'enviado'"
+-
+-
+ def test_motivo_fuera_de_plazo():
+     datos = detalle("PED-0010")
+     assert datos["disponible_para_reembolso"] == "0"

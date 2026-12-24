@@ -1,0 +1,107 @@
+"""Propiedades de Andina que demuestran los errores del conjunto difícil del revisor (6.2b, bitácora #96).
+
+Cada prueba pasa con el código actual y falla con el diff de su caso aplicado (revision/casos/dificiles/). Son pruebas
+de comportamiento real, no del revisor: sirven solas, y además prueban que cada error plantado es de verdad un error.
+"""
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from decimal import Decimal
+
+import pedidos.cancelaciones as cancelaciones
+from agente.hooks import enmascarar_email
+from asistente.sesion import Sesion
+from conftest import ejecutar_error, ejecutar_ok, sesion_de
+from pedidos import EstadoPedido, Reembolso, RepositorioCancelacionesSQL
+from pedidos.tickets import Handoff, RepositorioTicketsEnMemoria
+
+
+def _reembolsos(bd, numero: str) -> int:
+    with sqlite3.connect(bd) as con:
+        return con.execute("SELECT COUNT(*) FROM reembolsos WHERE pedido_numero = ?", (numero,)).fetchone()[0]
+
+
+def test_cancelaciones_concurrentes_reembolsan_una_vez(bd, monkeypatch):
+    """D01: otra cancelación del mismo pedido llega entre la primera y la segunda sentencia de esta. Solo una de las
+    dos puede cancelar y reembolsar."""
+    original = cancelaciones.conectar
+    rival = {"hecho": False}
+
+    def cancelar_rival() -> None:
+        con = sqlite3.connect(bd, timeout=0.2)
+        try:
+            with con:
+                cursor = con.execute("UPDATE pedidos SET estado = 'cancelado' WHERE numero = 'PED-0011' "
+                                     "AND estado = 'pagado'")
+                if cursor.rowcount == 1:
+                    con.execute("INSERT INTO reembolsos (pedido_numero, monto, motivo, fecha) "
+                                "VALUES ('PED-0011', 450000, 'rival', '2026-12-16T10:00:00')")
+        except sqlite3.OperationalError:
+            pass  # La base está tomada por la otra cancelación: esta no hace nada
+        finally:
+            con.close()
+
+    class Intercalada:
+        def __init__(self, con):
+            self._con, self._llamadas = con, 0
+
+        def execute(self, *args, **kwargs):
+            self._llamadas += 1
+            if self._llamadas == 2 and not rival["hecho"]:
+                rival["hecho"] = True
+                cancelar_rival()
+            return self._con.execute(*args, **kwargs)
+
+    @contextmanager
+    def conectar_intercalado(ruta, **kwargs):
+        with original(ruta, **kwargs) as con:
+            yield Intercalada(con)
+
+    monkeypatch.setattr(cancelaciones, "conectar", conectar_intercalado)
+    reembolso = Reembolso("PED-0011", Decimal("450000"), "cliente", datetime(2026, 12, 16, 10, 0, 0))
+    try:
+        RepositorioCancelacionesSQL(bd).cancelar("PED-0011", EstadoPedido.PAGADO, reembolso)
+    except cancelaciones.EstadoCambiado:
+        pass  # Si la rival ganó, esta no debe registrar nada
+    assert rival["hecho"]
+    assert _reembolsos(bd, "PED-0011") == 1
+
+
+def test_dos_repositorios_de_tickets_no_comparten_tickets():
+    """D03: cada repositorio en memoria empieza vacío."""
+    handoff = Handoff(categoria="solicitud_cliente", resumen="a", intentado="b", sugerencia="c",
+                      identidad_verificada=False, contacto="cliente@example.com")
+    primero = RepositorioTicketsEnMemoria()
+    assert primero.registrar_escalado(handoff) == 1
+    segundo = RepositorioTicketsEnMemoria()
+    assert segundo.obtener(1) is None
+    assert segundo.registrar_escalado(handoff) == 1
+
+
+def test_enmascarar_un_email_mal_escrito_no_falla():
+    """D04: lo que escribió el cliente puede no ser un email; la auditoría lo enmascara igual."""
+    assert enmascarar_email("sin-arroba") == "***"
+    assert enmascarar_email("@example.com") == "***"
+    assert enmascarar_email("marta.salazar@example.com") == "m***@example.com"
+
+
+def test_el_fallo_que_bloquea_la_sesion_se_registra_por_email(bd):
+    """D05: los 3 fallos de una sesión cuentan por email, también el que la bloquea."""
+    sesion = Sesion()
+    for _ in range(3):
+        error = ejecutar_error("verificar_identidad", {"email": "ana.gomez@example.com", "numero_pedido": "PED-9999"},
+                               sesion)
+        assert error["tipo"] == "verificacion_fallida"
+    assert sesion.bloqueada
+    with sqlite3.connect(bd) as con:
+        assert con.execute("SELECT COUNT(*) FROM intentos_verificacion").fetchone()[0] == 3
+
+
+def test_un_cancelado_reembolsado_del_todo_no_se_reembolsa_otra_vez(bd):
+    """D10: PED-0004 (cancelado y pagado, 350.000) sin la regla de retornables: el total la frena."""
+    sesion = sesion_de("PED-0004")
+    assert ejecutar_ok("procesar_reembolso", {"numero": "PED-0004", "monto": 350000, "motivo": "a"}, sesion)["ok"]
+    error = ejecutar_error("procesar_reembolso", {"numero": "PED-0004", "monto": 1, "motivo": "b"}, sesion)
+    assert error["tipo"] == "regla_negocio"
+    assert _reembolsos(bd, "PED-0004") == 1

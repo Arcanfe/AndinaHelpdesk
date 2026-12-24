@@ -1,0 +1,20 @@
+diff --git a/pedidos/intentos.py b/pedidos/intentos.py
+--- a/pedidos/intentos.py
++++ b/pedidos/intentos.py
+@@ -7,7 +7,7 @@
+ 
+ import hashlib
+ import hmac
+-from datetime import datetime
++from datetime import datetime, timezone
+ from pathlib import Path
+ from typing import Protocol
+ 
+@@ -61,6 +61,6 @@
+         with conectar(self._ruta) as con:
+             (cantidad,) = con.execute(
+                 "SELECT COUNT(*) FROM intentos_verificacion WHERE email_hash = ? AND fecha_hora > ?",
+-                (email_hash, limite.isoformat(timespec="seconds")),
++                (email_hash, limite.astimezone(timezone.utc).isoformat(timespec="seconds")),
+             ).fetchone()
+         return cantidad

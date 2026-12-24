@@ -1,0 +1,15 @@
+diff --git a/agente/hooks.py b/agente/hooks.py
+--- a/agente/hooks.py
++++ b/agente/hooks.py
+@@ -126,10 +126,7 @@
+ 
+ def enmascarar_email(email: Any) -> str:
+     """marta.salazar@example.com → m***@example.com: basta para reconocer intentos sin guardar el email entero."""
+-    texto = str(email)
+-    usuario, arroba, dominio = texto.partition("@")
+-    if not arroba or not usuario:
+-        return "***"
++    usuario, dominio = str(email).split("@", 1)
+     return f"{usuario[0]}***@{dominio}"
+ 
+ 

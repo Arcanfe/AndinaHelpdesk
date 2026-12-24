@@ -1,0 +1,12 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -613,7 +613,7 @@
+             f"Ya reembolsado {ya_reembolsado} COP, disponible {disponible_retornable} COP."
+         )
+ 
+-    if ya_reembolsado + monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR:
++    if monto > LIMITE_REEMBOLSO_SIN_SUPERVISOR - ya_reembolsado:
+         sin_supervisor = max(LIMITE_REEMBOLSO_SIN_SUPERVISOR - ya_reembolsado, Decimal("0"))
+         raise ReglaBloqueada(
+             f"Los reembolsos que suman más de {LIMITE_REEMBOLSO_SIN_SUPERVISOR} COP por pedido requieren "

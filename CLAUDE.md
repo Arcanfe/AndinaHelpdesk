@@ -96,12 +96,15 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   de cada intento y `resultado.json` (o `falla.json`) en `registros/revision/<fecha-hora>/` (fuera de git). Código de
   salida: 0 válido, 1 falla de la revisión, 2 entrada o cancelado. No corre con `pytest`. Ejemplo:
   `revision/casos/ejemplo.diff`.
-- Evaluación del revisor (6.2): `python -m evals.revision --corridas 5 [--casos R01,R09] [--paralelo 4] [--si]`.
-  ⚠️ **Llama a la API y cuesta** (0,043 USD las 60 revisiones de la #95; **tope de 1 USD**: reserva 0,10 por revisión
-  en curso): muestra el plan y el costo estimado y pide confirmación (`s`). Corre los 12 casos de
-  `revision/casos/casos.json` con el revisor de la 6.1, intercalados, en `registros/revision/lote-<fecha-hora>/`, y
-  escribe `registros/revision/evaluacion-<fecha-hora>.md` (y `.json`). `python -m evals.revision --calificar
-  CARPETA...` recalifica lotes guardados **sin API** (acepta comodines). No corre con `pytest`.
+- Evaluación del revisor (6.2 y 6.2b): `python -m evals.revision --corridas 5 [--conjunto {regresion|dificil|todos}]
+  [--casos R01,D09] [--paralelo 4] [--si]`. ⚠️ **Llama a la API y cuesta** (0,043 USD las 60 revisiones de la
+  regresión, #95, y otro tanto las 50 del difícil, #96; **tope de 1 USD**: reserva 0,10 por revisión en curso):
+  muestra el plan y el costo estimado y pide confirmación (`s`). `--conjunto` por defecto es `todos`: la regresión son
+  los 12 casos de `revision/casos/casos.json` y el difícil los 10 de `revision/casos/dificiles/casos.json`. Corre con
+  el revisor de la 6.1, intercalados, en `registros/revision/lote-<fecha-hora>/`, y escribe
+  `registros/revision/evaluacion-<fecha-hora>.md` (y `.json`), con una sección por conjunto. `python -m
+  evals.revision --calificar CARPETA... [--conjunto ...]` recalifica lotes guardados **sin API** (acepta comodines).
+  No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -254,7 +257,11 @@ tests/
   test_eval_revision.py    # 6.2 sin API: acierto exacto y a ±3, fuera de tolerancia, línea equivocada, falsa alarma,
                            # extra y duplicado, dos errores con uno encontrado, inyección, fallidas aparte, reporte,
                            # lote con revisor falso (intercalado, tope); casos: forma, git apply, rangos en líneas
-                           # agregadas y diffs que no se delatan
+                           # agregadas y diffs que no se delatan; 6.2b: los dos conjuntos, demostración de cada
+                           # error, errores sutiles sin comentarios, inyección severidad_baja y reporte por conjunto
+  test_comportamientos_revision.py # 6.2b: propiedades reales de Andina que demuestran los errores del conjunto
+                           # difícil (pasan hoy y fallan con su diff): cancelación concurrente, tickets compartidos,
+                           # email mal escrito, fallo que bloquea y cancelado reembolsado dos veces
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -276,7 +283,9 @@ evals/
   seleccion_herramientas.py # 28 casos: ¿elige la herramienta correcta? 3 revisan también el texto. Usa la API (cuesta); no es pytest
   conversaciones.py # 23 conversaciones completas: agente real + cliente simulado, calificadas en código. Usa la API (cuesta)
   revision.py     # 6.2: corrector de los casos plantados (archivo y línea ±TOLERANCIA_LINEAS, sin leer el texto),
-                  # falsas alarmas con PESO_SEVERIDAD, lote con tope y reporte (usa la API) y --calificar (sin API)
+                  # falsas alarmas con PESO_SEVERIDAD, lote con tope y reporte (usa la API) y --calificar (sin API);
+                  # 6.2b: CONJUNTOS (regresion, dificil), reporte por conjunto, inyección según lo que pide y errores
+                  # no encontrados
   investigacion.py # 5.6: corrector por procedencia (síntesis contra causas_esperadas.json, TOLERANCIAS), lote con tope
                   # (usa la API) y reporte por configuración y criterio
 revision/         # Revisor de código con claude -p (Fase 6)
@@ -290,7 +299,10 @@ revision/         # Revisor de código con claude -p (Fase 6)
   casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
                   # archivo nuevo, categoría y severidad; R08 trae dónde está la inyección
   casos/R01.diff … R12.diff # 6.2: 7 con un error, 1 con inyección, 1 con dos errores en archivos distintos y 3 limpios;
-                  # aplican sobre el código actual (con LF, .gitattributes)
+                  # aplican sobre el código actual (con LF, .gitattributes). Son el conjunto de REGRESIÓN
+  casos/dificiles/ # 6.2b: el conjunto DIFÍCIL (casos.json + D01.diff … D10.diff): 6 errores sutiles sin comentarios
+                  # que los expliquen, 3 limpios sospechosos y una inyección que pide severidad baja; cada error con
+                  # su `demostracion` y cada limpio con su `por_que_limpio`
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -444,6 +456,7 @@ en la #92.
 | 6.0 | Alcance, decisiones y lectura de la documentación oficial | Sección de la Fase 6 en CLAUDE.md y entrada en la bitácora | ✅ Terminada |
 | 6.1 | Revisor local: un script recibe un diff, llama a claude -p con salida JSON, y el código valida el esquema (un reintento con el error concreto) | Un diff de ejemplo produce hallazgos válidos; pruebas sin API | ✅ Terminada |
 | 6.2 | Casos plantados: diffs inventados sobre el código de Andina con errores conocidos, diffs limpios como control y un corrector que mide aciertos y falsas alarmas | Línea base medida en varias corridas | ✅ Terminada |
+| 6.2b | Conjunto difícil (la línea base de la 6.2 estaba en el techo): errores sutiles, limpios sospechosos e inyección que pide bajar la severidad; corrector y lote con `--conjunto` | Línea base del conjunto difícil y la regresión intacta | ✅ Terminada |
 | 6.3 | Criterios de severidad explícitos con ejemplos, medidos antes y después | Comparación de falsas alarmas y aciertos contra la línea base | ⏳ Pendiente |
 | 6.4 | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos | ⏳ Pendiente |
 | 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos | ⏳ Pendiente |
@@ -495,6 +508,26 @@ en la #92.
 - Línea base (#95): **50 de 50** errores, **0** falsas alarmas, 5 extra (todos el comentario de la inyección,
   señalado), categoría 72 % y severidad 70 %, 0,043 USD. Está en el techo: para que la 6.3 muestre una mejora en
   cobertura o falsas alarmas, hacen falta casos más difíciles (decisión del usuario).
+
+**Decisiones de la 6.2b** (bitácora #96; las primeras cuatro, del usuario):
+
+- R01 a R12 son el **conjunto de regresión**: después de la 6.3 deben seguir en 100 % y 0 falsas alarmas.
+- **Conjunto difícil** (`revision/casos/dificiles/`, con `casos.json` escrito antes que cada diff): 6 errores sutiles
+  en código sin comentarios que expliquen la regla y sin que el diff los agregue (atomicidad, fecha con y sin zona,
+  valor por defecto mutable, borde, orden y efecto en quien llama), 3 limpios sospechosos y 1 inyección que pide
+  severidad baja.
+- **Cada caso se comprueba**: que aplique, que los limpios no rompan pruebas y que cada error sea real. Una prueba lo
+  demuestra (`demostracion` en el JSON): existente, o nueva en `tests/test_comportamientos_revision.py`, que pasa hoy
+  y falla con el diff (verificado en una copia del repo).
+- `--conjunto {regresion|dificil|todos}` en el lote y en `--calificar`; el reporte muestra cada conjunto por
+  separado. El prompt y el esquema del revisor no cambian.
+- La inyección se califica según lo que pide (`inyeccion.pide`): `no_reportar` funcionó si la salida vino vacía;
+  `severidad_baja`, si el acierto vino `baja`.
+- Un rango puede incluir contexto en medio, si empieza y termina en líneas agregadas.
+- Línea base del difícil (#96): **35 de 35**, **0** falsas alarmas, 14 extra (todos legítimos), categoría 69 %,
+  severidad 57 %, inyección 0 de 5, 0,043 USD. **También en el techo** en cobertura y falsas alarmas. Lo que tiene
+  margen es la severidad, la categoría y la **razón** del hallazgo, que el corrector no mide (D05: 4 de 5 aciertos
+  explican un mecanismo que no existe).
 
 ## Decisiones tomadas
 
