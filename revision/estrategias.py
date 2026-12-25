@@ -20,6 +20,7 @@ from . import revisar as revisor
 from .diff import lineas_agregadas, partir_por_archivo
 
 ESTRATEGIAS = ("una_pasada", "por_archivo", "por_archivo_mas_integracion")
+ESTRATEGIA_POR_DEFECTO = "una_pasada"  # Decisión del usuario (bitácora #99): en PRs de 7 a 10 archivos no hubo dilución
 VARIANTE = "ejemplos"  # La configuración base de la 6.4b (decisión del usuario)
 TOPE_PR_USD = 0.30  # Por PR y estrategia; cada llamada, además, nunca más que revisor.TOPE_USD
 TOLERANCIA_DUPLICADOS = 3  # Mismo archivo y línea a ±3: el mismo hallazgo (como la tolerancia del corrector)
@@ -57,7 +58,7 @@ def _locales(hallazgos: list[dict]) -> list[dict]:
     return [{k: h.get(k) for k in ("archivo", "linea", "severidad", "categoria", "descripcion")} for h in hallazgos]
 
 
-def revisar_pr(diff: str, carpeta: Path, *, estrategia: str, ejecutar: Callable = subprocess.run,
+def revisar_pr(diff: str, carpeta: Path, *, estrategia: str = ESTRATEGIA_POR_DEFECTO, ejecutar: Callable = subprocess.run,
                preparacion: tuple[str, ...] | list[str] = (), tope_pr: float = TOPE_PR_USD,
                revisar_fn: Callable = revisor.revisar, variante: str = VARIANTE) -> dict:
     """Revisa el PR con la estrategia; cada llamada en su subcarpeta (`pasada`, `archivo-NN`, `integracion`) y el

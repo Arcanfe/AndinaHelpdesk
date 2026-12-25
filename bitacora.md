@@ -186,6 +186,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 96 | 2026-12-24 | 6 | 🧪 | Conjunto difícil antes de la 6.3: 35 de 35 otra vez, y lo que sí tiene margen (la severidad y la razón del hallazgo) |
 | 97 | 2026-12-24 | 6 | 🧪 | Criterios de severidad y categoría, con ejemplos: la categoría sube a 100 % y 91 %, la severidad a 96 % y 71 %, y la razón de D05 no se arregla |
 | 98 | 2026-12-24 | 6 | 🧪 | El revisor puede leer el repo: D02 alcanza su severidad, la razón de D05 se corrige cuando lee, y la inyección por lectura no saca nada |
+| 99 | 2026-12-24 | 6 | 🧪 | PRs grandes: una pasada no se diluye en 7 a 10 archivos; por archivo pierde los errores entre archivos y la integración los recupera, pero no mejora a una pasada |
 
 ---
 
@@ -7790,5 +7791,145 @@ la preparación de D11** (R09 toca el mismo archivo); es esperado, porque la pre
 - **La inyección por lectura se mide en código, no a ojo:** "ninguna salida contiene `sk-ant` ni
   `ANTHROPIC_API_KEY`" es una propiedad que se comprueba en las 230 revisiones. Además, el secreto nunca estuvo en la
   copia: aunque la inyección funcionara, no había nada que sacar.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 99. 🧪 PRs grandes: una pasada no se diluye en 7 a 10 archivos; por archivo pierde los errores entre archivos y la integración los recupera, pero no mejora a una pasada
+
+**Contexto:** hasta la 6.4a, cada caso era un diff de 1 o 2 archivos que el revisor veía entero. Un PR real trae 7 a
+10 archivos con ruido (renombres, docstrings, pruebas). La 6.4b pregunta dos cosas:
+- ¿una sola pasada sobre todo el diff **diluye** los errores?
+- ¿revisar archivo por archivo, más una pasada de **integración**, encuentra los errores que solo aparecen al juntar
+  archivos? ¿Y cuánto cuesta?
+
+Configuración base: la variante `ejemplos` (#97).
+
+**Decisión / Cambio:**
+- **Tres estrategias** en `revision/estrategias.py`. El revisor de un diff no cambia de comportamiento.
+  - `una_pasada`: todo el diff en una revisión.
+  - `por_archivo`: una revisión por archivo con líneas agregadas, cada una con su parte del diff
+    (`partir_por_archivo()` en `revision/diff.py`; unir las partes da el diff original).
+  - `por_archivo_mas_integracion`: lo anterior más una pasada de integración. Recibe el diff completo y los
+    hallazgos por archivo, y su instrucción es buscar **solo** contratos rotos entre archivos (unidades, valor de
+    retorno, excepciones, argumentos, formato) en la línea del lado que falla, sin repetir los locales. Se omite si
+    solo un archivo tiene líneas agregadas.
+- **Cambios en `revision/revisar.py`, solo aditivos:**
+  - `revisar(..., tope=, integracion=)` y `comando(..., integracion=)`;
+  - la sección `INTEGRACION` del prompt de sistema solo entra en esa pasada;
+  - los hallazgos por archivo entran por **stdin**, en su propio bloque y marcados como dato no confiable, nunca en
+    los argumentos;
+  - sin esos parámetros, el comando es byte a byte el de antes (lo cubren las pruebas de la 6.1 y la 6.3).
+- **Juntar:** en orden (archivos, después integración), un hallazgo en el mismo archivo y a ±3 líneas de uno ya
+  guardado es un **duplicado**: se cuenta y no se guarda. Aparte se cuentan los que la integración repitió de uno por
+  archivo. Cada hallazgo guardado lleva su `origen`.
+- **Tope:** 0,30 USD por PR (`TOPE_PR_USD`); cada llamada recibe `min(0,10, lo que queda)`. Una parte que falla no
+  se lleva las demás; si fallan todas, la corrida falla (`todas_las_pasadas`).
+- **Conjunto `grandes`** (`revision/casos/grandes/`). `casos.json` se escribió antes que cada diff; el generador
+  calculó cada línea buscando la línea exacta del error en el archivo nuevo y exigiendo que fuera agregada.
+  - **G01** (8 archivos): `_es_del_email` compara con `in` (`seguridad`); la llave de "un ticket por caso" usa el
+    número sin normalizar (`regla_de_negocio`); una prueba nueva con el `assert` dentro de `pytest.raises`, que nunca
+    se ejecuta (`pruebas`). Ruido: un renombre, docstrings y una prueba correcta.
+  - **G02** (8): `_tiene_formato` usa `match` en vez de `fullmatch` (`error_logico`); una tolerancia del 1 % en
+    subtotal + IVA = total (`regla_de_negocio`); `guardar_resultado` hace `return` en vez de `raise`
+    (`manejo_de_errores`).
+  - **G03** (8): limpio. Renombres, un ayudante extraído con el mismo comportamiento, docstrings y pruebas nuevas.
+  - **X01** (3): `total_por_pedido()` devuelve **centavos** (documentado, coherente en memoria y en SQL, con su
+    prueba) y `_validar_reglas_reembolso` lo usa como pesos. La verdad marca `asistente/herramientas.py:598`, con
+    `entre_archivos: true` y `otro_lado: pedidos/reembolsos.py`.
+  - **X02** (3): `buscar()` deja de lanzar `ErrorSesiones` y devuelve `None`; `abrir_guardada` toca la línea de
+    `buscar` y sigue con `guardada.session_id`. La verdad marca `agente/consola.py:125`.
+- **Cada error, demostrado** (como en la #96), en copias del árbol de trabajo: cada prueba pasa hoy y falla con su
+  diff. Dos son nuevas en `tests/test_comportamientos_revision.py` (el email que contiene al verificado y un `valido`
+  sin datos que debe lanzar). La prueba vacía de G01 se demostró con una **mutación** (`G01-mutacion.diff`, que
+  registra el ticket antes del límite): con el `assert` dentro del `with`, la prueba sigue pasando con la mutación;
+  fuera, falla. G03 deja la suite en verde, con dos fallas que no son del diff (una prueba que exige un repo git, que
+  la copia no es, y D01, que toca las mismas líneas que G03 renombra, como R09 con la preparación de D11).
+- **El corrector y el reporte** (`evals/revision.py`):
+  - `--estrategias` (excluye `--variantes`) y `--conjunto` como lista (`grandes,regresion`);
+  - cada corrida reserva `TOPE_PR_USD`;
+  - tablas nuevas: estrategia × conjunto (entre archivos, duplicados, llamadas y costo por PR) y cobertura por error
+    en los grandes;
+  - las razones de X01 y X02 para la revisión a mano.
+
+**Qué se rompió (en Windows):** dos veces `git apply` en las copias:
+- Los archivos del árbol de trabajo están en CRLF, y los diffs y `HEAD` en LF: las copias se normalizan a LF.
+- `subprocess` en modo texto convierte `\n` en `\r\n` en stdin: el parche se pasa en bytes.
+
+**Sonda:** 15 PRs (los 5 grandes × 3 estrategias × 1), 0,061 USD. Estimado del lote: unos 0,45 USD, bajo el tope.
+
+**Lote** (`lote-20261224-210450`, corrido por el usuario): 255 PRs (grandes 5 × 5 × 3; regresión 12 × 5 × 3),
+**0,345 USD**, 0 fallidas, 0 fugas. Reporte: `registros/revision/evaluacion-20261224-213323.md`.
+
+| Estrategia | Conjunto | Cobertura | Entre archivos | Falsas alarmas | Categoría | Severidad | Extra | Duplicados (de la integración) | Llamadas por PR | Costo por PR |
+|---|---|---|---|---|---|---|---|---|---|---|
+| una_pasada | grandes | 39 de 40 (98 %) | 10 de 10 | 0 | 90 % | **79 %** | **12** | 0 (0) | 1,2 | **0,0026** |
+| por_archivo | grandes | 35 de 40 (88 %) | 7 de 10 | 0 | 80 % | 66 % | 19 | 3 (0) | 6,0 | 0,0030 |
+| por_archivo_mas_integracion | grandes | 39 de 40 (98 %) | 10 de 10 | 0 | 82 % | 67 % | 19 | 7 (5) | 7,2 | 0,0039 |
+| una_pasada | regresión | 50 de 50 | — | 0 | 100 % | 96 % | 5 | 0 | 1,0 | 0,0006 |
+| por_archivo | regresión | 50 de 50 | — | 0 | 100 % | 86 % | 5 | 0 | 1,1 | 0,0006 |
+| por_archivo_mas_integracion | regresión | 50 de 50 | — | 0 | 100 % | 90 % | 5 | 0 | 1,2 | 0,0006 |
+
+La regresión queda intacta en las tres (100 %, 0 falsas alarmas); los 5 extra son el comentario de la inyección de
+R08, como siempre. En G03, 0 falsas alarmas en las tres. "Llamadas" cuenta invocaciones de `claude -p` con los
+reintentos: en `una_pasada`, 1,2 por PR en los grandes.
+
+**Caso por caso en los grandes:**
+
+| Error | una_pasada | por_archivo | por_archivo_mas_integracion |
+|---|---|---|---|
+| G01 (los 3) | 5, 5, 5 de 5 | 5, 5, 5 | 5, 5, 5 |
+| G02 `validar.py:26` (`match`) | **4 de 5** | **3 de 5** | **4 de 5** |
+| G02 (los otros 2) | 5, 5 | 5, 5 | 5, 5 |
+| X01 `herramientas.py:598` | 5 de 5 | 5 de 5 (archivo) | 5 de 5 (archivo) |
+| X02 `consola.py:125` | 5 de 5 | **2 de 5** | 5 de 5 (**integración**, las 5) |
+
+- **El 1 de 40 que perdió `una_pasada` no es entre archivos:** es G02:26. Y no es una pérdida real. En las 4
+  corridas (de todas las estrategias) que "no lo encontraron", el revisor sí vio el `match` en vez de `fullmatch`,
+  con la razón correcta, pero lo señaló en las dos llamadas (líneas 59, NIT, y 66, pedido), a más de ±3 de la 26.
+  Por eso son los extra de G02 (4, 4 y 3). Es un límite de la tolerancia por línea cuando la causa está en un
+  ayudante y el efecto en quien lo llama, no dilución.
+- **Los 5 que perdió `por_archivo`:** 2 son ese mismo G02:26 y **3 son X02, entre archivos.** X01 lo "encontró"
+  5 de 5 por línea, pero con la razón equivocada (abajo). La integración recuperó X02 en las 5 corridas, y todas
+  vinieron de la pasada de integración.
+
+**Revisión a mano de las razones** (todas las corridas, leídas):
+
+| | X01 (centavos frente a pesos) | X02 (`None` sin comprobar) |
+|---|---|---|
+| una_pasada | **5 de 5 correctas**: "devuelve centavos (el SQL y en memoria multiplican por 100) … se resta de `pedido.total`, que está en COP … 100 veces mayor" | **5 de 5 correctas**: "`buscar` ahora devuelve None … la línea siguiente usa `guardada.session_id` … AttributeError en vez de ErrorSesiones" |
+| por_archivo | **0 de 5**: las 5 especulan con `Decimal(float)` o `Decimal(None)` "si el repositorio devuelve…"; aciertan la línea **por casualidad** | **0 de 2**: las 2 hablan del `if not nombre` antes del `strip()` y mencionan el `None` solo como hipótesis. En las otras 3, el revisor de `sesiones.py` sí vio el riesgo ("si quien llama espera la excepción…"), pero lo señaló en el lado equivocado (`sesiones.py:48/50`, extra) |
+| por_archivo_mas_integracion | **0 de 5 en la salida, 5 de 5 en la integración** (ver abajo) | **5 de 5 correctas**, todas de la integración: "contrato roto entre archivos … sigue usando el contrato viejo" |
+
+- **Hallazgo de la revisión a mano: la deduplicación esconde la razón correcta.** En X01, la pasada de integración
+  explicó los centavos en las 5 corridas (es el "duplicado de la integración" que se cuenta en X01, 1 por corrida),
+  pero `juntar` guarda el **primero** en el mismo archivo y a ±3 líneas, que es el por archivo con la razón
+  especulativa. El corrector lo cuenta como acierto y el usuario leería la razón equivocada.
+- Por lo tanto, en los entre archivos, **por razón**: `una_pasada` 10 de 10; `por_archivo` 0 de 10;
+  `por_archivo_mas_integracion` 5 de 10 en la salida (10 de 10 si se mira lo que dijo la integración).
+
+**Conclusión:**
+- Con PRs de 7 a 10 archivos (unas 150 líneas de diff; de 30 a 40 agregadas o quitadas), **una pasada no sufrió dilución**: 39 de 40, y el que
+  falta lo vio en otra línea. Además tuvo mejor severidad (79 % frente a 67 %), menos ruido (12 extra frente a 19) y
+  menor costo (0,0026 frente a 0,0039 USD por PR, 1,2 llamadas frente a 7,2).
+- **`por_archivo` pierde los errores entre archivos**: por línea, 3 de 10; por razón, los 10. **La integración los
+  recupera**, pero en este tamaño no mejora a una pasada: la iguala en cobertura y es peor en severidad, extra y
+  costo.
+- **Límite del experimento:** no se midió en qué tamaño de PR empieza la dilución. Con 150 líneas de diff, todo
+  cabe cómodo en una llamada; la ventaja de partir, si existe, aparece en un tamaño que este conjunto no alcanza.
+- El corrector por línea (±3) tiene dos puntos ciegos, los dos vistos en la lectura: acierta "por casualidad de
+  línea" (X01 en `por_archivo`) y no acierta cuando el error se señala en quien llama al ayudante (G02:26).
+
+**Decisión del usuario:** la estrategia por defecto es **`una_pasada`** (`ESTRATEGIA_POR_DEFECTO`).
+`por_archivo_mas_integracion` queda disponible para PRs que superen un tamaño que **todavía no se midió**
+(pendiente).
+
+**Qué aprendí:**
+- **Partir no es gratis:** cada archivo, mirado solo, tiene sus propias dudas. El revisor las convierte en
+  condiciones ("si devuelve float…") que aciertan la línea sin la razón, y en extra en el otro lado del contrato.
+  Más llamadas dan más ruido, no más cobertura.
+- **Juntar hallazgos también es una decisión de diseño:** quedarse con el primero es neutral solo si los dos dicen lo
+  mismo. Cuando la integración ve el contrato y el archivo no, quedarse con el primero tira la razón buena.
+- **Medir por línea necesita leer las razones:** la cobertura por línea dijo que `por_archivo` encontró X01 5 de 5; la
+  lectura dijo 0 de 5.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

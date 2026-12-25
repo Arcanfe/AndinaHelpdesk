@@ -242,3 +242,10 @@ def test_el_tope_nunca_pasa_el_de_una_revision(tmp_path):
 
     rv.revisar(DIFF, tmp_path, ejecutar=ejecutar, tope=5.0)
     assert vistos[0][vistos[0].index("--max-budget-usd") + 1] == f"{rv.TOPE_USD:.4f}"
+
+
+def test_la_estrategia_por_defecto_es_una_pasada(tmp_path):
+    """Decisión del usuario (bitácora #99): una_pasada por defecto."""
+    falso = RevisorFalso({})
+    r = es.revisar_pr(DIFF, tmp_path / "pr", revisar_fn=falso)
+    assert es.ESTRATEGIA_POR_DEFECTO == "una_pasada" and r["estrategia"] == "una_pasada" and r["llamadas"] == 1

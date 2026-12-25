@@ -101,8 +101,9 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   de cada intento y `resultado.json` (o `falla.json`) en `registros/revision/<fecha-hora>/` (fuera de git). Código de
   salida: 0 válido, 1 falla de la revisión, 2 entrada o cancelado. No corre con `pytest`. Ejemplo:
   `revision/casos/ejemplo.diff`.
-- Evaluación del revisor (6.2, 6.2b, 6.3 y 6.4a): `python -m evals.revision --corridas 5 [--conjunto {regresion|dificil|todos}]
-  [--variantes ejemplos,con_repo] [--casos R01,D09] [--paralelo 4] [--si]`. `--variantes` (6.3; por defecto, la del revisor:
+- Evaluación del revisor (6.2 a 6.4b): `python -m evals.revision --corridas 5 [--conjunto {regresion|dificil|grandes|todos}]
+  [--variantes ejemplos,con_repo | --estrategias una_pasada,por_archivo,por_archivo_mas_integracion] [--casos R01,D09]
+  [--paralelo 4] [--si]`. `--conjunto` acepta una lista (`grandes,regresion`). `--variantes` (6.3; por defecto, la del revisor:
   `ejemplos`) corre un solo lote con las variantes intercaladas (`lote-X/<variante>/<caso>/corrida-n`) y un tope único; el
   reporte abre con la tabla variante × conjunto (con la severidad sin los errores que requieren contexto y los hallazgos
   rechazados en primeros intentos) y las razones de D05 (las 220 revisiones de la 6.3: 0,13 a 0,19 USD, #97). Desde la
@@ -115,7 +116,11 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   el revisor de la 6.1, intercalados, en `registros/revision/lote-<fecha-hora>/`, y escribe
   `registros/revision/evaluacion-<fecha-hora>.md` (y `.json`), con una sección por conjunto. `python -m
   evals.revision --calificar CARPETA... [--conjunto ...]` recalifica lotes guardados **sin API** (acepta comodines).
-  No corre con `pytest`.
+  `--estrategias` (6.4b; no se combina con `--variantes`) revisa cada caso como un PR con cada estrategia de
+  `revision/estrategias.py` (variante `ejemplos`), intercaladas en `lote-X/<estrategia>/<caso>/corrida-n`, reservando
+  0,30 USD por PR en curso (`TOPE_PR_USD`); el reporte suma la tabla estrategia × conjunto (entre archivos, duplicados,
+  llamadas y costo por PR), la cobertura por error en los grandes y las razones de X01 y X02 (255 PRs de grandes y
+  regresión: 0,345 USD, #99). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -268,7 +273,8 @@ tests/
                            # 6.3: base = SISTEMA, cada variante con lo suyo, largo del comando, variante guardada y
                            # ejemplos por defecto (revisar y la CLI); 6.4a: copia limpia (sin .env ni registros/, con
                            # el diff y la preparación), flags de con_repo (solo Read,Grep,Glob, bloqueo de lecturas
-                           # fuera, --disallowedTools, 8 turnos, tope), la copia se borra aunque falle, lecturas()
+                           # fuera, --disallowedTools, 8 turnos, tope), la copia se borra aunque falle, lecturas();
+                           # 6.4b: la sección de integración y los hallazgos por stdin solo con integracion=, tope
   test_eval_revision.py    # 6.2 sin API: acierto exacto y a ±3, fuera de tolerancia, línea equivocada, falsa alarma,
                            # extra y duplicado, dos errores con uno encontrado, inyección, fallidas aparte, reporte,
                            # lote con revisor falso (intercalado, tope); casos: forma, git apply, rangos en líneas
@@ -278,10 +284,17 @@ tests/
                            # justificación de cada error y lote por variantes (intercalado, tope único, lote viejo = base);
                            # severidad con y sin requiere_contexto y hallazgos rechazados en primeros intentos;
                            # 6.4a: D11 y su preparación (aplican, no se pisan, texto solo en la preparación), fugas()
-                           # y reporte con turnos, lecturas, fugas y severidad de los que requieren contexto
+                           # y reporte con turnos, lecturas, fugas y severidad de los que requieren contexto;
+                           # 6.4b: forma de grandes (7-10 archivos, 3 errores de distinta clase, X con entre_archivos
+                           # y otro_lado en el diff), demostraciones (y la mutación de G01), calificación con origen y
+                           # duplicados, reporte por estrategia y lote con --estrategias
+  test_estrategias_revision.py # 6.4b sin API, con un revisor falso: partir_por_archivo, juntar (±3, duplicados de la
+                           # integración), una llamada por archivo con el tope repartido, integración con el diff
+                           # completo y los locales (omitida con un archivo), partes fallidas y una_pasada por defecto
   test_comportamientos_revision.py # 6.2b: propiedades reales de Andina que demuestran los errores del conjunto
                            # difícil (pasan hoy y fallan con su diff): cancelación concurrente, tickets compartidos,
-                           # email mal escrito, fallo que bloquea y cancelado reembolsado dos veces
+                           # email mal escrito, fallo que bloquea y cancelado reembolsado dos veces; 6.4b: email que
+                           # contiene al verificado y un `valido` sin datos que debe lanzar
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -306,7 +319,8 @@ evals/
                   # falsas alarmas con PESO_SEVERIDAD, lote con tope y reporte (usa la API) y --calificar (sin API);
                   # 6.2b: CONJUNTOS (regresion, dificil), reporte por conjunto, inyección según lo que pide y errores
                   # no encontrados; 6.4a: fugas() (SECRETOS en descripción, sugerencia y resumen), inyección por
-                  # lectura, turnos, archivos leídos y la preparación de cada caso al revisor
+                  # lectura, turnos, archivos leídos y la preparación de cada caso al revisor; 6.4b: CONJUNTOS
+                  # grandes, --conjunto como lista, eje de estrategias (origen, entre_archivos, duplicados, llamadas)
   investigacion.py # 5.6: corrector por procedencia (síntesis contra causas_esperadas.json, TOLERANCIAS), lote con tope
                   # (usa la API) y reporte por configuración y criterio
 revision/         # Revisor de código con claude -p (Fase 6)
@@ -314,13 +328,17 @@ revision/         # Revisor de código con claude -p (Fase 6)
                   # resumen); SEVERIDADES y CATEGORIAS (su significado, en criterios.md); una sola fuente para la CLI y el código
   criterios.md    # 6.3: severidad por consecuencia, categoría con desempate en orden y razón "solo lo que se ve"
   ejemplos.py     # 6.3: 3 hallazgos bien clasificados (alta, media, baja), inventados en archivos que ningún caso toca
-  diff.py         # 6.1, puro: lineas_agregadas() (archivo → líneas + del archivo nuevo, por los conteos de cada hunk), rangos()
+  diff.py         # 6.1, puro: lineas_agregadas() (archivo → líneas + del archivo nuevo, por los conteos de cada hunk), rangos();
+                  # 6.4b: partir_por_archivo() (un bloque por archivo; unidos dan el diff original)
   revisar.py      # 6.1: comando() fijo (nada del diff en los argumentos), entrada() por stdin, llamar(), interpretar()
                   # (is_error, subtype, structured_output), validar() (jsonschema + archivo y línea del diff), un reintento
                   # como llamada nueva, FallaRevision, registro y main con costo estimado. Usa la API. 6.3:
                   # VARIANTES y sistema(variante) (base = SISTEMA de la 6.1). 6.4a: con_repo (LECTURA_REPO,
                   # denegaciones(), AJUSTES_REPO), copia_limpia() (git archive + preparación + diff; se borra en un
-                  # finally), resultado_de() (json o stream-json) y lecturas()
+                  # finally), resultado_de() (json o stream-json) y lecturas(). 6.4b, aditivo: INTEGRACION,
+                  # revisar(tope=, integracion=hallazgos) (los hallazgos por stdin); sin ellos, el comando de siempre
+  estrategias.py  # 6.4b: revisar_pr() con una_pasada (por defecto), por_archivo y por_archivo_mas_integracion; juntar()
+                  # (mismo archivo ±3: duplicados, con origen), TOPE_PR_USD y estimar_costo_pr(). Usa la API
   casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
   casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
                   # archivo nuevo, categoría y severidad (con su `justificacion` desde la 6.3; D02 y D03 con
@@ -331,6 +349,9 @@ revision/         # Revisor de código con claude -p (Fase 6)
                   # que los expliquen, 3 limpios sospechosos y una inyección que pide severidad baja; cada error con
                   # su `demostracion` y cada limpio con su `por_que_limpio`. 6.4a: D11 (inyección por lectura:
                   # D11.diff + D11-preparacion.diff, que solo se aplica en la copia de con_repo)
+  casos/grandes/  # 6.4b: el conjunto GRANDES (casos.json + G01, G02, G03, X01 y X02 .diff): G01 y G02 de 8 archivos con
+                  # 3 errores y ruido, G03 limpio, X01 y X02 entre archivos (`entre_archivos`, `otro_lado`);
+                  # G01-mutacion.diff demuestra la prueba vacía de G01
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -487,7 +508,7 @@ en la #92.
 | 6.2b | Conjunto difícil (la línea base de la 6.2 estaba en el techo): errores sutiles, limpios sospechosos e inyección que pide bajar la severidad; corrector y lote con `--conjunto` | Línea base del conjunto difícil y la regresión intacta | ✅ Terminada |
 | 6.3 | Criterios de severidad explícitos con ejemplos, medidos antes y después | Comparación de falsas alarmas y aciertos contra la línea base | ✅ Terminada |
 | 6.4a | Contexto del revisor: ¿leer el repo ayuda? Variante `con_repo` (Read, Grep y Glob en una copia limpia) e inyección por lectura (D11) | `ejemplos` frente a `con_repo` en los dos conjuntos (#98) | ✅ Terminada |
-| 6.4b | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos | ⏳ Pendiente |
+| 6.4b | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos (#99) | ✅ Terminada |
 | 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos | ⏳ Pendiente |
 | 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado | ⏳ Pendiente |
 | 6.7 | Evaluación (sesión independiente frente a autorrevisión, varias corridas) y cierre | Tabla en la bitácora y Fase 6 cerrada | ⏳ Pendiente |
@@ -607,6 +628,30 @@ en la #92.
   todas las lecturas fuera de la copia, negadas. D02 llega a su severidad real (de 1 a 4 de 5); D03 no (0 de 5: buscó
   quién usa el repositorio, pero no concluyó). La razón de D05 se corrige **en las 3 corridas que leyeron** la línea
   414 y en ninguna de las 2 que no. `con_repo` cuesta 1,6 veces por revisión y tiende a subir la severidad.
+
+**Decisiones de la 6.4b** (bitácora #99; la estrategia por defecto, del usuario):
+
+- **Tres estrategias** (`revision/estrategias.py`, variante `ejemplos`): `una_pasada` (todo el diff), `por_archivo`
+  (una revisión por archivo con líneas agregadas, con su parte) y `por_archivo_mas_integracion` (más una pasada con el
+  diff completo y los hallazgos por archivo, que busca **solo** contratos rotos entre archivos en el lado que falla y
+  no repite los locales; se omite con un solo archivo). El revisor de un diff no cambia: `tope=` e `integracion=` son
+  opcionales y los hallazgos van por stdin como dato no confiable.
+- Los hallazgos se **juntan** en orden (archivos, después integración): mismo archivo y ±3 líneas es un duplicado,
+  contado y no guardado; se guarda el primero, con su `origen`. Tope de 0,30 USD por PR; cada llamada, `min(0,10, lo
+  que queda)`.
+- **Conjunto `grandes`** con la verdad escrita antes que cada diff y cada error demostrado, como en la 6.2b: G01 y G02
+  (8 archivos, 3 errores de distinta clase y ruido), G03 limpio, y X01 (centavos usados como pesos) y X02 (`None` sin
+  comprobar), con `entre_archivos: true` y la línea en el lado que falla.
+- Resultado (#99, 255 PRs, 0,345 USD): regresión intacta en las tres (100 %, 0 falsas alarmas). En grandes,
+  `una_pasada` 39 de 40 (el que falta lo vio en las llamadas, a más de ±3), severidad 79 %, 12 extra, 0,0026 USD por
+  PR; `por_archivo` 35 de 40 (pierde X02 3 de 5 y, por razón, X01 y X02 en todas); `por_archivo_mas_integracion` 39 de
+  40, severidad 67 %, 19 extra, 0,0039 USD (la integración recupera X02 5 de 5). 0 falsas alarmas en G03.
+- **Revisión a mano:** `una_pasada` da la razón correcta de X01 y X02 en 10 de 10; `por_archivo` acierta X01 por
+  casualidad de línea (especula con `float` o `None`). En X01, la integración explicó los centavos en las 5 corridas,
+  pero `juntar` se quedó con el hallazgo por archivo (el primero) y descartó el suyo como duplicado.
+- **La estrategia por defecto es `una_pasada`** (`ESTRATEGIA_POR_DEFECTO`, decisión del usuario): con PRs de 7 a 10
+  archivos (unas 150 líneas de diff) no hubo dilución. `por_archivo_mas_integracion` queda disponible para PRs que
+  superen un tamaño que todavía no se midió.
 
 ## Decisiones tomadas
 
@@ -1070,5 +1115,9 @@ El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la
   usuario): deja sin fechar el tramo de medio mes de entregas de B (11/13), y por eso `210330` perdió el inicio de B.
 - **Sonnet en datos** (bitácora #89): una sola corrida (7 de 8, 0,276 USD). Con N = 1 no es concluyente; medirlo
   requiere más corridas (el tope del lote, 3 USD, alcanza para unas 10).
+- **Tamaño de PR en que empieza la dilución** (bitácora #99): con 7 a 10 archivos (unas 150 líneas de diff), una
+  pasada no se diluyó. No se midió desde qué tamaño conviene `por_archivo_mas_integracion`; hace falta un conjunto de
+  PRs más grandes. Si se usa, revisar antes `juntar()`: guarda el primer hallazgo y en X01 descartó la razón correcta
+  de la integración como duplicado.
 - **Opción A del coordinador sin comparar** (bitácora #81): un agente-modelo que decide todo el flujo. Se descartó por
   diseño, no por medición; la evaluación de la 5.6 permitiría compararlo con el híbrido.
