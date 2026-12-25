@@ -1,0 +1,24 @@
+diff --git a/extraccion/lote.py b/extraccion/lote.py
+--- a/extraccion/lote.py
++++ b/extraccion/lote.py
+@@ -105,7 +105,10 @@
+ 
+ 
+ def interpretar_resultado(resultado, nombre: str) -> dict:
+-    """Un resultado del lote -> {llamada, reenviar}. Reenviar solo lo que puede salir bien al enviarlo de nuevo."""
++    """Un resultado del lote -> {llamada, reenviar}. Reenviar solo lo que puede salir bien al enviarlo de nuevo.
++
++    `nombre` es la herramienta del tipo de documento (registrar_factura o registrar_devolucion).
++    """
+     tipo = resultado.result.type
+     if tipo == "succeeded":
+         return {"llamada": interpretar_mensaje(resultado.result.message, nombre), "reenviar": False}
+@@ -113,7 +116,7 @@
+         error = resultado.result.error.error
+         motivo = f"lote: errored ({error.type}): {getattr(error, 'message', '')}"
+         # Una petición inválida fallaría igual: no se reenvía. Un error del servidor o de sobrecarga, sí.
+-        return {"llamada": llamada_fallida(motivo), "reenviar": error.type != "invalid_request_error"}
++        return {"llamada": llamada_fallida(motivo), "reenviar": error.type != "invalid_request"}
+     return {"llamada": llamada_fallida(f"lote: {tipo}"), "reenviar": True}  # expired o canceled
+ 
+ 

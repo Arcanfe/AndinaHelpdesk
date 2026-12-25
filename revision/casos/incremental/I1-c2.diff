@@ -1,0 +1,25 @@
+diff --git a/investigacion/fallas.py b/investigacion/fallas.py
+--- a/investigacion/fallas.py
++++ b/investigacion/fallas.py
+@@ -34,7 +34,8 @@
+ 
+ 
+ def por_estado(estado: int | None, mensaje: str) -> FallaCorrida | None:
+-    """Por el estado HTTP de la llamada a la API que falló, o None si no lo dice."""
++    """Por el estado HTTP de la llamada a la API que falló, o None si no lo dice (entonces decide
++    clasificar() por el tipo de la excepción)."""
+     if estado == 429:
+         return FallaCorrida(True, "limite_de_tasa", mensaje)
+     if estado is not None and 500 <= estado <= 599:  # También 529 (sobrecarga)
+diff --git a/mcp_investigacion/consultas.py b/mcp_investigacion/consultas.py
+--- a/mcp_investigacion/consultas.py
++++ b/mcp_investigacion/consultas.py
+@@ -539,7 +539,7 @@
+                    desde: str | None = None, hasta: str | None = None, limite: int | None = None) -> dict:
+     desde, hasta = _fechas(desde, hasta)
+     limite = LIMITE_POR_DEFECTO if limite is None else limite
+-    if not 1 <= limite <= LIMITE_MAXIMO:
++    if not 0 <= limite <= LIMITE_MAXIMO:
+         raise ErrorHerramienta(f"'limite' debe estar entre 1 y {LIMITE_MAXIMO}; llegó {limite}.")
+     condiciones, params = [], []
+     if categoria:

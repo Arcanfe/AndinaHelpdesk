@@ -23,7 +23,13 @@ def lineas_agregadas(diff: str) -> dict[str, set[int]]:
     Recorre cada hunk con sus conteos (`@@ -a,b +c,d @@`), así que una línea cuyo contenido empieza con `++` o `--` no
     se confunde con una cabecera. Un archivo borrado no entra; uno que solo borra líneas queda con un conjunto vacío.
     """
-    archivos: dict[str, set[int]] = {}
+    return {archivo: set(textos) for archivo, textos in textos_agregados(diff).items()}
+
+
+def textos_agregados(diff: str) -> dict[str, dict[int, str]]:
+    """Archivo → {número de línea en el archivo nuevo: texto} de las líneas agregadas o modificadas (6.5, bitácora
+    #100: la huella de un hallazgo es el texto de su línea). Mismo recorrido que `lineas_agregadas()`."""
+    archivos: dict[str, dict[int, str]] = {}
     actual: str | None = None
     nueva = quedan_viejo = quedan_nuevo = 0
     for linea in diff.splitlines():
@@ -33,7 +39,7 @@ def lineas_agregadas(diff: str) -> dict[str, set[int]]:
             marca = linea[:1]
             if marca == "+":
                 if actual is not None:
-                    archivos[actual].add(nueva)
+                    archivos[actual][nueva] = linea[1:]
                 nueva += 1
                 quedan_nuevo -= 1
             elif marca == "-":
@@ -48,7 +54,7 @@ def lineas_agregadas(diff: str) -> dict[str, set[int]]:
         elif linea.startswith("+++ "):
             actual = _ruta(linea)
             if actual is not None:
-                archivos.setdefault(actual, set())
+                archivos.setdefault(actual, {})
         elif m := _HUNK.match(linea):
             quedan_viejo = int(m.group(2)) if m.group(2) is not None else 1
             nueva = int(m.group(3))

@@ -1,0 +1,12 @@
+diff --git a/mcp_investigacion/consultas.py b/mcp_investigacion/consultas.py
+--- a/mcp_investigacion/consultas.py
++++ b/mcp_investigacion/consultas.py
+@@ -348,7 +348,7 @@
+         except ValueError:
+             raise ErrorHerramienta(f"'{nombre}' debe ser una fecha AAAA-MM-DD, por ejemplo 2026-11-01; "
+                                    f"llegó '{valor}'.") from None
+-    if desde and hasta and desde > hasta:
++    if desde and hasta and hasta > desde:
+         raise ErrorHerramienta(f"'desde' ({desde}) es posterior a 'hasta' ({hasta}).")
+     return desde, hasta
+ 

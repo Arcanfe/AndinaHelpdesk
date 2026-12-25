@@ -21,6 +21,12 @@ por_archivo,por_archivo_mas_integracion` (`revision/estrategias.py`, con la vari
 las estrategias, cada corrida es un PR completo (varias llamadas) y reserva `estrategias.TOPE_PR_USD`. `--conjunto`
 acepta una lista (`grandes,regresion`). El reporte agrega errores entre archivos, duplicados y llamadas por PR.
 
+Revisión incremental (6.5, bitácora #100): el conjunto `incremental` (`revision/casos/incremental/`, dos diffs por
+caso) se corre con las estrategias `filtro_codigo,en_prompt,ambas` (`revision/incremental.py`); no entra en `todos`,
+porque necesita sus propias estrategias. En un mismo lote, `--conjunto incremental,regresion --estrategias
+filtro_codigo,en_prompt,ambas,una_pasada` corre cada caso solo con las estrategias de su tipo (la regresión, con
+una_pasada como control). El corrector y la sección del reporte están en `evals/revision_incremental.py`.
+
 Lo que NO mide: si la descripción de un acierto explica bien el error, ni si un hallazgo extra es legítimo. Eso se
 revisa a mano (lección de la #90).
 """
@@ -37,6 +43,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from revision import estrategias
+from revision import incremental
 from revision import revisar as revisor
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -44,7 +51,10 @@ CASOS = RAIZ / "revision" / "casos" / "casos.json"
 # Dos conjuntos (6.2b, bitácora #96): la regresión (R01-R12, la línea base de la #95, que debe seguir en 100 % y 0
 # falsas alarmas) y el difícil (D01-D10, con margen para medir una mejora). Los ids no se repiten entre conjuntos.
 CONJUNTOS = {"regresion": CASOS, "dificil": RAIZ / "revision" / "casos" / "dificiles" / "casos.json",
-             "grandes": RAIZ / "revision" / "casos" / "grandes" / "casos.json"}  # 6.4b (#99)
+             "grandes": RAIZ / "revision" / "casos" / "grandes" / "casos.json",  # 6.4b (#99)
+             "incremental": RAIZ / "revision" / "casos" / "incremental" / "casos.json"}  # 6.5 (#100)
+# El conjunto incremental se pide por su nombre: `todos` son los de un solo diff (6.5).
+SOLO_POR_NOMBRE = ("incremental",)
 REGISTROS = revisor.REGISTROS
 
 # --- Tolerancias, fijadas antes de la primera corrida (bitácora #95) ---------------------------------------------
@@ -75,26 +85,32 @@ NOTA_N_PEQUENO = ("Con N pequeño (5 corridas por caso), una diferencia de una c
 
 def nombres_de_conjunto(conjunto: str) -> list[str]:
     """'todos', un conjunto o una lista separada por comas ('grandes,regresion') → nombres, en el orden de CONJUNTOS.
-    Un nombre desconocido es ValueError."""
+    Un nombre desconocido es ValueError. 'todos' no incluye los de SOLO_POR_NOMBRE (el incremental)."""
     if conjunto == "todos":
-        return list(CONJUNTOS)
+        return [n for n in CONJUNTOS if n not in SOLO_POR_NOMBRE]
     pedidos = [x.strip() for x in conjunto.split(",") if x.strip()]
     desconocidos = sorted(set(pedidos) - set(CONJUNTOS))
     if not pedidos or desconocidos:
         raise ValueError(f"Conjunto desconocido: {', '.join(desconocidos) or '(ninguno)'}; los válidos son "
-                         f"{', '.join(CONJUNTOS)} o todos.")
+                         f"{', '.join(CONJUNTOS)} o todos (sin {', '.join(SOLO_POR_NOMBRE)}).")
     return [n for n in CONJUNTOS if n in pedidos]
 
 
 def cargar_casos(conjunto: str = "todos") -> list[dict]:
-    """Los casos del conjunto ('regresion', 'dificil', 'grandes', una lista separada por comas o 'todos'), cada uno con
-    su `conjunto` y la ruta de su diff."""
+    """Los casos del conjunto ('regresion', 'dificil', 'grandes', 'incremental', una lista separada por comas o
+    'todos'), cada uno con su `conjunto` y la ruta de su diff. En el incremental, `ruta_diff` es el acumulado (c2) y
+    `ruta_c1`, el del primer commit."""
     nombres = nombres_de_conjunto(conjunto)
     casos = []
     for nombre in nombres:
         ruta = CONJUNTOS[nombre]
         for caso in json.loads(ruta.read_text(encoding="utf-8"))["casos"]:
-            casos.append({**caso, "conjunto": nombre, "ruta_diff": str(ruta.parent / caso["diff"])})
+            if caso["tipo"] == "incremental":
+                rutas = {"ruta_diff": str(ruta.parent / f"{caso['id']}-c2.diff"),
+                         "ruta_c1": str(ruta.parent / f"{caso['id']}-c1.diff")}
+            else:
+                rutas = {"ruta_diff": str(ruta.parent / caso["diff"])}
+            casos.append({**caso, "conjunto": nombre, **rutas})
     return casos
 
 
@@ -149,7 +165,10 @@ def rechazados(historial: list[dict], *, todos: bool = False) -> list[dict]:
 
 def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | None = None) -> dict:
     """Califica una revisión del caso. Con `falla` (falla.json), la corrida queda como revisión fallida: va aparte y
-    no entra en el denominador de la cobertura."""
+    no entra en el denominador de la cobertura. Un caso incremental (6.5) lo califica `revision_incremental`."""
+    if caso.get("tipo") == "incremental":
+        from . import revision_incremental as ri
+        return ri.calificar(caso, resultado, falla)
     base = {"caso": caso["id"], "conjunto": caso.get("conjunto", "regresion"), "tipo": caso["tipo"],
             "plantados": len(caso["errores"])}
     if resultado is None:
@@ -374,7 +393,7 @@ def resumir_por_conjunto(calificaciones: list[dict], casos: list[dict]) -> dict[
 def variantes_de(calificaciones: list[dict]) -> list[str]:
     """Las variantes presentes, en el orden de VARIANTES (las desconocidas al final)."""
     presentes = {c.get("variante", "base") for c in calificaciones}
-    conocidas = (*revisor.VARIANTES, *estrategias.ESTRATEGIAS)
+    conocidas = (*revisor.VARIANTES, *estrategias.ESTRATEGIAS, *incremental.ESTRATEGIAS)
     return [v for v in conocidas if v in presentes] + sorted(presentes - set(conocidas))
 
 
@@ -635,16 +654,28 @@ def _seccion(nombre: str, r: dict, calificaciones: list[dict]) -> list[str]:
     return l + [""]
 
 
+def _separar(calificaciones: list[dict], casos: list[dict]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """(calificaciones y casos de un solo diff, calificaciones y casos incrementales): no se mezclan (6.5)."""
+    inc_c = [c for c in calificaciones if c.get("tipo") == "incremental"]
+    return ([c for c in calificaciones if c.get("tipo") != "incremental"],
+            [c for c in casos if c.get("tipo") != "incremental"], inc_c,
+            [c for c in casos if c.get("tipo") == "incremental"])
+
+
 def reporte(calificaciones: list[dict], casos: list[dict], ahora: datetime | None = None) -> str:
+    from . import revision_incremental as ri
     ahora = ahora or datetime.now()
+    todas = calificaciones
+    calificaciones, casos, inc_cals, inc_casos = _separar(calificaciones, casos)
     por_variante = resumir_por_variante(calificaciones, casos)
-    lotes = sorted({c.get("lote", "") for c in calificaciones} - {""})
+    lotes = sorted({c.get("lote", "") for c in todas} - {""})
     l = [f"# Evaluación del revisor, {ahora:%Y-%m-%d %H:%M}", "",
-         f"Lotes: {', '.join(lotes) or '—'} · corridas: {len(calificaciones)} · costo total: "
-         f"{_usd(sum(c['costo_usd'] for c in calificaciones))} USD", "",
+         f"Lotes: {', '.join(lotes) or '—'} · corridas: {len(todas)} · costo total: "
+         f"{_usd(sum(c['costo_usd'] for c in todas))} USD", "",
          f"Tolerancia: mismo archivo y línea dentro de ±{TOLERANCIA_LINEAS} del rango plantado. Peso de una falsa "
          f"alarma: {', '.join(f'{k} {v}' for k, v in PESO_SEVERIDAD.items())}. Cada conjunto se reporta aparte: "
          f"la regresión debe seguir en 100 % y 0 falsas alarmas; el difícil es el que tiene margen para medir.", ""]
+    l += ri.seccion(inc_cals, inc_casos)
     l += _tabla_comparativa(por_variante)
     l += _tabla_estrategias(por_variante)
     l += _cobertura_por_error(calificaciones, casos)
@@ -671,8 +702,11 @@ def escribir_reporte(calificaciones: list[dict], casos: list[dict], carpeta: Pat
     carpeta.mkdir(parents=True, exist_ok=True)
     base = carpeta / f"evaluacion-{ahora:%Y%m%d-%H%M%S}"
     base.with_suffix(".md").write_text(reporte(calificaciones, casos, ahora), encoding="utf-8")
+    from . import revision_incremental as ri
+    simples, casos_simples, inc_cals, _ = _separar(calificaciones, casos)
     datos = {"tolerancia_lineas": TOLERANCIA_LINEAS, "peso_severidad": PESO_SEVERIDAD,
-             "resumen": resumir_por_variante(calificaciones, casos), "corridas": calificaciones}
+             "resumen": resumir_por_variante(simples, casos_simples), "incremental": ri.resumir(inc_cals),
+             "corridas": calificaciones}
     base.with_suffix(".json").write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
     return base.with_suffix(".md")
 
@@ -683,24 +717,50 @@ Revisar = Callable[..., dict]  # (diff, carpeta, *, variante) → resultado, com
 
 
 def _estimar(caso: dict, eje: str) -> tuple[float, float]:
+    if eje in incremental.ESTRATEGIAS:
+        from . import revision_incremental as ri
+        return ri.estimar(caso, eje)
     if eje in estrategias.ESTRATEGIAS:
         return estrategias.estimar_costo_pr(texto_diff(caso), eje)
     return revisor.estimar_costo(texto_diff(caso), eje)
 
 
-def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",)) -> tuple[str, float, float]:
-    """`variantes` es el eje del lote: variantes del revisor o, en la 6.4b, estrategias para PRs grandes."""
+def reserva_de(eje: str) -> float:
+    """Lo que se reserva del tope del lote por un trabajo en curso: una revisión (0,10), un PR por estrategia (0,30;
+    una_pasada es una sola llamada) o, en el incremental, la revisión 1 y la 2 (0,20)."""
+    if eje in incremental.ESTRATEGIAS:
+        return 2 * revisor.TOPE_USD
+    if eje in estrategias.ESTRATEGIAS and eje != "una_pasada":
+        return estrategias.TOPE_PR_USD
+    return revisor.TOPE_USD
+
+
+def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",), *,
+         ejes_de: Callable[[dict], tuple[str, ...]] | None = None) -> tuple[str, float, float]:
+    """`variantes` es el eje del lote: variantes del revisor o, en la 6.4b, estrategias para PRs grandes; con
+    `ejes_de` (6.5), cada caso corre solo con los ejes que le corresponden."""
+    from . import revision_incremental as ri
+    ejes_de = ejes_de or (lambda c: variantes)
     lineas, minimo, maximo = [], 0.0, 0.0
-    es_estrategia = all(v in estrategias.ESTRATEGIAS for v in variantes)
-    reserva = estrategias.TOPE_PR_USD if es_estrategia else revisor.TOPE_USD
+    es_estrategia = all(v in (*estrategias.ESTRATEGIAS, *incremental.ESTRATEGIAS) for v in variantes)
+    reserva = max(reserva_de(v) for v in variantes) if es_estrategia else revisor.TOPE_USD
     for v in variantes:
-        mi = sum(_estimar(c, v)[0] for c in casos) * corridas
-        ma = sum(_estimar(c, v)[1] for c in casos) * corridas
+        de_v = [c for c in casos if v in ejes_de(c)]
+        mi = sum(_estimar(c, v)[0] for c in de_v) * corridas
+        ma = sum(_estimar(c, v)[1] for c in de_v) * corridas
         lineas.append(f"  {'estrategia' if es_estrategia else 'variante'} {v}: entre {mi:.4f} y {ma:.4f} USD")
         minimo, maximo = minimo + mi, maximo + ma
+    con_r1 = [c for c in casos if c.get("tipo") == "incremental" and any(v in incremental.ESTRATEGIAS
+                                                                          for v in ejes_de(c))]
+    if con_r1:  # La revisión 1 se comparte entre las estrategias de una corrida: una por caso y corrida
+        mi = sum(ri.estimar_revision_1(c)[0] for c in con_r1) * corridas
+        ma = sum(ri.estimar_revision_1(c)[1] for c in con_r1) * corridas
+        lineas.append(f"  revisión 1 compartida (c1, {len(con_r1) * corridas}): entre {mi:.4f} y {ma:.4f} USD")
+        minimo, maximo = minimo + mi, maximo + ma
+    trabajos = sum(len(ejes_de(c)) for c in casos) * corridas
     texto = (f"Casos: {len(casos)} ({', '.join(c['id'] for c in casos)}) × {corridas} corrida(s) × "
              f"{len(variantes)} {'estrategia(s)' if es_estrategia else 'variante(s)'} ({', '.join(variantes)}) = "
-             f"{len(casos) * corridas * len(variantes)} {'PRs revisados' if es_estrategia else 'revisiones'}, modelo "
+             f"{trabajos} {'PRs revisados' if es_estrategia else 'revisiones'}, modelo "
              f"{revisor.MODELO}\n"
              + "\n".join(lineas) + "\n"
              f"Costo estimado: entre {minimo:.4f} y {min(maximo, TOPE_LOTE_USD):.4f} USD\n"
@@ -711,12 +771,17 @@ def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",
 
 def correr_lote(casos: list[dict], corridas: int, carpeta: Path, *, variantes: tuple[str, ...] = ("base",),
                 revisar_fn: Revisar = revisor.revisar, paralelo: int = PARALELO, tope_usd: float = TOPE_LOTE_USD,
-                reserva_usd: float = revisor.TOPE_USD, avisar: Callable[[str], None] = print) -> dict:
+                reserva_usd: float = revisor.TOPE_USD, avisar: Callable[[str], None] = print,
+                ejes_de: Callable[[dict], tuple[str, ...]] | None = None, con_contexto: bool = False) -> dict:
     """Corre las revisiones intercaladas (vuelta 1 de todos los casos y variantes, luego la 2…), en
     `carpeta/<variante>/<caso>/corrida-<n>`. Antes de lanzar una, si lo gastado más lo reservado por las que están
-    en curso y por ella pasaría el tope (uno solo para todas las variantes), no se lanza ninguna más."""
+    en curso y por ella pasaría el tope (uno solo para todas las variantes), no se lanza ninguna más.
+
+    6.5: con `ejes_de`, cada caso corre solo con sus ejes (el incremental con sus estrategias, la regresión con
+    una_pasada); con `con_contexto`, `revisar_fn` recibe también `caso` y `corrida` (la revisión 1 compartida)."""
     carpeta.mkdir(parents=True, exist_ok=True)
-    pendientes = deque((n, c, v) for n in range(1, corridas + 1) for c in casos for v in variantes)
+    ejes_de = ejes_de or (lambda c: variantes)
+    pendientes = deque((n, c, v) for n in range(1, corridas + 1) for c in casos for v in ejes_de(c))
     estado = {"inicio": datetime.now().isoformat(timespec="seconds"), "casos": [c["id"] for c in casos],
               "variantes": list(variantes), "corridas": corridas, "paralelo": paralelo, "tope_usd": tope_usd,
               "gastado_usd": 0.0, "hechas": [], "no_corridas": []}
@@ -726,7 +791,9 @@ def correr_lote(casos: list[dict], corridas: int, carpeta: Path, *, variantes: t
         destino = carpeta / variante / caso["id"] / f"corrida-{n}"
         nombre = f"{variante} {caso['id']} corrida {n}"
         try:
-            r = revisar_fn(texto_diff(caso), destino, variante=variante, preparacion=textos_preparacion(caso))
+            contexto = {"caso": caso, "corrida": n} if con_contexto else {}
+            r = revisar_fn(texto_diff(caso), destino, variante=variante, preparacion=textos_preparacion(caso),
+                           **contexto)
             avisar(f"  {nombre}: {r['estado']}, {len(r['hallazgos'])} hallazgo(s), {r['costo_usd']:.4f} USD")
             return float(r["costo_usd"])
         except revisor.FallaRevision as f:
@@ -792,12 +859,15 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
                        help="Califica lotes ya hechos, sin API (acepta comodines).")
     grupo.add_argument("--corridas", type=int, help="Corre un lote con N corridas por caso (usa la API: cuesta).")
     p.add_argument("--conjunto", default="todos",
-                   help="Qué casos: regresion (R01-R12), dificil (D01-D11), grandes (G01-G03, X01, X02), una lista "
-                        "separada por comas (grandes,regresion) o todos (por defecto).")
+                   help="Qué casos: regresion (R01-R12), dificil (D01-D11), grandes (G01-G03, X01, X02), incremental "
+                        "(I1-I5; no entra en todos), una lista separada por comas (grandes,regresion) o todos "
+                        "(por defecto).")
     p.add_argument("--casos", help="Solo estos casos, separados por comas (por ejemplo R01,D09).")
     p.add_argument("--estrategias",
-                   help=f"6.4b: estrategias para PRs grandes, separadas por comas ({', '.join(estrategias.ESTRATEGIAS)}), "
-                        f"todas con la variante {estrategias.VARIANTE}. No se combina con --variantes.")
+                   help=f"6.4b: estrategias para PRs grandes, separadas por comas ({', '.join(estrategias.ESTRATEGIAS)}); "
+                        f"6.5: para el conjunto incremental ({', '.join(incremental.ESTRATEGIAS)}). Todas con la "
+                        f"variante {estrategias.VARIANTE}; cada caso corre con las de su tipo. No se combina con "
+                        "--variantes."),
     p.add_argument("--variantes", default=None,
                    help=f"Variantes del revisor para el lote, separadas por comas ({', '.join(revisor.VARIANTES)}); "
                         f"por defecto la del revisor ({revisor.VARIANTE_POR_DEFECTO}).")
@@ -809,7 +879,7 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         print("--estrategias y --variantes no se combinan: las estrategias usan la variante "
               f"{estrategias.VARIANTE}.", file=sys.stderr)
         return 2
-    validos = estrategias.ESTRATEGIAS if args.estrategias else revisor.VARIANTES
+    validos = (*estrategias.ESTRATEGIAS, *incremental.ESTRATEGIAS) if args.estrategias else revisor.VARIANTES
     texto_eje = args.estrategias or args.variantes or revisor.VARIANTE_POR_DEFECTO
     variantes = tuple(dict.fromkeys(v.strip() for v in texto_eje.split(",") if v.strip()))
     desconocidas = sorted(set(variantes) - set(validos))
@@ -842,7 +912,19 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         if args.corridas < 1 or args.paralelo < 1:
             print("--corridas y --paralelo deben ser 1 o más.", file=sys.stderr)
             return 2
-        texto, _, _ = plan(casos, args.corridas, variantes)
+
+        def ejes_de(caso: dict) -> tuple[str, ...]:
+            if not args.estrategias:
+                return () if caso["tipo"] == "incremental" else variantes
+            return tuple(v for v in variantes if (v in incremental.ESTRATEGIAS) == (caso["tipo"] == "incremental"))
+
+        sin_eje = [c["id"] for c in casos if not ejes_de(c)]
+        if sin_eje:
+            print(f"Sin estrategia para {', '.join(sin_eje)}: los casos incrementales se corren con --estrategias "
+                  f"{','.join(incremental.ESTRATEGIAS)}; los demás, con variantes o con "
+                  f"{','.join(estrategias.ESTRATEGIAS)}.", file=sys.stderr)
+            return 2
+        texto, _, _ = plan(casos, args.corridas, variantes, ejes_de=ejes_de)
         print(texto)
         if not args.si:
             try:
@@ -855,10 +937,16 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         carpeta = nueva_carpeta_lote(base)
         print(f"Lote en {carpeta}")
         if args.estrategias:
-            def fn(diff, destino, *, variante, preparacion=()):
+            from . import revision_incremental as ri
+            iniciales = ri.RevisionesIniciales(carpeta, revisar_fn)
+
+            def fn(diff, destino, *, variante, preparacion=(), caso, corrida):
+                if variante in incremental.ESTRATEGIAS:
+                    return ri.revisar_en_lote(caso, corrida, destino, variante, iniciales, revisar_fn)
                 return revisar_pr_fn(diff, destino, estrategia=variante, preparacion=preparacion)
             estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=fn,
-                                 paralelo=args.paralelo, reserva_usd=estrategias.TOPE_PR_USD)
+                                 paralelo=args.paralelo, reserva_usd=max(reserva_de(v) for v in variantes),
+                                 ejes_de=ejes_de, con_contexto=True)
         else:
             estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=revisar_fn,
                                  paralelo=args.paralelo)
@@ -870,7 +958,11 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         return 1
     ruta = escribir_reporte(calificaciones, casos, base)
     print()
-    for v, conjuntos in resumir_por_variante(calificaciones, casos).items():
+    from . import revision_incremental as ri
+    simples, casos_simples, inc_cals, _ = _separar(calificaciones, casos)
+    for linea in ri.lineas_consola(inc_cals):
+        print(linea)
+    for v, conjuntos in resumir_por_variante(simples, casos_simples).items():
         for nombre, r in conjuntos.items():
             co = r["coincidencia"]
             print(f"{v} · {nombre}: cobertura {_pct(r['cobertura']['encontrados'], r['cobertura']['plantados'])} · "

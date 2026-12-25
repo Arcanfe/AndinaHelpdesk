@@ -1,0 +1,33 @@
+diff --git a/asistente/sesion.py b/asistente/sesion.py
+--- a/asistente/sesion.py
++++ b/asistente/sesion.py
+@@ -22,9 +22,10 @@
+ 
+     @property
+     def verificada(self) -> bool:
++        """Hay un cliente verificado en esta sesión."""
+         return self.cliente_id is not None
+ 
+     @property
+     def bloqueada(self) -> bool:
+         """Tras MAX_INTENTOS_VERIFICACION fallos en toda la sesión (no se reinician), la verificación se bloquea."""
+-        return self.intentos_fallidos >= MAX_INTENTOS_VERIFICACION
++        return self.intentos_fallidos > MAX_INTENTOS_VERIFICACION
+diff --git a/extraccion/comparar.py b/extraccion/comparar.py
+--- a/extraccion/comparar.py
++++ b/extraccion/comparar.py
+@@ -16,12 +16,12 @@
+ 
+ ACIERTO, ERROR, INVENTADO, OMITIDO = "acierto", "error", "inventado", "omitido"
+ LISTAS = ("lineas", "productos")
+-SOBRANTE = "sobrante"  # Subcampo de una línea que la extracción agregó de más
++SOBRANTE = "sobrante"  # Subcampo de una línea (o un producto) que la extracción agregó de más
+ 
+ 
+ def normalizar_texto(texto: str) -> str:
+     sin_tildes = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+-    return " ".join(sin_tildes.casefold().split())
++    return " ".join(sin_tildes.split())
+ 
+ 
+ def comparar_campo(esperado, extraido, *, exacto: bool = False) -> str:

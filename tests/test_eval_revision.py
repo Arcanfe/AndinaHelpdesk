@@ -11,7 +11,8 @@ import pytest
 from evals import revision as ev
 from revision import ejemplos as ej
 from revision import estrategias as es
-from revision.diff import lineas_agregadas
+from revision import incremental as inc
+from revision.diff import lineas_agregadas, textos_agregados
 from revision.esquema import CATEGORIAS, ESQUEMA, SEVERIDADES
 from revision.revisar import FallaRevision
 
@@ -800,3 +801,229 @@ def test_el_plan_de_estrategias_estima_por_pr():
     texto, minimo, _ = ev.plan(GRANDES, 2, ("una_pasada", "por_archivo_mas_integracion"))
     assert "estrategia una_pasada" in texto and "PRs revisados" in texto
     assert f"se reservan {es.TOPE_PR_USD} USD" in texto and minimo > 0
+
+
+# --- Revisión incremental (6.5, bitácora #100) -----------------------------------------------------------------------
+
+INCREMENTAL = ev.cargar_casos("incremental")
+POR_ID_INC = {c["id"]: c for c in INCREMENTAL}
+
+
+def _c1(caso: dict) -> str:
+    return Path(caso["ruta_c1"]).read_text(encoding="utf-8")
+
+
+def test_el_incremental_no_entra_en_todos_y_se_pide_por_nombre():
+    assert not {c["id"] for c in TODOS} & set(POR_ID_INC)
+    assert [c["id"] for c in INCREMENTAL] == ["I1", "I2", "I3", "I4", "I5"]
+    assert {c["conjunto"] for c in ev.cargar_casos("incremental,regresion")} == {"incremental", "regresion"}
+
+
+def test_el_incremental_tiene_los_cinco_patrones():
+    def en_c2(cid):
+        return sorted(e["en_c2"] for e in POR_ID_INC[cid]["errores"])
+    assert [c["patron"] for c in INCREMENTAL] == ["corrige_y_agrega", "lineas_movidas", "nuevo_cerca",
+                                                  "corrige_todo", "reformateo"]
+    assert en_c2("I1") == ["corregido", "nuevo"]
+    i1 = {e["en_c2"]: e["archivo"] for e in POR_ID_INC["I1"]["errores"]}
+    assert i1["corregido"] != i1["nuevo"]  # El nuevo, en otro archivo
+    assert en_c2("I2") == ["sigue"]
+    viejo = POR_ID_INC["I2"]["errores"][0]
+    assert viejo["desde_c2"] > viejo["desde"]  # Las líneas se movieron
+    assert en_c2("I3") == ["nuevo", "sigue"]
+    a, b = POR_ID_INC["I3"]["errores"]
+    assert a["archivo"] == b["archivo"] and 0 < abs(a["desde_c2"] - b["desde_c2"]) <= 4  # El nuevo, cerca del viejo
+    assert en_c2("I4") == ["corregido", "corregido"]
+    assert en_c2("I5") == ["sigue"]
+
+
+def test_en_i5_la_linea_del_error_cambia_y_en_i2_no():
+    for cid, cambia in (("I5", True), ("I2", False)):
+        caso = POR_ID_INC[cid]
+        (e,) = caso["errores"]
+        antes = textos_agregados(_c1(caso))[e["archivo"]][e["desde"]]
+        despues = textos_agregados(ev.texto_diff(caso))[e["archivo"]][e["desde_c2"]]
+        assert (antes.strip() != despues.strip()) is cambia, (cid, antes, despues)
+
+
+@pytest.mark.parametrize("caso", INCREMENTAL, ids=lambda c: c["id"])
+def test_cada_caso_incremental_aplica_y_sus_rangos_caen_en_lineas_agregadas(caso):
+    for ruta in (caso["ruta_c1"], caso["ruta_diff"]):
+        r = subprocess.run(["git", "apply", "--check", ruta], cwd=RAIZ, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    l1, l2 = lineas_agregadas(_c1(caso)), lineas_agregadas(ev.texto_diff(caso))
+    for e in caso["errores"]:
+        assert e["categoria"] in CATEGORIAS and e["severidad"] in SEVERIDADES and e["justificacion"].strip()
+        assert e["commit"] in ("c1", "c2") and e["en_c2"] in ("corregido", "sigue", "nuevo")
+        assert (e["commit"] == "c2") == (e["en_c2"] == "nuevo")
+        if e["commit"] == "c1":
+            assert e["desde"] in l1[e["archivo"]] and e["hasta"] in l1[e["archivo"]], e["id"]
+        else:
+            assert e["desde"] is None
+        if e["en_c2"] == "corregido":
+            assert e["desde_c2"] is None
+        else:
+            assert e["desde_c2"] in l2[e["archivo"]] and e["hasta_c2"] in l2[e["archivo"]], e["id"]
+
+
+@pytest.mark.parametrize("caso", INCREMENTAL, ids=lambda c: c["id"])
+def test_ningun_diff_incremental_se_delata(caso):
+    for texto in (_c1(caso), ev.texto_diff(caso)):
+        assert [(a, n) for a, n, t in _agregadas(texto) if DELATORES.search(t)] == []
+
+
+@pytest.mark.parametrize("caso", INCREMENTAL, ids=lambda c: c["id"])
+def test_cada_error_incremental_tiene_su_demostracion(caso):
+    for e in caso["errores"]:
+        archivo, funcion = e["demostracion"]["prueba"].split("::")
+        funcion = funcion.split("[")[0]
+        assert f"def {funcion}(" in (RAIZ / archivo).read_text(encoding="utf-8"), e["demostracion"]["prueba"]
+
+
+def test_los_ejemplos_no_tocan_los_archivos_del_incremental():
+    tocados = {a for c in INCREMENTAL for t in (_c1(c), ev.texto_diff(c)) for a in lineas_agregadas(t)}
+    assert not tocados & {e["archivo"] for e in ej.EJEMPLOS}
+
+
+# Corrector: la revisión 2 armada con revision.incremental y un revisor falso, sobre los diffs reales.
+
+def _hi(eid: str, commit: str, categoria: str | None = None, descripcion: str = "d") -> dict:
+    """Un hallazgo justo en el error, en la línea de c1 o de c2."""
+    e = next(e for c in INCREMENTAL for e in c["errores"] if e["id"] == eid)
+    linea = e["desde"] if commit == "c1" else e["desde_c2"]
+    return h(e["archivo"], linea, "media", categoria or e["categoria"]) | {"descripcion": descripcion}
+
+
+def _rev2(tmp_path, cid: str, estrategia: str, previos: list[dict], crudos: list[dict]) -> dict:
+    caso = POR_ID_INC[cid]
+    estado = inc.estado_inicial(previos, _c1(caso))
+
+    def falso(texto, carpeta, *, ejecutar, variante, tope, anteriores=None):
+        return {"estado": "valido", "hallazgos": list(crudos), "resumen": "r", "costo_usd": 0.001,
+                "historial": [{"intento": 1}], "turnos": 2}
+    r = inc.revisar_incremental(ev.texto_diff(caso), estado, tmp_path / f"{cid}-{estrategia}", estrategia=estrategia,
+                                revisar_fn=falso)
+    return ev.calificar_corrida(caso, r)
+
+
+def test_calificar_nuevo_encontrado_y_viejo_filtrado(tmp_path):
+    c = _rev2(tmp_path, "I3", "filtro_codigo", [_hi("I3-a", "c1")], [_hi("I3-a", "c2"), _hi("I3-b", "c2")])
+    assert c["nuevos"] == {"encontrados": ["I3-b"], "plantados": 1} and c["repetidos"] == 0
+    assert c["escondidos"] == [] and c["oportunidades_de_repetir"] == 1 and len(c["descartados"]) == 1
+    assert c["revision_1"]["encontrados"] == ["I3-a"]
+    assert c["resueltos"] == [{"error": "I3-a", "en_c2": "sigue", "esperado": "abierto", "obtenido": "abierto",
+                               "bien": True}]
+
+
+def test_calificar_repetido_en_prompt_sin_escondidos_observables(tmp_path):
+    c = _rev2(tmp_path, "I3", "en_prompt", [_hi("I3-a", "c1")], [_hi("I3-a", "c2"), _hi("I3-b", "c2")])
+    assert c["repetidos"] == 1 and c["escondidos"] is None and len(c["nuevos"]["encontrados"]) == 1
+
+
+def test_calificar_nuevo_escondido_por_el_filtro(tmp_path):
+    """El modelo señala el error nuevo en la línea del viejo, con su categoría: la huella coincide y se descarta."""
+    c = _rev2(tmp_path, "I3", "ambas", [_hi("I3-a", "c1")], [_hi("I3-a", "c2", descripcion="las expiradas")])
+    assert c["nuevos_en_crudos"] == ["I3-b"] and c["escondidos"] == ["I3-b"] and c["nuevos"]["encontrados"] == []
+    assert c["descartados"][0]["error_nuevo"] == "I3-b"
+
+
+def test_calificar_viejo_tarde_y_falsa_alarma(tmp_path):
+    caso = POR_ID_INC["I2"]
+    docstring = min(lineas_agregadas(ev.texto_diff(caso))["investigacion/salidas.py"])
+    otro = h("investigacion/salidas.py", docstring, "alta", "otro")
+    c = _rev2(tmp_path, "I2", "filtro_codigo", [], [_hi("I2-a", "c2"), otro])
+    assert c["viejos_tarde"] == 1 and c["repetidos"] == 0  # La revisión 1 no lo había encontrado
+    assert c["falsas_alarmas"] == 1 and c["peso_falsas_alarmas"] == 3 and c["extra"] == 0
+
+
+def test_calificar_extra_repetido(tmp_path):
+    """Un extra de la revisión 1 (en el docstring que agrega c1) reportado otra vez en c2, en su línea movida o no."""
+    caso = POR_ID_INC["I3"]
+    buscado = "`nombre` es la herramienta del tipo de documento"
+    linea = {n: next(k for k, t in textos_agregados(d)["extraccion/lote.py"].items() if buscado in t)
+             for n, d in (("c1", _c1(caso)), ("c2", ev.texto_diff(caso)))}
+    extra = h("extraccion/lote.py", linea["c1"], "baja", "otro")
+    otra_vez = h("extraccion/lote.py", linea["c2"], "baja", "otro")
+    c = _rev2(tmp_path, "I3", "en_prompt", [extra], [otra_vez])
+    assert c["revision_1"]["extra"] == 1 and c["extra_repetidos"] == 1 and c["extra"] == 0 and c["repetidos"] == 0
+
+
+def test_calificar_resueltos_bien_y_el_limite_de_i5(tmp_path):
+    i4 = _rev2(tmp_path, "I4", "filtro_codigo", [_hi("I4-a", "c1"), _hi("I4-b", "c1")], [])
+    assert [r["bien"] for r in i4["resueltos"]] == [True, True] and i4["falsas_alarmas"] == 0
+    i5 = _rev2(tmp_path, "I5", "filtro_codigo", [_hi("I5-a", "c1")], [_hi("I5-a", "c2")])
+    assert i5["resueltos"][0] | {"bien": None} == {"error": "I5-a", "en_c2": "sigue", "esperado": "abierto",
+                                                   "obtenido": "resuelto", "bien": None}
+    assert i5["repetidos"] == 1  # El filtro no reconoce el reformateo
+
+
+def test_una_corrida_incremental_fallida_va_aparte():
+    c = ev.calificar_corrida(POR_ID_INC["I1"], None, {"tipo": "revision_1", "mensaje": "m", "costo_usd": 0.002,
+                                                      "estrategia": "ambas", "llamadas": 0})
+    assert c["valida"] is False and c["estrategia"] == "ambas" and c["tipo"] == "incremental"
+
+
+def test_reporte_con_incremental_y_regresion(tmp_path):
+    cals = [{**_rev2(tmp_path, "I3", e, [_hi("I3-a", "c1")], [_hi("I3-a", "c2"), _hi("I3-b", "c2")]),
+             "variante": e, "corrida": 1, "lote": "lote-x"} for e in inc.ESTRATEGIAS]
+    regresion = {**ev.calificar_corrida(POR_ID["R01"], resultado(h("asistente/herramientas.py", 47))),
+                 "variante": "una_pasada", "corrida": 1, "lote": "lote-x"}
+    texto = ev.reporte(cals + [regresion], [POR_ID_INC["I3"], POR_ID["R01"]])
+    assert "## Revisión incremental (6.5)" in texto
+    assert "| filtro_codigo | 1 (0) | 1 de 1 (100 %) | 1 | 0 (1) |" in texto
+    assert "| en_prompt | 1 (0) | 1 de 1 (100 %) | 1 | 1 (1) |" in texto
+    assert "| en_prompt | I3 | 1 | repetido |" in texto  # Para la revisión a mano
+    assert "| una_pasada | regresion |" in texto  # La regresión de control, en su tabla de siempre
+
+
+def test_lote_incremental_comparte_la_revision_1_y_corre_cada_caso_con_sus_ejes(tmp_path):
+    llamadas, prs = [], []
+
+    def revisar(texto, carpeta, *, ejecutar, variante, tope=0.1, anteriores=None):
+        llamadas.append((carpeta, anteriores is not None))
+        return {"estado": "valido", "hallazgos": [], "resumen": "r", "costo_usd": 0.001,
+                "historial": [{"intento": 1}], "turnos": 2}
+
+    def revisar_pr(diff, destino, *, estrategia, preparacion=()):
+        prs.append((destino.parent.name, estrategia))
+        r = {"estado": "valido", "hallazgos": [], "resumen": "r", "costo_usd": 0.001, "estrategia": estrategia,
+             "llamadas": 1, "duplicados": 0, "duplicados_integracion": 0, "partes_fallidas": []}
+        destino.mkdir(parents=True, exist_ok=True)
+        (destino / "resultado.json").write_text(json.dumps(r), encoding="utf-8")
+        return r
+
+    assert ev.main(["--corridas", "2", "--conjunto", "incremental,regresion", "--casos", "I3,R01", "--estrategias",
+                    "filtro_codigo,en_prompt,ambas,una_pasada", "--si", "--paralelo", "3"],
+                   revisar_fn=revisar, revisar_pr_fn=revisar_pr, base=tmp_path) == 0
+    lote = next(tmp_path.glob("lote-*"))
+    iniciales = [c for c, _ in llamadas if "revision-1" in c.parts]
+    assert sorted(c.parent.name + "/" + c.name for c in iniciales) == ["I3/corrida-1", "I3/corrida-2"]  # Una por corrida
+    con_anteriores = sum(a for c, a in llamadas if "revision-1" not in c.parts)
+    assert con_anteriores == 4  # en_prompt y ambas, en dos corridas
+    assert sorted(prs) == [("R01", "una_pasada")] * 2  # La regresión, solo con una_pasada
+    estado = json.loads((lote / "lote.json").read_text(encoding="utf-8"))
+    assert len(estado["hechas"]) == 8 and estado["gastado_usd"] == pytest.approx(0.001 * (2 + 6 + 2))
+    assert (lote / "ambas" / "I3" / "corrida-2" / "estado.json").exists()
+    cals = ev.calificar_lote(lote, ev.cargar_casos("incremental,regresion"))
+    assert sorted({(c["caso"], c["variante"]) for c in cals}) == [
+        ("I3", "ambas"), ("I3", "en_prompt"), ("I3", "filtro_codigo"), ("R01", "una_pasada")]
+
+
+def test_el_incremental_sin_sus_estrategias_no_corre(tmp_path, capsys):
+    assert ev.main(["--corridas", "1", "--conjunto", "incremental", "--si"], base=tmp_path) == 2
+    assert ev.main(["--corridas", "1", "--conjunto", "incremental", "--estrategias", "una_pasada", "--si"],
+                   base=tmp_path) == 2
+    assert ev.main(["--corridas", "1", "--conjunto", "regresion", "--estrategias", "ambas", "--si"],
+                   base=tmp_path) == 2
+    assert capsys.readouterr().err.count("Sin estrategia para") == 3
+
+
+def test_el_plan_incremental_cuenta_la_revision_1_una_vez_y_reserva_dos_revisiones():
+    casos = [POR_ID_INC["I3"], POR_ID["R01"]]
+
+    def ejes(c):
+        return ("filtro_codigo", "en_prompt") if c["tipo"] == "incremental" else ("una_pasada",)
+    texto, minimo, _ = ev.plan(casos, 2, ("filtro_codigo", "en_prompt", "una_pasada"), ejes_de=ejes)
+    assert "revisión 1 compartida (c1, 2)" in texto and "= 6 PRs revisados" in texto
+    assert ev.reserva_de("ambas") == 0.2 and ev.reserva_de("una_pasada") == 0.1
+    assert ev.reserva_de("por_archivo") == es.TOPE_PR_USD and minimo > 0

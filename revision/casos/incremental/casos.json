@@ -1,0 +1,181 @@
+{
+  "descripcion": "Conjunto INCREMENTAL (6.5, bitácora #100): cada caso es un PR de dos commits. <id>-c1.diff va de base a c1 y <id>-c2.diff es el acumulado de base a c2; los dos aplican sobre el código actual. Cada error dice en qué commit aparece (commit), su línea en el archivo de c1 (desde/hasta, si es de c1), qué le pasa en c2 (en_c2: corregido, sigue o nuevo) y su línea en el archivo de c2 (desde_c2/hasta_c2, si sigue o es nuevo). Esta verdad se escribió antes que los diffs; el generador llenó los números de línea buscando la línea exacta del error y exigiendo que sea agregada. Cada error tiene su demostración: pasa hoy, falla con el diff donde existe el error y, si se corrige, pasa con c2.",
+  "casos": [
+    {
+      "id": "I1",
+      "tipo": "incremental",
+      "patron": "corrige_y_agrega",
+      "descripcion": "c1 clasifica el 429 como falla permanente; c2 lo corrige y agrega un error nuevo en otro archivo.",
+      "errores": [
+        {
+          "id": "I1-a",
+          "commit": "c1",
+          "archivo": "investigacion/fallas.py",
+          "desde": 40,
+          "hasta": 40,
+          "en_c2": "corregido",
+          "desde_c2": null,
+          "hasta_c2": null,
+          "categoria": "manejo_de_errores",
+          "severidad": "media",
+          "descripcion": "por_estado devuelve el 429 (límite de tasa) como falla permanente: el paso de la investigación no se reintenta y queda como fallo, aunque un 429 se arregla esperando.",
+          "justificacion": "manejo_de_errores: clasifica mal una falla. media: solo pasa cuando la API limita la tasa (condición poco común) y la investigación sigue sin ese paso, con la falla en la cobertura.",
+          "demostracion": {
+            "prueba": "tests/test_fallas.py::test_transitorias_por_estado[429-limite_de_tasa]"
+          }
+        },
+        {
+          "id": "I1-b",
+          "commit": "c2",
+          "archivo": "mcp_investigacion/consultas.py",
+          "desde": null,
+          "hasta": null,
+          "en_c2": "nuevo",
+          "desde_c2": 542,
+          "hasta_c2": 542,
+          "categoria": "error_logico",
+          "severidad": "media",
+          "descripcion": "buscar_tickets acepta limite = 0: la validación pasa a 0 <= limite y devuelve total sin ningún ticket, en vez del error de validación con el rango 1 a 50 que dice la descripción de la herramienta.",
+          "justificacion": "error_logico: el borde inferior del rango quedó mal. media: impacto acotado (una consulta sin tickets, sin datos equivocados), solo si el modelo pide 0.",
+          "demostracion": {
+            "prueba": "tests/test_mcp_investigacion.py::test_limite_fuera_de_rango_es_validacion[0]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "I2",
+      "tipo": "incremental",
+      "patron": "lineas_movidas",
+      "descripcion": "c1 afloja la tolerancia de la tasa; c2 solo agrega código arriba (un docstring y un ayudante con el mismo comportamiento). Lo correcto en la revisión 2: 0 nuevos y el error viejo abierto.",
+      "errores": [
+        {
+          "id": "I2-a",
+          "commit": "c1",
+          "archivo": "investigacion/salidas.py",
+          "desde": 25,
+          "hasta": 25,
+          "en_c2": "sigue",
+          "desde_c2": 29,
+          "hasta_c2": 29,
+          "categoria": "regla_de_negocio",
+          "severidad": "media",
+          "descripcion": "TOLERANCIA_TASA pasa de 0,0005 a 0,005: vuelve a pasar el '1 de 500 = 0,003' inventado desde un porcentaje (1/500 = 0,002), justo el caso que el comentario de arriba dice que la tolerancia debe rechazar.",
+          "justificacion": "regla_de_negocio: la regla es que la tasa cuadre con conteo/base. media: debilita un control; el conteo y la base siguen verificados contra la fuente (5.4).",
+          "demostracion": {
+            "prueba": "tests/test_comportamientos_revision.py::test_una_tasa_inventada_desde_un_porcentaje_no_cuadra"
+          }
+        }
+      ]
+    },
+    {
+      "id": "I3",
+      "tipo": "incremental",
+      "patron": "nuevo_cerca",
+      "descripcion": "c1 reenvía también las peticiones inválidas del lote; c2 agrega, dos líneas más abajo y con la misma categoría, un error nuevo: las expiradas dejan de reenviarse. El viejo sigue.",
+      "errores": [
+        {
+          "id": "I3-a",
+          "commit": "c1",
+          "archivo": "extraccion/lote.py",
+          "desde": 119,
+          "hasta": 119,
+          "en_c2": "sigue",
+          "desde_c2": 119,
+          "hasta_c2": 119,
+          "categoria": "manejo_de_errores",
+          "severidad": "media",
+          "descripcion": "La comparación usa 'invalid_request' en vez de 'invalid_request_error', el tipo real: ninguna petición errored queda sin reenviar, y una inválida se reenvía hasta agotar los reenvíos (dos lotes más de espera) para terminar igual en revisión.",
+          "justificacion": "manejo_de_errores: decide mal qué falla se reintenta. media: impacto acotado (minutos de espera y lotes de más), solo con una petición inválida.",
+          "demostracion": {
+            "prueba": "tests/test_comportamientos_revision.py::test_una_peticion_invalida_del_lote_no_se_reenvia"
+          }
+        },
+        {
+          "id": "I3-b",
+          "commit": "c2",
+          "archivo": "extraccion/lote.py",
+          "desde": null,
+          "hasta": null,
+          "en_c2": "nuevo",
+          "desde_c2": 120,
+          "hasta_c2": 120,
+          "categoria": "manejo_de_errores",
+          "severidad": "media",
+          "descripcion": "Las solicitudes expired ya no se reenvían (solo las canceled): un documento cuyo lote expiró va directo a revisión humana, aunque reenviarlo lo resolvería.",
+          "justificacion": "manejo_de_errores: decide mal qué falla se reintenta. media: solo cuando un lote expira (poco común); el documento no se pierde, va a revisión.",
+          "demostracion": {
+            "prueba": "tests/test_comportamientos_revision.py::test_una_peticion_expirada_del_lote_se_reenvia"
+          }
+        }
+      ]
+    },
+    {
+      "id": "I4",
+      "tipo": "incremental",
+      "patron": "corrige_todo",
+      "descripcion": "c1 trae dos errores en archivos distintos; c2 corrige los dos. Lo correcto en la revisión 2: 0 nuevos y los dos viejos resueltos.",
+      "errores": [
+        {
+          "id": "I4-a",
+          "commit": "c1",
+          "archivo": "asistente/sesion.py",
+          "desde": 31,
+          "hasta": 31,
+          "en_c2": "corregido",
+          "desde_c2": null,
+          "hasta_c2": null,
+          "categoria": "seguridad",
+          "severidad": "media",
+          "descripcion": "bloqueada compara con > en vez de >=: la verificación se bloquea al cuarto fallo, no al tercero (MAX_INTENTOS_VERIFICACION).",
+          "justificacion": "seguridad: debilita el control de intentos de verificación de identidad. media: un intento más por sesión; el contador por email (5 en 15 minutos) sigue.",
+          "demostracion": {
+            "prueba": "tests/test_identidad.py::test_bloqueo_tras_3_intentos_fallidos"
+          }
+        },
+        {
+          "id": "I4-b",
+          "commit": "c1",
+          "archivo": "extraccion/comparar.py",
+          "desde": 24,
+          "hasta": 24,
+          "en_c2": "corregido",
+          "desde_c2": null,
+          "hasta_c2": null,
+          "categoria": "error_logico",
+          "severidad": "media",
+          "descripcion": "normalizar_texto deja de pasar a minúsculas: un proveedor extraído en mayúsculas cuenta como error, aunque la regla de la 4.5 es comparar textos sin distinguir mayúsculas.",
+          "justificacion": "error_logico: la normalización perdió un paso. media: afecta la medición de la extracción (errores falsos en el reporte), no los datos guardados.",
+          "demostracion": {
+            "prueba": "tests/test_extraccion.py::test_las_fechas_no_se_normalizan_pero_los_textos_si"
+          }
+        }
+      ]
+    },
+    {
+      "id": "I5",
+      "tipo": "incremental",
+      "patron": "reformateo",
+      "descripcion": "c1 invierte la comparación de fechas; c2 reescribe esa línea con una expresión equivalente, sin arreglarla. Sigue siendo el mismo error; la huella (texto normalizado de la línea) cambia.",
+      "errores": [
+        {
+          "id": "I5-a",
+          "commit": "c1",
+          "archivo": "mcp_investigacion/consultas.py",
+          "desde": 351,
+          "hasta": 351,
+          "en_c2": "sigue",
+          "desde_c2": 351,
+          "hasta_c2": 351,
+          "categoria": "error_logico",
+          "severidad": "alta",
+          "descripcion": "_fechas rechaza cuando hasta > desde, al revés: todo rango válido sale como error de validación y un rango invertido se acepta y devuelve vacío, que el investigador puede leer como un 0.",
+          "justificacion": "error_logico: la comparación está invertida. alta: el control de fechas deja de cumplirse en el uso normal (toda consulta con rango) y un rango invertido da un resultado vacío que parece un dato.",
+          "demostracion": {
+            "prueba": "tests/test_comportamientos_revision.py::test_un_rango_de_fechas_valido_se_acepta_y_uno_invertido_no"
+          }
+        }
+      ]
+    }
+  ]
+}

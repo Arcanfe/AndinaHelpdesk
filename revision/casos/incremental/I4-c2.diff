@@ -1,0 +1,23 @@
+diff --git a/asistente/sesion.py b/asistente/sesion.py
+--- a/asistente/sesion.py
++++ b/asistente/sesion.py
+@@ -22,6 +22,7 @@
+ 
+     @property
+     def verificada(self) -> bool:
++        """Hay un cliente verificado en esta sesión."""
+         return self.cliente_id is not None
+ 
+     @property
+diff --git a/extraccion/comparar.py b/extraccion/comparar.py
+--- a/extraccion/comparar.py
++++ b/extraccion/comparar.py
+@@ -16,7 +16,7 @@
+ 
+ ACIERTO, ERROR, INVENTADO, OMITIDO = "acierto", "error", "inventado", "omitido"
+ LISTAS = ("lineas", "productos")
+-SOBRANTE = "sobrante"  # Subcampo de una línea que la extracción agregó de más
++SOBRANTE = "sobrante"  # Subcampo de una línea (o un producto) que la extracción agregó de más
+ 
+ 
+ def normalizar_texto(texto: str) -> str:

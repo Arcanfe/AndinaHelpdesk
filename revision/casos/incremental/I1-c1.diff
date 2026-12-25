@@ -1,0 +1,16 @@
+diff --git a/investigacion/fallas.py b/investigacion/fallas.py
+--- a/investigacion/fallas.py
++++ b/investigacion/fallas.py
+@@ -34,9 +34,10 @@
+ 
+ 
+ def por_estado(estado: int | None, mensaje: str) -> FallaCorrida | None:
+-    """Por el estado HTTP de la llamada a la API que falló, o None si no lo dice."""
++    """Por el estado HTTP de la llamada a la API que falló, o None si no lo dice (entonces decide
++    clasificar() por el tipo de la excepción)."""
+     if estado == 429:
+-        return FallaCorrida(True, "limite_de_tasa", mensaje)
++        return FallaCorrida(False, "limite_de_tasa", mensaje)
+     if estado is not None and 500 <= estado <= 599:  # También 529 (sobrecarga)
+         return FallaCorrida(True, "servidor", mensaje)
+     if estado in (401, 403):

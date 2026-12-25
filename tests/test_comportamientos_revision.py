@@ -1,8 +1,8 @@
-"""Propiedades de Andina que demuestran los errores del conjunto difícil del revisor (6.2b, bitácora #96) y del de
-PRs grandes (6.4b, #99).
+"""Propiedades de Andina que demuestran los errores del conjunto difícil del revisor (6.2b, bitácora #96), del de
+PRs grandes (6.4b, #99) y del incremental (6.5, #100).
 
-Cada prueba pasa con el código actual y falla con el diff de su caso aplicado (revision/casos/dificiles/ y
-revision/casos/grandes/). Son pruebas
+Cada prueba pasa con el código actual y falla con el diff de su caso aplicado (revision/casos/dificiles/,
+revision/casos/grandes/ y, en el incremental, el diff del commit donde está el error). Son pruebas
 de comportamiento real, no del revisor: sirven solas, y además prueban que cada error plantado es de verdad un error.
 """
 
@@ -11,12 +11,18 @@ from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 
+from types import SimpleNamespace
+
 import pytest
 
 import pedidos.cancelaciones as cancelaciones
 from agente.hooks import datos_de_cancelacion, enmascarar_email
 from base_datos import conectar
 from extraccion.repositorio import guardar_resultado, leer_resultado
+from extraccion.lote import interpretar_resultado
+from investigacion.salidas import _numeros
+from mcp_investigacion.consultas import _fechas
+from asistente.herramientas import ErrorHerramienta
 from asistente.sesion import Sesion
 from conftest import ejecutar_error, ejecutar_ok, sesion_de
 from pedidos import EstadoPedido, Reembolso, RepositorioCancelacionesSQL
@@ -130,3 +136,37 @@ def test_guardar_un_valido_sin_datos_lanza_y_no_guarda(bd):
             guardar_resultado(con, entrada, resultado, lote_id=None, ahora=datetime(2026, 12, 22, 10, 0))
     with conectar(bd) as con:
         assert leer_resultado(con, "factura", "F-001") is None
+
+
+# --- Conjunto incremental (6.5, bitácora #100) ---
+
+def test_una_tasa_inventada_desde_un_porcentaje_no_cuadra():
+    """I2: '1 de 500, tasa 0,003' (desde un '0,3 %' de un informe; 1/500 = 0,002) se rechaza (#72)."""
+    fallas: list[str] = []
+    _numeros([{"descripcion": "falla", "origen": "medido", "conteo": 1, "base": 500, "tasa": 0.003}], "n", fallas)
+    assert any("no cuadra" in f for f in fallas)
+
+
+def _resultado_de_lote(tipo: str, error: str | None = None) -> SimpleNamespace:
+    detalle = SimpleNamespace(error=SimpleNamespace(type=error, message="m")) if error else None
+    return SimpleNamespace(result=SimpleNamespace(type=tipo, error=detalle))
+
+
+def test_una_peticion_invalida_del_lote_no_se_reenvia():
+    """I3, commit 1: una petición inválida fallaría igual; un error del servidor sí se reenvía."""
+    assert interpretar_resultado(_resultado_de_lote("errored", "invalid_request_error"), "registrar_factura")["reenviar"] is False
+    assert interpretar_resultado(_resultado_de_lote("errored", "api_error"), "registrar_factura")["reenviar"] is True
+
+
+def test_una_peticion_expirada_del_lote_se_reenvia():
+    """I3, commit 2: expired y canceled se reenvían (el lote no llegó a procesarlas)."""
+    for tipo in ("expired", "canceled"):
+        assert interpretar_resultado(_resultado_de_lote(tipo), "registrar_factura")["reenviar"] is True, tipo
+
+
+def test_un_rango_de_fechas_valido_se_acepta_y_uno_invertido_no():
+    """I5: desde <= hasta pasa (también un solo día); desde > hasta es error de validación."""
+    assert _fechas("2026-11-01", "2026-12-01") == ("2026-11-01", "2026-12-01")
+    assert _fechas("2026-11-01", "2026-11-01") == ("2026-11-01", "2026-11-01")
+    with pytest.raises(ErrorHerramienta, match="posterior"):
+        _fechas("2026-12-01", "2026-11-01")

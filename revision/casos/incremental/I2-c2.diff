@@ -1,0 +1,28 @@
+diff --git a/investigacion/salidas.py b/investigacion/salidas.py
+--- a/investigacion/salidas.py
++++ b/investigacion/salidas.py
+@@ -7,6 +7,9 @@
+ Desde la #79, cada elemento de `no_cubierto` es {"texto", "fuentes"}: un número que se menciona ahí también se cita.
+ Desde la 5.4 (#83), con los resultados de las herramientas, cada número medido debe estar TAL CUAL en el resultado de
+ una de sus fuentes (como un grupo o como el total): en investigadores, síntesis y los pares "X de Y" del informe.
++
++Las fallas se juntan todas antes de lanzar: el reintento del coordinador (5.3) recibe la lista completa y el
++subagente las corrige en una sola vuelta.
+ """
+ 
+ import json
+@@ -17,12 +20,13 @@
+ 
+ from .subagentes import INVESTIGADORES, PREFIJO, SUBAGENTES
+ 
++# Un fuente_id es el prefijo de la herramienta y 8 hex del SHA-256 de la fuente normalizada (#74): TD-b6085f4f.
+ _FUENTE_ID = re.compile(r"^[A-Z]{2}-[0-9a-f]{8}$")
+ _HERRAMIENTA_DE_PREFIJO = {v: k for k, v in PREFIJOS_FUENTE.items()}
+ 
+ # Redondear a 3 decimales se acepta; más no. Con ±0,001 pasó "1 de 500 = 0,003" (1/500 = 0,002), un conteo inventado
+ # desde el "0,3 %" de un texto (primera corrida de datos, bitácora #72).
+-TOLERANCIA_TASA = 0.0005
++TOLERANCIA_TASA = 0.005
+ _BLOQUE_JSON = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
+ 
+ 
