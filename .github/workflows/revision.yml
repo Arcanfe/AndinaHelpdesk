@@ -1,0 +1,187 @@
+# Revisor de código en cada PR (etapa 6.6, bitácora #101). Qué hace y cómo se configura: docs/ci.md.
+#
+# Separación de privilegios:
+# - revisar: tiene el secret ANTHROPIC_API_KEY y solo lectura (contents y pull-requests). Deja un paquete validado.
+# - comentar: tiene escritura en los PRs y NO tiene el secret. Vuelve a validar y publica un único comentario.
+# El código que corre en los dos jobs es el de la rama BASE, nunca el del PR: el PR solo aporta el diff.
+# Sin pull_request_target: un PR de un fork no recibe el secret ni un token con escritura.
+
+name: Revisión del PR
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: revision-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  revisar:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      listo: ${{ steps.diff.outputs.listo }}
+      resultado: ${{ steps.revisar.outputs.resultado }}
+    env:
+      DISABLE_AUTOUPDATER: "1"
+    steps:
+      - name: Traer el repositorio con la base y la cabeza del PR
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Armar el diff y pasar al código de la base
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --no-color "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pr.diff"
+          git checkout --quiet --detach "$BASE_SHA"
+          if [ -f revision/ci.py ]; then
+            echo "listo=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::La rama base todavía no tiene el revisor (revision/ci.py): este PR no se revisa."
+            echo "listo=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instalar Python
+        if: steps.diff.outputs.listo == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Instalar las dependencias del revisor
+        if: steps.diff.outputs.listo == 'true'
+        run: python -m pip install --disable-pip-version-check -r revision/requirements-ci.txt
+
+      - name: Instalar Node
+        if: steps.diff.outputs.listo == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Instalar la CLI de Claude Code (versión fija)
+        if: steps.diff.outputs.listo == 'true'
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.357
+          claude --version | grep -q '^2\.1\.357 '
+
+      - name: Leer los comentarios del PR
+        if: steps.diff.outputs.listo == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: >-
+          gh api --paginate "repos/$REPO/issues/$PR/comments"
+          --jq '.[] | {id, autor: .user.login, tipo: .user.type, body, actualizado: .updated_at}'
+          > "$RUNNER_TEMP/comentarios.jsonl"
+
+      - name: Revisar
+        id: revisar
+        if: steps.diff.outputs.listo == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python -m revision.ci revisar
+          --diff "$RUNNER_TEMP/pr.diff"
+          --comentarios "$RUNNER_TEMP/comentarios.jsonl"
+          --sha "$HEAD_SHA"
+          --salida "$RUNNER_TEMP/paquete"
+          --github-output "$GITHUB_OUTPUT"
+          --resumen "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir el paquete validado
+        if: steps.diff.outputs.listo == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: revision-pr
+          path: ${{ runner.temp }}/paquete/paquete.json
+          retention-days: 1
+          if-no-files-found: error
+
+  comentar:
+    needs: revisar
+    if: >-
+      always()
+      && github.event.pull_request.draft == false
+      && needs.revisar.result != 'cancelled'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.revisar.outputs.listo != 'false'
+      && needs.revisar.outputs.resultado != 'sin_clave'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Traer el código de la base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Instalar Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Instalar las dependencias del revisor
+        run: python -m pip install --disable-pip-version-check -r revision/requirements-ci.txt
+
+      - name: Bajar el paquete
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revision-pr
+          path: ${{ runner.temp }}/paquete
+
+      - name: Leer los comentarios del PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: >-
+          gh api --paginate "repos/$REPO/issues/$PR/comments"
+          --jq '.[] | {id, autor: .user.login, tipo: .user.type, body, actualizado: .updated_at}'
+          > "$RUNNER_TEMP/comentarios.jsonl"
+
+      - name: Validar y armar el comentario
+        id: armar
+        run: >-
+          python -m revision.ci comentar
+          --paquete "$RUNNER_TEMP/paquete/paquete.json"
+          --comentarios "$RUNNER_TEMP/comentarios.jsonl"
+          --salida "$RUNNER_TEMP/comentario"
+          --github-output "$GITHUB_OUTPUT"
+
+      - name: Publicar el comentario
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          COMENTARIO_ID: ${{ steps.armar.outputs.comentario_id }}
+        run: |
+          if [ -n "$COMENTARIO_ID" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$COMENTARIO_ID" \
+              --input "$RUNNER_TEMP/comentario/cuerpo.json" > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" \
+              --input "$RUNNER_TEMP/comentario/cuerpo.json" > /dev/null
+          fi
+
+      - name: Fallar si la salida no pasó la validación
+        if: steps.armar.outputs.rojo == 'true'
+        run: |
+          echo "::error::La salida del revisor no pasó la validación (esquema o fuga): no se publicó su contenido."
+          exit 1

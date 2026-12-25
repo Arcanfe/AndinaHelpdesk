@@ -4,3 +4,4 @@ mcp>=2.3
 pytest>=8
 claude-agent-sdk>=0.2.200
 jsonschema>=4
+pyyaml>=6

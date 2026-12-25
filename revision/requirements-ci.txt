@@ -1,0 +1,5 @@
+# Dependencias del revisor en CI (6.6, bitácora #101), con versiones exactas: las que importan revision/ci.py y
+# revision/revisar.py (claude-agent-sdk, por investigacion.fallas). La CLI de Claude Code se instala aparte (npm).
+python-dotenv==1.2.2
+jsonschema==4.26.0
+claude-agent-sdk==0.2.200

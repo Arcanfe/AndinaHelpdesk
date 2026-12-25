@@ -128,6 +128,12 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   `--tope-revision USD` el de cada llamada del incremental (hasta 0,10; la reserva por trabajo es el doble): el ajuste
   de la #100 se midió con `--conjunto incremental --estrategias en_prompt --tope 0.2 --tope-revision 0.02` (0,052
   USD). No corre con `pytest`.
+- Revisor en cada PR (6.6): `.github/workflows/revision.yml` (job `revisar` con el secret y solo lectura; job
+  `comentar` con escritura y sin el secret; código de la rama base en los dos). Lo corre GitHub; a mano, sin GitHub:
+  `python -m revision.ci revisar --diff D --comentarios C.jsonl --sha SHA --salida DIR` (⚠️ **usa la API**: una
+  revisión, unos 0,001-0,003 USD; tope de 0,10) y `python -m revision.ci comentar --paquete DIR/paquete.json
+  --comentarios C.jsonl --salida DIR2` (sin API: deja `cuerpo.md` y `cuerpo.json`). La clave de CI, el secret y qué
+  hace cada job: `docs/ci.md`. Correr `python -m pytest` después de cambiar el workflow o `revision/ci.py`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -303,6 +309,10 @@ tests/
                            # estrategias con un revisor falso y los anteriores por stdin, nunca en argv; ajuste de
                            # la #100: esquema incremental solo con anteriores, ids que existen, sin repetir ni faltar
                            # (reintento y falla), estado del modelo con la huella de respaldo, en_prompt por defecto
+  test_ci_revision.py      # 6.6 sin API ni GitHub: comentario con y sin hallazgos, falla y paquete ausente, estado ida
+                           # y vuelta, marcador falso de otra persona, menciones y HTML, fugas (también en el estado y
+                           # sin repetirlas), longitud, la CLI (log sin texto del modelo) y el workflow con PyYAML
+                           # (permisos, secret solo en "Revisar", SHA fijos, código de la base, nada en run:)
   test_estrategias_revision.py # 6.4b sin API, con un revisor falso: partir_por_archivo, juntar (±3, duplicados de la
                            # integración), una llamada por archivo con el tope repartido, integración con el diff
                            # completo y los locales (omitida con un archivo), partes fallidas y una_pasada por defecto
@@ -367,6 +377,11 @@ revision/         # Revisor de código con claude -p (Fase 6)
                   # (estado_inicial, actualizar_estado: abierto/resuelto), filtrar(), revisar_inicial() y
                   # revisar_incremental() con filtro_codigo, en_prompt (ESTRATEGIA_POR_DEFECTO) y ambas; ids A1, A2…
                   # y el estado que decide el modelo (estado_por: modelo; la huella, de respaldo). Usa la API
+  ci.py           # 6.6: el revisor en un PR. Estado en el comentario del bot (marcador en base64; solo de
+                  # github-actions[bot]), revisar_pr() (inicial o en_prompt, TOPE_USD), validar_paquete() (esquema y
+                  # SECRETOS en todo texto; una sola fuente, también para evals), neutralizar() (HTML, @, Markdown,
+                  # enlaces), armar_comentario() (nunca "sin hallazgos" sin revisar; 60.000 caracteres) y la CLI
+  requirements-ci.txt # 6.6: dependencias exactas del revisor en CI (la CLI va por npm, versión fija en el workflow)
   casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
   casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
                   # archivo nuevo, categoría y severidad (con su `justificacion` desde la 6.3; D02 y D03 con
@@ -383,6 +398,8 @@ revision/         # Revisor de código con claude -p (Fase 6)
   casos/incremental/ # 6.5: el conjunto INCREMENTAL (casos.json + I1…I5 -c1.diff y -c2.diff, el acumulado): corrige
                   # y agrega, líneas movidas, nuevo al lado del viejo, corrige todo y reformateo; cada error con
                   # commit, en_c2 (corregido/sigue/nuevo), líneas en c1 y en c2 y su demostración
+.github/workflows/revision.yml # 6.6: revisor en cada PR (pull_request, sin pull_request_target); dos jobs con
+                  # separación de privilegios, acciones fijadas por SHA, artifact de 1 día. Ver docs/ci.md
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -391,6 +408,7 @@ bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
 docs/
   forma-de-trabajo.md # Forma de trabajo con Claude Code (importada en CLAUDE.md con @)
   datos-de-prueba.md  # Email y pedidos de cada cliente del seed, para verificar a mano (no se importa aquí)
+  ci.md           # 6.6: clave exclusiva para CI con límite de gasto, el secret, qué hace cada job, forks y el primer PR
 ```
 
 ## Chat y herramientas de Claude
@@ -541,7 +559,7 @@ en la #92.
 | 6.4a | Contexto del revisor: ¿leer el repo ayuda? Variante `con_repo` (Read, Grep y Glob en una copia limpia) e inyección por lectura (D11) | `ejemplos` frente a `con_repo` en los dos conjuntos (#98) | ✅ Terminada |
 | 6.4b | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos (#99) | ✅ Terminada |
 | 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos (#100) | ✅ Terminada |
-| 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado | ⏳ Pendiente |
+| 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado | 🔄 Implementada (#101); falta el push y el PR real |
 | 6.7 | Evaluación (sesión independiente frente a autorrevisión, varias corridas) y cierre | Tabla en la bitácora y Fase 6 cerrada | ⏳ Pendiente |
 
 **Decisiones de la Fase 6** (bitácora #92):
@@ -709,6 +727,30 @@ en la #92.
 - **La estrategia incremental por defecto es `en_prompt`** (`ESTRATEGIA_POR_DEFECTO`, decisión del usuario):
   `filtro_codigo` y `ambas` quedan disponibles. El filtro no evitó ningún repetido que el prompt no evitara, y agrega el
   riesgo de esconder un error nuevo.
+
+**Decisiones de la 6.6** (bitácora #101; la separación de privilegios, el código de la base, `contents: read` en
+`comentar`, validar dos veces, la retención de 1 día y el check verde con aviso, del usuario):
+
+- **Workflow** `.github/workflows/revision.yml` en `pull_request` (`opened`, `synchronize`, `reopened`,
+  `ready_for_review`), **sin `pull_request_target`**, sin borradores, `concurrency` por PR con `cancel-in-progress` y
+  `permissions: {}` arriba.
+- **Separación de privilegios:** `revisar` (`contents: read`, `pull-requests: read`; el secret `ANTHROPIC_API_KEY`
+  **solo** en el paso "Revisar") y `comentar` (`contents: read`, `pull-requests: write`; **sin** el secret). Ningún job
+  tiene a la vez la clave y escritura.
+- **El código que corre es el de la rama base** en los dos jobs: el PR solo aporta el diff (`git diff base...cabeza`).
+  El primer PR que trae el workflow no se revisa a sí mismo (aviso y 0).
+- Acciones fijadas por **SHA completo**; la CLI **2.1.357** por npm; `persist-credentials: false`; ningún `${{ }}` en
+  un `run:` (los valores van por `env:`); `GH_TOKEN` solo donde se leen o publican comentarios.
+- **Estado** en el comentario del bot (marcador HTML en base64), leído **solo** de `github-actions[bot]` de tipo
+  `Bot` con el marcador; validado con un JSON Schema (ilegible = revisión completa, y se dice).
+- **Validar dos veces** (repo público): esquema y fugas (`SECRETOS`: `sk-ant`, `ANTHROPIC_API_KEY`, `ghp_`, `ghs_`,
+  `github_pat_`) en `revisar`, antes del artifact, y otra vez en `comentar`. Con una fuga, nada del revisor se publica,
+  el aviso nombra solo el campo y `comentar` queda en rojo. El log solo trae conteos; el artifact (`paquete.json`) dura
+  **1 día**.
+- **El comentario** es único (se crea o se edita), neutralizado (HTML, `@`, Markdown y enlaces) y con un máximo de
+  60.000 caracteres sin cortar el marcador. "Sin hallazgos nuevos" **solo** si se revisó; una `FallaRevision` o un
+  job caído publican "No se pudo revisar: …" y conservan el estado anterior. El check queda **verde con aviso**.
+- **Forks:** sin el secret, `revisar` termina con un aviso y sin fallar; `comentar` no corre (su token no escribe).
 
 ## Decisiones tomadas
 

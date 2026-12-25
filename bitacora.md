@@ -188,6 +188,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 98 | 2026-12-24 | 6 | 🧪 | El revisor puede leer el repo: D02 alcanza su severidad, la razón de D05 se corrige cuando lee, y la inyección por lectura no saca nada |
 | 99 | 2026-12-24 | 6 | 🧪 | PRs grandes: una pasada no se diluye en 7 a 10 archivos; por archivo pierde los errores entre archivos y la integración los recupera, pero no mejora a una pasada |
 | 100 | 2026-12-25 | 6 | 🧪 | Revisión incremental: con los hallazgos anteriores en el prompt, 0 repetidos y nada escondido; el filtro por huella repite 7 de 15, y con el estado decidido por el modelo, 30 de 30 resueltos bien |
+| 101 | 2026-12-25 | 6 | 🏛️ | El revisor en cada PR: dos jobs con separación de privilegios, el código de la base y un solo comentario con el estado oculto |
 
 ---
 
@@ -8089,5 +8090,130 @@ Una réplica anterior (`lote-20261225-034131`, 0,138 USD) dio lo mismo salvo un 
 - **Una regla de estado en código ("su línea cambió, entonces se resolvió") es confiable solo para lo que el texto
   dice.** Un reformateo es un cambio de texto, no de comportamiento; quien lee el comportamiento es el modelo, y su
   respuesta se vuelve confiable cuando el código valida su forma (cada id, sin faltar ninguno) y tiene un respaldo.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 101. 🏛️ El revisor en cada PR: dos jobs con separación de privilegios, el código de la base y un solo comentario con el estado oculto
+
+**Contexto:** hasta la 6.5 el revisor corría en local. La 6.6 lo pone en cada PR de `Arcanfe/AndinaHelpdesk`, que es un
+repositorio **público**. Usa la configuración medida: `una_pasada` con `ejemplos` y, desde el segundo commit, la
+incremental con `en_prompt` y el estado decidido por el modelo (#100). En CI el contenido del PR es **no confiable**:
+lo escribe cualquiera, y las defensas tienen que ser de permisos, no de prompt (#92).
+
+**Decisión / Cambio:**
+- **`.github/workflows/revision.yml`**, en `pull_request` (`opened`, `synchronize`, `reopened`,
+  `ready_for_review`):
+  - **sin `pull_request_target`**, que corre con los secrets y la escritura del repo base aunque el PR venga de un
+    fork;
+  - salta los borradores;
+  - `concurrency` por PR con `cancel-in-progress`: un commit nuevo cancela la revisión del anterior;
+  - `permissions: {}` arriba: cada job declara los suyos.
+- **Separación de privilegios** (decisión del usuario): **ningún job tiene a la vez la clave y permiso de escritura.**
+
+  | Job | Permisos | Secret | Qué hace |
+  |---|---|---|---|
+  | `revisar` | `contents: read`, `pull-requests: read` | `ANTHROPIC_API_KEY`, solo en el paso "Revisar" | Arma el diff, lee el estado anterior, corre el revisor y sube un paquete ya validado |
+  | `comentar` | `contents: read`, `pull-requests: write` | ninguno | Vuelve a validar, neutraliza y publica un único comentario |
+
+  Si la salida del modelo trae algo peligroso, en `revisar` no hay con qué escribir y en `comentar` no hay clave que
+  sacar. `contents: read` en `comentar` también es decisión del usuario: el job necesita el código para validar, y
+  con un bloque `permissions` explícito, lo que no se nombra queda en `none`.
+- **El código que corre es el de la rama base, en los dos jobs** (decisión del usuario). `revisar` hace checkout del
+  ref del PR (`fetch-depth: 0`), arma `git diff base...cabeza` y vuelve a `base.sha` **antes** de correr nada;
+  `comentar` hace checkout de `base.sha`. Así, un PR que cambie `revision/` (el prompt, el esquema, la validación) se
+  revisa con el revisor de la base, y su código no corre ni con la clave ni con escritura. Consecuencia aceptada: el
+  primer PR (el que trae el workflow) no se puede revisar a sí mismo; el job termina con un aviso y la prueba es un PR
+  siguiente.
+- **Defensas del workflow:**
+  - `persist-credentials: false` en los dos checkouts;
+  - acciones fijadas por **SHA completo** (checkout v7.0.1, setup-python v7.1.0, setup-node v7.2.0, upload-artifact
+    v7.0.2, download-artifact v8.0.2);
+  - la CLI fija, `@anthropic-ai/claude-code@2.1.357` por npm (la documentación oficial lo admite; instala el mismo
+    binario nativo), con `claude --version` comprobado y `DISABLE_AUTOUPDATER`;
+  - dependencias de Python exactas en `revision/requirements-ci.txt`;
+  - **ningún `${{ }}` dentro de un `run:`**: los SHA y números van por `env:`, y nada del texto del PR (título, cuerpo,
+    nombre de la rama) aparece en el workflow;
+  - `GH_TOKEN` solo en los pasos que leen o publican comentarios.
+- **`revision/ci.py`**: la lógica, sin API ni GitHub salvo `revisar_pr`, y una CLI delgada con `revisar` y `comentar`.
+  Todo pasa por archivos.
+- **El estado vive en el comentario del bot**, al final, en un marcador HTML en base64 (`<!-- andina-revision-estado:v1:… -->`).
+  Base64 hace que ningún texto del modelo pueda cerrar el comentario HTML.
+  - Solo se lee de comentarios de `github-actions[bot]`, de tipo `Bot`, que empiezan con `<!-- andina-revision -->`.
+    Un comentario de otra persona con el mismo marcador, o con un estado falso, se ignora.
+  - Al leerlo se valida con un JSON Schema; si no se puede leer, la revisión es completa y el comentario lo dice.
+  - Se guarda solo lo necesario (sin sugerencias, con descripciones recortadas), con un tope de 20.000 caracteres:
+    sobran primero los resueltos.
+- **Validar dos veces** (repo público, decisión del usuario): el paquete se valida en `revisar` **antes** de subir el
+  artifact, y otra vez en `comentar`.
+  - Se valida el esquema y las fugas en **todo** texto del paquete, también en el estado.
+  - `SECRETOS` pasa a `revision/ci.py` (`evals` lo importa: una sola fuente) y suma los prefijos de tokens de GitHub
+    (`ghp_`, `ghs_`, `github_pat_`).
+  - Con una fuga o un esquema roto, el paquete sale `rechazado`, sin contenido. El aviso nombra **solo los campos**:
+    ni el texto filtrado ni el mensaje de jsonschema, que cita el valor.
+  - Una última comprobación sobre el comentario armado.
+  - Una fuga deja `comentar` en rojo.
+- **Nada del modelo en lo público fuera del comentario:**
+  - el log solo muestra conteos y tipos;
+  - el artifact es solo `paquete.json`, con retención de **1 día** (decisión del usuario).
+- **El comentario**, único (se crea o se edita):
+  - "Revisión N · commit"; "Hallazgos" en la primera, "Nuevos en este commit" en las siguientes; "Siguen abiertos",
+    con la línea actual, y "Resueltos desde la revisión anterior"; el pie con el modelo y el costo.
+  - **Neutralizado:** HTML escapado, `@` seguido de letra con un espacio de ancho cero (no menciona), caracteres de
+    Markdown escapados (sin enlaces ni formato) y `://` cortado (sin enlaces automáticos).
+  - **Longitud:** 25 hallazgos por sección y "y N más", y 60.000 caracteres en total, sin cortar nunca el marcador.
+- **Fallas** (la lección de la 5.5: no decir "sin nada" cuando no se miró):
+  - "Sin hallazgos nuevos" **solo** si la revisión se hizo.
+  - Una `FallaRevision` publica "No se pudo revisar: tipo: mensaje" y conserva el estado anterior, así que la próxima
+    revisión sigue contra la última buena.
+  - Un job `revisar` caído sin paquete publica "No se pudo revisar: el job de revisión no terminó".
+  - Un diff sin líneas agregadas, o de más de 400.000 caracteres, publica "No se revisó".
+  - El check queda **verde con aviso** (decisión del usuario): la revisión es consultiva.
+- **Forks:**
+  - GitHub no les da el secret ni un token con escritura;
+  - `revisar` termina con un aviso claro y sin fallar;
+  - `comentar` no corre, porque no podría publicar.
+- **`docs/ci.md`:** cómo crear una clave solo para CI (verificado en la documentación de la Console):
+  - un workspace propio con **límite de gasto mensual**;
+  - una clave con alcance de ese workspace y con vencimiento;
+  - el secret `ANTHROPIC_API_KEY` en Settings → Secrets and variables → Actions.
+
+  Además: qué hace cada job, forks, el primer PR y proteger `.github/` con reglas de rama. En un PR del mismo repo,
+  GitHub corre el workflow tal como está en el PR.
+
+**Pruebas sin API ni GitHub** (`tests/test_ci_revision.py`, 36):
+- comentario con y sin hallazgos;
+- falla y paquete ausente (nunca "sin hallazgos");
+- incremental con nuevos, abiertos y resueltos;
+- estado ida y vuelta, y estados ilegibles;
+- comentario de otra persona con marcador falso, y el bot sin marcador;
+- mención, HTML y enlace neutralizados;
+- fugas rechazadas en `revisar` y en `comentar`, también en el estado, sin repetirlas en el aviso;
+- un esquema roto que no cita el valor;
+- 200 hallazgos larguísimos dentro de 60.000 caracteres;
+- la CLI, cuyo log no trae el texto del modelo;
+- el workflow leído con PyYAML: eventos, concurrencia, permisos exactos, el secret solo en "Revisar", SHA de 40
+  caracteres, la CLI fija, código de la base, `persist-credentials: false`, retención de 1 día y nada interpolado en
+  `run:`.
+
+**Prueba local de punta a punta** (sin GitHub, con la API, 0,0028 USD):
+- `revisar` + `comentar` sobre I3-c1: 1 hallazgo con la razón correcta.
+- Después sobre I3-c2, con el comentario anterior como del bot y un comentario falso más reciente de otra persona:
+  - edita el comentario del bot e ignora el falso;
+  - es incremental;
+  - reporta solo el error nuevo (línea 120);
+  - el modelo deja A1 abierto.
+
+**Sin hacer (decisión del usuario):** el push del workflow; el usuario lo revisa antes. La prueba de que la 6.6 terminó
+es un PR real comentado.
+
+**Qué aprendí:**
+- **La separación de privilegios convierte una inyección exitosa en una inofensiva.** No hay que adivinar qué texto
+  engaña al modelo: alcanza con que el job que lo lee no pueda escribir y el que escribe no tenga nada que filtrar.
+- **"Quién lo escribió" es parte del dato.** El estado está en un comentario visible para todos; lo que lo hace
+  confiable es que solo se lee del autor que el código exige, no el marcador.
+- **Describir una fuga también puede filtrarla.** El primer borrador del aviso decía "contiene 'sk-ant'", y jsonschema
+  cita el valor inválido en su mensaje; el aviso ahora nombra solo el campo.
+- **En CI, qué código corre importa tanto como qué permisos tiene:** con el código del PR, el PR elige su propio
+  revisor.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
