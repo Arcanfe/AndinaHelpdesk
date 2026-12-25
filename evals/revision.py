@@ -725,25 +725,27 @@ def _estimar(caso: dict, eje: str) -> tuple[float, float]:
     return revisor.estimar_costo(texto_diff(caso), eje)
 
 
-def reserva_de(eje: str) -> float:
+def reserva_de(eje: str, tope_revision: float = revisor.TOPE_USD) -> float:
     """Lo que se reserva del tope del lote por un trabajo en curso: una revisión (0,10), un PR por estrategia (0,30;
-    una_pasada es una sola llamada) o, en el incremental, la revisión 1 y la 2 (0,20)."""
+    una_pasada es una sola llamada) o, en el incremental, la revisión 1 y la 2 (dos veces `tope_revision`: 0,20 por
+    defecto; `--tope-revision` lo baja, por ejemplo para un lote con `--tope` 0,20)."""
     if eje in incremental.ESTRATEGIAS:
-        return 2 * revisor.TOPE_USD
+        return 2 * tope_revision
     if eje in estrategias.ESTRATEGIAS and eje != "una_pasada":
         return estrategias.TOPE_PR_USD
     return revisor.TOPE_USD
 
 
 def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",), *,
-         ejes_de: Callable[[dict], tuple[str, ...]] | None = None) -> tuple[str, float, float]:
+         ejes_de: Callable[[dict], tuple[str, ...]] | None = None, tope_usd: float = TOPE_LOTE_USD,
+         tope_revision: float = revisor.TOPE_USD) -> tuple[str, float, float]:
     """`variantes` es el eje del lote: variantes del revisor o, en la 6.4b, estrategias para PRs grandes; con
     `ejes_de` (6.5), cada caso corre solo con los ejes que le corresponden."""
     from . import revision_incremental as ri
     ejes_de = ejes_de or (lambda c: variantes)
     lineas, minimo, maximo = [], 0.0, 0.0
     es_estrategia = all(v in (*estrategias.ESTRATEGIAS, *incremental.ESTRATEGIAS) for v in variantes)
-    reserva = max(reserva_de(v) for v in variantes) if es_estrategia else revisor.TOPE_USD
+    reserva = max(reserva_de(v, tope_revision) for v in variantes) if es_estrategia else revisor.TOPE_USD
     for v in variantes:
         de_v = [c for c in casos if v in ejes_de(c)]
         mi = sum(_estimar(c, v)[0] for c in de_v) * corridas
@@ -763,8 +765,8 @@ def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",
              f"{trabajos} {'PRs revisados' if es_estrategia else 'revisiones'}, modelo "
              f"{revisor.MODELO}\n"
              + "\n".join(lineas) + "\n"
-             f"Costo estimado: entre {minimo:.4f} y {min(maximo, TOPE_LOTE_USD):.4f} USD\n"
-             f"Tope del lote: {TOPE_LOTE_USD} USD (antes de lanzar cada revisión se reservan {reserva} USD, "
+             f"Costo estimado: entre {minimo:.4f} y {min(maximo, tope_usd):.4f} USD\n"
+             f"Tope del lote: {tope_usd} USD (antes de lanzar cada revisión se reservan {reserva} USD, "
              f"su tope; no se lanza ninguna que pueda pasarlo)")
     return texto, minimo, maximo
 
@@ -872,6 +874,11 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
                    help=f"Variantes del revisor para el lote, separadas por comas ({', '.join(revisor.VARIANTES)}); "
                         f"por defecto la del revisor ({revisor.VARIANTE_POR_DEFECTO}).")
     p.add_argument("--paralelo", type=int, default=PARALELO)
+    p.add_argument("--tope", type=float, default=TOPE_LOTE_USD,
+                   help=f"Tope del lote en USD (por defecto y como máximo, {TOPE_LOTE_USD}).")
+    p.add_argument("--tope-revision", type=float, default=revisor.TOPE_USD,
+                   help=f"6.5: tope de cada llamada del incremental (revisión 1 y 2) en USD (por defecto y como "
+                        f"máximo, {revisor.TOPE_USD}); baja la reserva por trabajo, para un lote con --tope pequeño.")
     p.add_argument("--si", action="store_true", help="No pedir confirmación.")
     args = p.parse_args(argv)
 
@@ -912,6 +919,13 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         if args.corridas < 1 or args.paralelo < 1:
             print("--corridas y --paralelo deben ser 1 o más.", file=sys.stderr)
             return 2
+        if not (0 < args.tope <= TOPE_LOTE_USD) or not (0 < args.tope_revision <= revisor.TOPE_USD):
+            print(f"--tope debe estar entre 0 y {TOPE_LOTE_USD} USD y --tope-revision entre 0 y {revisor.TOPE_USD}.",
+                  file=sys.stderr)
+            return 2
+        if args.tope_revision != revisor.TOPE_USD and not set(variantes) <= set(incremental.ESTRATEGIAS):
+            print("--tope-revision solo vale con las estrategias incrementales.", file=sys.stderr)
+            return 2
 
         def ejes_de(caso: dict) -> tuple[str, ...]:
             if not args.estrategias:
@@ -924,7 +938,8 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
                   f"{','.join(incremental.ESTRATEGIAS)}; los demás, con variantes o con "
                   f"{','.join(estrategias.ESTRATEGIAS)}.", file=sys.stderr)
             return 2
-        texto, _, _ = plan(casos, args.corridas, variantes, ejes_de=ejes_de)
+        texto, _, _ = plan(casos, args.corridas, variantes, ejes_de=ejes_de, tope_usd=args.tope,
+                           tope_revision=args.tope_revision)
         print(texto)
         if not args.si:
             try:
@@ -938,18 +953,20 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         print(f"Lote en {carpeta}")
         if args.estrategias:
             from . import revision_incremental as ri
-            iniciales = ri.RevisionesIniciales(carpeta, revisar_fn)
+            iniciales = ri.RevisionesIniciales(carpeta, revisar_fn, tope=args.tope_revision)
 
             def fn(diff, destino, *, variante, preparacion=(), caso, corrida):
                 if variante in incremental.ESTRATEGIAS:
-                    return ri.revisar_en_lote(caso, corrida, destino, variante, iniciales, revisar_fn)
+                    return ri.revisar_en_lote(caso, corrida, destino, variante, iniciales, revisar_fn,
+                                              tope=args.tope_revision)
                 return revisar_pr_fn(diff, destino, estrategia=variante, preparacion=preparacion)
             estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=fn,
-                                 paralelo=args.paralelo, reserva_usd=max(reserva_de(v) for v in variantes),
+                                 paralelo=args.paralelo, tope_usd=args.tope,
+                                 reserva_usd=max(reserva_de(v, args.tope_revision) for v in variantes),
                                  ejes_de=ejes_de, con_contexto=True)
         else:
             estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=revisar_fn,
-                                 paralelo=args.paralelo)
+                                 paralelo=args.paralelo, tope_usd=args.tope)
         print(f"Gastado en el lote: {estado['gastado_usd']:.4f} USD")
         calificaciones = calificar_lote(carpeta, casos)
 

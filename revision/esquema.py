@@ -46,6 +46,30 @@ ESQUEMA = {
 }
 
 
-def esquema_json() -> str:
-    """El esquema como texto compacto, para el argumento `--json-schema`."""
-    return json.dumps(ESQUEMA, ensure_ascii=False, separators=(",", ":"))
+ESTADOS_ANTERIOR = ("abierto", "resuelto")
+
+# Revisión incremental con los hallazgos anteriores en el prompt (6.5, bitácora #100): además, el revisor clasifica
+# cada hallazgo anterior por su id. El código valida que cada id exista y que no falte ninguno (revisar.validar).
+ESQUEMA_INCREMENTAL = {
+    **ESQUEMA,
+    "properties": {
+        **ESQUEMA["properties"],
+        "anteriores": {
+            "type": "array",
+            "description": "Cada hallazgo anterior, por su id: abierto si el problema sigue en el diff (aunque la "
+                           "línea se haya movido o reformateado), resuelto si ya no está.",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "estado": {"type": "string", "enum": list(ESTADOS_ANTERIOR)}},
+                "required": ["id", "estado"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": [*ESQUEMA["required"], "anteriores"],
+}
+
+
+def esquema_json(incremental: bool = False) -> str:
+    """El esquema como texto compacto, para el argumento `--json-schema` (con `incremental`, el de la 6.5)."""
+    return json.dumps(ESQUEMA_INCREMENTAL if incremental else ESQUEMA, ensure_ascii=False, separators=(",", ":"))

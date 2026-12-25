@@ -12,7 +12,11 @@ Tres estrategias para la revisión 2, todas con una pasada y la variante `ejempl
 - `ambas`: en_prompt y, sobre lo que devuelva, el filtro.
 
 Después de la revisión 2, cada hallazgo anterior queda `abierto` o `resuelto` (`actualizar_estado`), y los nuevos se
-agregan como abiertos. El revisor de un diff no cambia: este módulo solo lo llama.
+agregan como abiertos. Con el prompt (en_prompt y ambas), el estado lo decide el modelo: la salida trae `anteriores`
+[{id, estado}], validada en código (cada id existe y no falta ninguno, con el reintento de la 6.1); la huella queda
+solo como respaldo para un id que no venga clasificado. La estrategia por defecto es en_prompt (decisión del usuario,
+#100): el filtro no evitó ningún repetido que el prompt no evitara y agrega el riesgo de esconder un error nuevo.
+El revisor de un diff no cambia: este módulo solo lo llama.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from . import revisar as revisor
 from .diff import textos_agregados
 
 ESTRATEGIAS = ("filtro_codigo", "en_prompt", "ambas")
+ESTRATEGIA_POR_DEFECTO = "en_prompt"
 VARIANTE = "ejemplos"
 ABIERTO, RESUELTO = "abierto", "resuelto"
 
@@ -80,35 +85,47 @@ def misma_huella(a: dict, b: dict) -> bool:
 def estado_inicial(hallazgos: list[dict], diff: str) -> dict:
     """El estado después de la revisión 1: cada hallazgo con su huella, abierto."""
     textos = textos_agregados(diff)
-    return {"revision": 1, "hallazgos": [{**h, "huella": huella(h, textos), "revision": 1, "estado": ABIERTO}
-                                         for h in hallazgos]}
+    return {"revision": 1, "hallazgos": [{**h, "id": f"A{i}", "huella": huella(h, textos), "revision": 1,
+                                          "estado": ABIERTO} for i, h in enumerate(hallazgos, 1)]}
 
 
-def actualizar_estado(estado: dict, diff: str, nuevos: list[dict]) -> dict:
-    """El estado después de una revisión más: cada hallazgo anterior queda abierto si el texto de su huella sigue
-    entre las líneas agregadas de su archivo en el diff acumulado (con `linea_actual`, la primera que coincide), o
-    resuelto si ya no está (se borró o cambió). Los nuevos se agregan como abiertos."""
+def _id(h: dict, i: int) -> str:
+    return h.get("id") or f"A{i}"  # Un estado sin ids (antes del ajuste de la #100): por su posición
+
+
+def actualizar_estado(estado: dict, diff: str, nuevos: list[dict], clasificacion: dict[str, str] | None = None) -> dict:
+    """El estado después de una revisión más. Cada hallazgo anterior queda como lo clasificó el modelo
+    (`clasificacion`: id → abierto/resuelto; `estado_por: "modelo"`) o, si no viene clasificado, por su huella
+    (`estado_por: "huella"`): abierto si el texto sigue entre las líneas agregadas de su archivo en el diff acumulado,
+    resuelto si ya no está (se borró o cambió). `linea_actual` es la primera línea con ese texto, si la hay. Los
+    nuevos se agregan como abiertos, con ids que siguen la numeración."""
     textos = textos_agregados(diff)
+    clasificacion = clasificacion or {}
     revision = estado["revision"] + 1
     anteriores = []
-    for h in estado["hallazgos"]:
+    for i, h in enumerate(estado["hallazgos"], 1):
         buscado = h["huella"]["texto"]
         lineas = sorted(n for n, t in textos.get(h["huella"]["archivo"], {}).items()
                         if buscado is not None and normalizar_linea(t) == buscado)
-        anteriores.append({**h, "estado": ABIERTO if lineas else RESUELTO,
+        ident = _id(h, i)
+        if ident in clasificacion:
+            nuevo_estado, por = clasificacion[ident], "modelo"
+        else:
+            nuevo_estado, por = (ABIERTO if lineas else RESUELTO), "huella"
+        anteriores.append({**h, "id": ident, "estado": nuevo_estado, "estado_por": por,
                            "linea_actual": lineas[0] if lineas else None})
-    agregados = [{**h, "huella": huella(h, textos), "revision": revision, "estado": ABIERTO, "linea_actual": h["linea"]}
-                 for h in nuevos]
+    agregados = [{**h, "id": f"A{len(anteriores) + i}", "huella": huella(h, textos), "revision": revision,
+                  "estado": ABIERTO, "linea_actual": h["linea"]} for i, h in enumerate(nuevos, 1)]
     return {"revision": revision, "hallazgos": anteriores + agregados}
 
 
 def para_el_prompt(estado: dict) -> list[dict]:
-    """Los hallazgos anteriores tal como los recibe el revisor en `en_prompt`: archivo, línea (en el commit donde se
-    reportó), categoría, descripción y el texto de la línea. Ni la severidad ni la sugerencia: no hacen falta para
-    reconocerlo."""
-    return [{"archivo": h["archivo"], "linea": h["linea"], "categoria": h["categoria"],
+    """Los hallazgos anteriores tal como los recibe el revisor en `en_prompt`: id (con el que los clasifica), archivo,
+    línea (en el commit donde se reportó), categoría, descripción y el texto de la línea. Ni la severidad ni la
+    sugerencia: no hacen falta para reconocerlo."""
+    return [{"id": _id(h, i), "archivo": h["archivo"], "linea": h["linea"], "categoria": h["categoria"],
              "descripcion": h["descripcion"], "texto_de_la_linea": h["huella"]["texto"]}
-            for h in estado["hallazgos"]]
+            for i, h in enumerate(estado["hallazgos"], 1)]
 
 
 def filtrar(hallazgos: list[dict], estado: dict, diff: str) -> tuple[list[dict], list[dict]]:
@@ -135,15 +152,16 @@ def _escribir(carpeta: Path, nombre: str, datos: dict) -> None:
 
 
 def revisar_inicial(diff: str, carpeta: Path, *, ejecutar: Callable = subprocess.run,
-                    revisar_fn: Callable = revisor.revisar, variante: str = VARIANTE) -> tuple[dict, dict]:
+                    revisar_fn: Callable = revisor.revisar, variante: str = VARIANTE,
+                    tope: float = revisor.TOPE_USD) -> tuple[dict, dict]:
     """Revisión 1 (base → c1): una pasada. Devuelve (resultado, estado) y escribe `estado.json` en `carpeta`."""
-    r = revisar_fn(diff, carpeta, ejecutar=ejecutar, variante=variante)
+    r = revisar_fn(diff, carpeta, ejecutar=ejecutar, variante=variante, tope=tope)
     estado = estado_inicial(r["hallazgos"], diff)
     _escribir(carpeta, "estado.json", estado)
     return r, estado
 
 
-def revisar_incremental(diff: str, estado: dict, carpeta: Path, *, estrategia: str,
+def revisar_incremental(diff: str, estado: dict, carpeta: Path, *, estrategia: str = ESTRATEGIA_POR_DEFECTO,
                         ejecutar: Callable = subprocess.run, revisar_fn: Callable = revisor.revisar,
                         variante: str = VARIANTE, tope: float = revisor.TOPE_USD) -> dict:
     """Revisión siguiente sobre el diff ACUMULADO, con `estado` (el de la revisión anterior). La llamada al revisor va
@@ -164,7 +182,8 @@ def revisar_incremental(diff: str, estado: dict, carpeta: Path, *, estrategia: s
         raise
     crudos = r["hallazgos"]
     reportados, descartados = filtrar(crudos, estado, diff) if con_filtro else (crudos, [])
-    nuevo = actualizar_estado(estado, diff, reportados)
+    clasificacion = {a["id"]: a["estado"] for a in r.get("anteriores") or []} if con_prompt else None
+    nuevo = actualizar_estado(estado, diff, reportados, clasificacion)
     resultado = {**r, "hallazgos": reportados, "crudos": crudos, "descartados": descartados,
                  "estrategia": estrategia, "variante": variante, "llamadas": len(r.get("historial") or []) or 1,
                  "estado_anterior": estado, "estado_pr": nuevo}

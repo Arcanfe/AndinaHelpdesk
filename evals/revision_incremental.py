@@ -14,7 +14,9 @@ Qué se mide en la revisión 2 (mismo archivo y línea a ±3 del rango en el arc
   puede observar con el filtro (filtro_codigo y ambas); lo que el prompt hizo callar no se ve, y en en_prompt queda
   en None;
 - resueltos bien: de los hallazgos de la revisión 1 que acertaron un error de c1, cuántos quedaron `resuelto` si la
-  verdad dice corregido y `abierto` si dice sigue (lo decide el código, igual en las tres estrategias);
+  verdad dice corregido y `abierto` si dice sigue. Desde el ajuste de la #100, con el prompt (en_prompt y ambas) lo
+  decide el modelo (`anteriores` en su salida) y la huella solo si falta; con filtro_codigo, la huella. Cada uno
+  lleva `por` (modelo o huella; huella en las corridas anteriores al ajuste);
 - falsas alarmas: en un caso sin errores nuevos, lo reportado que no es repetido ni viejo tarde; con errores nuevos,
   eso es extra.
 """
@@ -84,7 +86,8 @@ def calificar(caso: dict, resultado: dict | None = None, falla: dict | None = No
         e = de_c1[ie]
         esperado = inc.RESUELTO if e["en_c2"] == "corregido" else inc.ABIERTO
         resueltos.append({"error": e["id"], "en_c2": e["en_c2"], "esperado": esperado,
-                          "obtenido": finales[ih]["estado"], "bien": finales[ih]["estado"] == esperado})
+                          "obtenido": finales[ih]["estado"], "bien": finales[ih]["estado"] == esperado,
+                          "por": finales[ih].get("estado_por", "huella")})
 
     # Revisión 2: lo reportado
     textos_c2 = textos_agregados(ev.texto_diff(caso))
@@ -139,9 +142,10 @@ def calificar(caso: dict, resultado: dict | None = None, falla: dict | None = No
 class RevisionesIniciales:
     """La revisión 1 de cada (caso, corrida), una sola vez aunque la pidan las tres estrategias a la vez."""
 
-    def __init__(self, carpeta_lote: Path, revisar_fn: Callable = revisor.revisar):
+    def __init__(self, carpeta_lote: Path, revisar_fn: Callable = revisor.revisar, tope: float = revisor.TOPE_USD):
         self.carpeta = carpeta_lote / "revision-1"
         self.revisar_fn = revisar_fn
+        self.tope = tope
         self._candados: dict[tuple[str, int], threading.Lock] = {}
         self._candado = threading.Lock()
         self._hechas: dict[tuple[str, int], tuple] = {}
@@ -159,7 +163,7 @@ class RevisionesIniciales:
                 return estado, 0.0
             destino = self.carpeta / caso["id"] / f"corrida-{corrida}"
             try:
-                r, estado = inc.revisar_inicial(texto_c1(caso), destino, revisar_fn=self.revisar_fn)
+                r, estado = inc.revisar_inicial(texto_c1(caso), destino, revisar_fn=self.revisar_fn, tope=self.tope)
             except revisor.FallaRevision as falla:
                 self._hechas[clave] = (None, falla)
                 propia = revisor.FallaRevision("revision_1", f"La revisión 1 (c1) falló: {falla.tipo}: {falla.mensaje}")
@@ -170,7 +174,7 @@ class RevisionesIniciales:
 
 
 def revisar_en_lote(caso: dict, corrida: int, destino: Path, estrategia: str, iniciales: RevisionesIniciales,
-                    revisar_fn: Callable = revisor.revisar) -> dict:
+                    revisar_fn: Callable = revisor.revisar, tope: float = revisor.TOPE_USD) -> dict:
     """Un trabajo del lote: la revisión 1 (compartida) y la 2 con la estrategia. El costo devuelto suma la revisión 1
     solo si este trabajo la hizo (así el lote la cuenta una vez); `resultado.json` guarda solo el de la 2."""
     try:
@@ -181,7 +185,8 @@ def revisar_en_lote(caso: dict, corrida: int, destino: Path, estrategia: str, in
             falla.a_dict() | {"estrategia": estrategia, "llamadas": 0}, ensure_ascii=False, indent=2), encoding="utf-8")
         raise
     try:
-        r = inc.revisar_incremental(ev.texto_diff(caso), estado, destino, estrategia=estrategia, revisar_fn=revisar_fn)
+        r = inc.revisar_incremental(ev.texto_diff(caso), estado, destino, estrategia=estrategia, revisar_fn=revisar_fn,
+                                    tope=tope)
     except revisor.FallaRevision as falla:
         falla.costo_usd += costo_1
         raise
@@ -219,7 +224,8 @@ def resumir(calificaciones: list[dict]) -> dict[str, dict]:
             "escondidos": sum(len(c["escondidos"]) for c in con_escondidos) if con_escondidos else None,
             "descartados": sum(len(c["descartados"]) for c in validas),
             "resueltos": {"bien": sum(r["bien"] for c in validas for r in c["resueltos"]),
-                          "total": sum(len(c["resueltos"]) for c in validas)},
+                          "total": sum(len(c["resueltos"]) for c in validas),
+                          "por_modelo": sum(r.get("por") == "modelo" for c in validas for r in c["resueltos"])},
             "falsas_alarmas": sum(c["falsas_alarmas"] for c in validas),
             "peso_falsas_alarmas": sum(c["peso_falsas_alarmas"] for c in validas),
             "extra": sum(c["extra"] for c in validas),
@@ -247,7 +253,8 @@ def seccion(calificaciones: list[dict], casos: list[dict]) -> list[str]:
          "Repetidos: un error que sigue y que la revisión 1 ya había reportado, reportado otra vez (debe ser 0; entre "
          "paréntesis, sobre cuántas oportunidades). Escondidos: errores nuevos que el modelo vio y el filtro "
          "descartó; con en_prompt no se pueden observar (—): se compara su cobertura con la de los crudos de "
-         "filtro_codigo, que revisa el acumulado completo.", "",
+         "filtro_codigo, que revisa el acumulado completo. Resueltos bien: entre corchetes, cuántos estados decidió "
+         "el modelo (el resto, la huella).", "",
          f"Revisión 1 (la misma para las tres): {r1['corridas']} corridas, errores de c1 encontrados "
          f"{pct(r1['encontrados'], r1['plantados'])}, extra {r1['extra']}.", "",
          "| Estrategia | Corridas (fallidas) | Nuevos encontrados | Nuevos en lo crudo | Repetidos | Viejos tarde | "
@@ -259,7 +266,8 @@ def seccion(calificaciones: list[dict], casos: list[dict]) -> list[str]:
         l.append(f"| {estrategia} | {r['corridas']} ({r['fallidas']}) | {pct(n['encontrados'], n['plantados'])} | "
                  f"{r['nuevos_en_crudos']} | {r['repetidos']} ({r['oportunidades_de_repetir']}) | {r['viejos_tarde']} | "
                  f"{r['extra_repetidos']} | {'—' if r['escondidos'] is None else r['escondidos']} | "
-                 f"{r['descartados']} | {pct(r['resueltos']['bien'], r['resueltos']['total'])} | "
+                 f"{r['descartados']} | {pct(r['resueltos']['bien'], r['resueltos']['total'])} "
+                 f"[{r['resueltos']['por_modelo']}] | "
                  f"{r['falsas_alarmas']} ({r['peso_falsas_alarmas']}) | {r['extra']} | {r['llamadas']} | "
                  f"{ev._usd(r['costo_usd'])} |")
     l += ["", "### Por caso", "",

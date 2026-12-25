@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from evals import revision as ev
+from evals import revision_incremental as ri
 from revision import ejemplos as ej
 from revision import estrategias as es
 from revision import incremental as inc
@@ -912,7 +913,7 @@ def test_calificar_nuevo_encontrado_y_viejo_filtrado(tmp_path):
     assert c["escondidos"] == [] and c["oportunidades_de_repetir"] == 1 and len(c["descartados"]) == 1
     assert c["revision_1"]["encontrados"] == ["I3-a"]
     assert c["resueltos"] == [{"error": "I3-a", "en_c2": "sigue", "esperado": "abierto", "obtenido": "abierto",
-                               "bien": True}]
+                               "bien": True, "por": "huella"}]
 
 
 def test_calificar_repetido_en_prompt_sin_escondidos_observables(tmp_path):
@@ -953,8 +954,24 @@ def test_calificar_resueltos_bien_y_el_limite_de_i5(tmp_path):
     assert [r["bien"] for r in i4["resueltos"]] == [True, True] and i4["falsas_alarmas"] == 0
     i5 = _rev2(tmp_path, "I5", "filtro_codigo", [_hi("I5-a", "c1")], [_hi("I5-a", "c2")])
     assert i5["resueltos"][0] | {"bien": None} == {"error": "I5-a", "en_c2": "sigue", "esperado": "abierto",
-                                                   "obtenido": "resuelto", "bien": None}
+                                                   "obtenido": "resuelto", "bien": None, "por": "huella"}
     assert i5["repetidos"] == 1  # El filtro no reconoce el reformateo
+
+
+def test_calificar_el_estado_decidido_por_el_modelo(tmp_path):
+    """Ajuste de la #100: con en_prompt, I5 queda abierto si el modelo lo clasifica así, y se cuenta como suyo."""
+    caso = POR_ID_INC["I5"]
+    estado = inc.estado_inicial([_hi("I5-a", "c1")], _c1(caso))
+
+    def falso(texto, carpeta, *, ejecutar, variante, tope, anteriores=None):
+        return {"estado": "valido", "hallazgos": [], "resumen": "r", "costo_usd": 0.001, "turnos": 2,
+                "historial": [{"intento": 1}], "anteriores": [{"id": "A1", "estado": "abierto"}]}
+    r = inc.revisar_incremental(ev.texto_diff(caso), estado, tmp_path / "r2", estrategia="en_prompt", revisar_fn=falso)
+    c = ev.calificar_corrida(caso, r)
+    assert c["resueltos"] == [{"error": "I5-a", "en_c2": "sigue", "esperado": "abierto", "obtenido": "abierto",
+                               "bien": True, "por": "modelo"}]
+    assert ri.resumir([{**c, "estrategia": "en_prompt"}])["en_prompt"]["resueltos"] == {
+        "bien": 1, "total": 1, "por_modelo": 1}
 
 
 def test_una_corrida_incremental_fallida_va_aparte():
@@ -1007,6 +1024,33 @@ def test_lote_incremental_comparte_la_revision_1_y_corre_cada_caso_con_sus_ejes(
     cals = ev.calificar_lote(lote, ev.cargar_casos("incremental,regresion"))
     assert sorted({(c["caso"], c["variante"]) for c in cals}) == [
         ("I3", "ambas"), ("I3", "en_prompt"), ("I3", "filtro_codigo"), ("R01", "una_pasada")]
+
+
+def test_lote_incremental_con_tope_pequeno_y_tope_por_revision(tmp_path, capsys):
+    """Ajuste de la #100: --tope 0,20 con --tope-revision 0,02 reserva 0,04 por trabajo y cada llamada recibe 0,02."""
+    topes = []
+
+    def revisar(texto, carpeta, *, ejecutar, variante, tope=0.1, anteriores=None):
+        topes.append(tope)
+        r = {"estado": "valido", "hallazgos": [], "resumen": "r", "costo_usd": 0.001,
+             "historial": [{"intento": 1}], "turnos": 2}
+        if anteriores is not None:
+            r["anteriores"] = [{"id": a["id"], "estado": "abierto"} for a in anteriores]
+        return r
+
+    assert ev.main(["--corridas", "2", "--conjunto", "incremental", "--casos", "I3", "--estrategias", "en_prompt",
+                    "--tope", "0.2", "--tope-revision", "0.02", "--si"], revisar_fn=revisar, base=tmp_path) == 0
+    assert topes and set(topes) == {0.02}
+    salida = capsys.readouterr().out
+    assert "Tope del lote: 0.2 USD" in salida and "se reservan 0.04 USD" in salida
+    estado = json.loads((next(tmp_path.glob("lote-*")) / "lote.json").read_text(encoding="utf-8"))
+    assert estado["tope_usd"] == 0.2 and len(estado["hechas"]) == 2
+    assert ev.reserva_de("en_prompt", 0.02) == 0.04
+    for malos in (["--tope", "1.5"], ["--tope", "0"], ["--tope-revision", "0.2"]):
+        assert ev.main(["--corridas", "1", "--conjunto", "incremental", "--casos", "I3", "--estrategias", "en_prompt",
+                        *malos, "--si"], revisar_fn=revisar, base=tmp_path) == 2
+    assert ev.main(["--corridas", "1", "--conjunto", "regresion", "--casos", "R01", "--tope-revision", "0.02", "--si"],
+                   revisar_fn=revisar, base=tmp_path) == 2
 
 
 def test_el_incremental_sin_sus_estrategias_no_corre(tmp_path, capsys):

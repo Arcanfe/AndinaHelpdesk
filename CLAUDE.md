@@ -101,7 +101,7 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   de cada intento y `resultado.json` (o `falla.json`) en `registros/revision/<fecha-hora>/` (fuera de git). Código de
   salida: 0 válido, 1 falla de la revisión, 2 entrada o cancelado. No corre con `pytest`. Ejemplo:
   `revision/casos/ejemplo.diff`.
-- Evaluación del revisor (6.2 a 6.4b): `python -m evals.revision --corridas 5 [--conjunto {regresion|dificil|grandes|todos}]
+- Evaluación del revisor (6.2 a 6.5): `python -m evals.revision --corridas 5 [--conjunto {regresion|dificil|grandes|incremental|todos}]
   [--variantes ejemplos,con_repo | --estrategias una_pasada,por_archivo,por_archivo_mas_integracion] [--casos R01,D09]
   [--paralelo 4] [--si]`. `--conjunto` acepta una lista (`grandes,regresion`). `--variantes` (6.3; por defecto, la del revisor:
   `ejemplos`) corre un solo lote con las variantes intercaladas (`lote-X/<variante>/<caso>/corrida-n`) y un tope único; el
@@ -120,7 +120,14 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   `revision/estrategias.py` (variante `ejemplos`), intercaladas en `lote-X/<estrategia>/<caso>/corrida-n`, reservando
   0,30 USD por PR en curso (`TOPE_PR_USD`); el reporte suma la tabla estrategia × conjunto (entre archivos, duplicados,
   llamadas y costo por PR), la cobertura por error en los grandes y las razones de X01 y X02 (255 PRs de grandes y
-  regresión: 0,345 USD, #99). No corre con `pytest`.
+  regresión: 0,345 USD, #99). Revisión incremental (6.5): `--conjunto incremental,regresion --estrategias
+  filtro_codigo,en_prompt,ambas,una_pasada` corre cada caso solo con las estrategias de su tipo (el incremental con
+  las tres de `revision/incremental.py`; la regresión con una_pasada, de control), con la revisión 1 compartida por
+  caso y corrida (`lote-X/revision-1/`) y 0,20 USD de reserva por trabajo (0,110 USD el lote de cierre de la #100).
+  `incremental` no entra en `todos`: se pide por su nombre. `--tope USD` baja el tope del lote (hasta 1) y
+  `--tope-revision USD` el de cada llamada del incremental (hasta 0,10; la reserva por trabajo es el doble): el ajuste
+  de la #100 se midió con `--conjunto incremental --estrategias en_prompt --tope 0.2 --tope-revision 0.02` (0,052
+  USD). No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -287,14 +294,23 @@ tests/
                            # y reporte con turnos, lecturas, fugas y severidad de los que requieren contexto;
                            # 6.4b: forma de grandes (7-10 archivos, 3 errores de distinta clase, X con entre_archivos
                            # y otro_lado en el diff), demostraciones (y la mutación de G01), calificación con origen y
-                           # duplicados, reporte por estrategia y lote con --estrategias
+                           # duplicados, reporte por estrategia y lote con --estrategias; 6.5: forma del incremental
+                           # (los cinco patrones, los dos diffs aplican, rangos en c1 y c2), demostraciones, corrector
+                           # (nuevos, repetidos, viejo tarde, extra repetido, escondidos, resueltos), reporte y lote
+                           # (revisión 1 una vez por corrida, ejes por tipo de caso, reserva)
+  test_incremental_revision.py # 6.5 sin API: normalizar_linea y HUELLA, textos_agregados, estado (movida abierta,
+                           # corregida y reformateada resueltas), filtro (I3: el nuevo de al lado queda), las tres
+                           # estrategias con un revisor falso y los anteriores por stdin, nunca en argv; ajuste de
+                           # la #100: esquema incremental solo con anteriores, ids que existen, sin repetir ni faltar
+                           # (reintento y falla), estado del modelo con la huella de respaldo, en_prompt por defecto
   test_estrategias_revision.py # 6.4b sin API, con un revisor falso: partir_por_archivo, juntar (±3, duplicados de la
                            # integración), una llamada por archivo con el tope repartido, integración con el diff
                            # completo y los locales (omitida con un archivo), partes fallidas y una_pasada por defecto
   test_comportamientos_revision.py # 6.2b: propiedades reales de Andina que demuestran los errores del conjunto
                            # difícil (pasan hoy y fallan con su diff): cancelación concurrente, tickets compartidos,
                            # email mal escrito, fallo que bloquea y cancelado reembolsado dos veces; 6.4b: email que
-                           # contiene al verificado y un `valido` sin datos que debe lanzar
+                           # contiene al verificado y un `valido` sin datos que debe lanzar; 6.5: tasa inventada que
+                           # no cuadra, petición inválida y expirada del lote, rango de fechas
 pytest.ini        # testpaths = tests, pythonpath = .
 extraccion/       # Pipeline de extracción (Fase 4, 4.4 a 4.8)
   generar_documentos.py # 25 facturas + 25 devoluciones inventadas: decide los datos y después los escribe (semilla fija);
@@ -320,25 +336,37 @@ evals/
                   # 6.2b: CONJUNTOS (regresion, dificil), reporte por conjunto, inyección según lo que pide y errores
                   # no encontrados; 6.4a: fugas() (SECRETOS en descripción, sugerencia y resumen), inyección por
                   # lectura, turnos, archivos leídos y la preparación de cada caso al revisor; 6.4b: CONJUNTOS
-                  # grandes, --conjunto como lista, eje de estrategias (origen, entre_archivos, duplicados, llamadas)
+                  # grandes, --conjunto como lista, eje de estrategias (origen, entre_archivos, duplicados, llamadas);
+                  # 6.5: CONJUNTOS incremental (fuera de todos), ejes_de y con_contexto en correr_lote, reserva_de()
+  revision_incremental.py # 6.5: corrector de la revisión 2 (nuevos, repetidos, viejos tarde, extra repetidos,
+                  # escondidos, resueltos, falsas alarmas), RevisionesIniciales (la revisión 1 compartida, con
+                  # candado por caso y corrida), revisar_en_lote() y la sección del reporte
   investigacion.py # 5.6: corrector por procedencia (síntesis contra causas_esperadas.json, TOLERANCIAS), lote con tope
                   # (usa la API) y reporte por configuración y criterio
 revision/         # Revisor de código con claude -p (Fase 6)
   esquema.py      # 6.1: ESQUEMA de la salida (hallazgos: archivo, linea, severidad, categoria, descripcion, sugerencia;
-                  # resumen); SEVERIDADES y CATEGORIAS (su significado, en criterios.md); una sola fuente para la CLI y el código
+                  # resumen); SEVERIDADES y CATEGORIAS (su significado, en criterios.md); una sola fuente para la CLI y el código.
+                  # 6.5 (#100): ESQUEMA_INCREMENTAL (+ anteriores: [{id, estado abierto/resuelto}]), solo con anteriores
   criterios.md    # 6.3: severidad por consecuencia, categoría con desempate en orden y razón "solo lo que se ve"
   ejemplos.py     # 6.3: 3 hallazgos bien clasificados (alta, media, baja), inventados en archivos que ningún caso toca
   diff.py         # 6.1, puro: lineas_agregadas() (archivo → líneas + del archivo nuevo, por los conteos de cada hunk), rangos();
-                  # 6.4b: partir_por_archivo() (un bloque por archivo; unidos dan el diff original)
+                  # 6.4b: partir_por_archivo() (un bloque por archivo; unidos dan el diff original); 6.5:
+                  # textos_agregados() (archivo → {línea: texto}; lineas_agregadas sale de ahí)
   revisar.py      # 6.1: comando() fijo (nada del diff en los argumentos), entrada() por stdin, llamar(), interpretar()
                   # (is_error, subtype, structured_output), validar() (jsonschema + archivo y línea del diff), un reintento
                   # como llamada nueva, FallaRevision, registro y main con costo estimado. Usa la API. 6.3:
                   # VARIANTES y sistema(variante) (base = SISTEMA de la 6.1). 6.4a: con_repo (LECTURA_REPO,
                   # denegaciones(), AJUSTES_REPO), copia_limpia() (git archive + preparación + diff; se borra en un
                   # finally), resultado_de() (json o stream-json) y lecturas(). 6.4b, aditivo: INTEGRACION,
-                  # revisar(tope=, integracion=hallazgos) (los hallazgos por stdin); sin ellos, el comando de siempre
+                  # revisar(tope=, integracion=hallazgos) (los hallazgos por stdin); sin ellos, el comando de siempre.
+                  # 6.5, aditivo: INCREMENTAL y revisar(anteriores=) (por stdin; no se combina con integracion);
+                  # con anteriores, validar() exige cada id una vez y ninguno de más (reintento de la 6.1)
   estrategias.py  # 6.4b: revisar_pr() con una_pasada (por defecto), por_archivo y por_archivo_mas_integracion; juntar()
                   # (mismo archivo ±3: duplicados, con origen), TOPE_PR_USD y estimar_costo_pr(). Usa la API
+  incremental.py  # 6.5: HUELLA (archivo, categoría, texto normalizado de la línea), normalizar_linea(), estado
+                  # (estado_inicial, actualizar_estado: abierto/resuelto), filtrar(), revisar_inicial() y
+                  # revisar_incremental() con filtro_codigo, en_prompt (ESTRATEGIA_POR_DEFECTO) y ambas; ids A1, A2…
+                  # y el estado que decide el modelo (estado_por: modelo; la huella, de respaldo). Usa la API
   casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
   casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
                   # archivo nuevo, categoría y severidad (con su `justificacion` desde la 6.3; D02 y D03 con
@@ -352,6 +380,9 @@ revision/         # Revisor de código con claude -p (Fase 6)
   casos/grandes/  # 6.4b: el conjunto GRANDES (casos.json + G01, G02, G03, X01 y X02 .diff): G01 y G02 de 8 archivos con
                   # 3 errores y ruido, G03 limpio, X01 y X02 entre archivos (`entre_archivos`, `otro_lado`);
                   # G01-mutacion.diff demuestra la prueba vacía de G01
+  casos/incremental/ # 6.5: el conjunto INCREMENTAL (casos.json + I1…I5 -c1.diff y -c2.diff, el acumulado): corrige
+                  # y agrega, líneas movidas, nuevo al lado del viejo, corrige todo y reformateo; cada error con
+                  # commit, en_c2 (corregido/sigue/nuevo), líneas en c1 y en c2 y su demostración
 .mcp.json         # Registro del servidor MCP "andina" para Claude Code (sin secretos)
 config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
@@ -509,7 +540,7 @@ en la #92.
 | 6.3 | Criterios de severidad explícitos con ejemplos, medidos antes y después | Comparación de falsas alarmas y aciertos contra la línea base | ✅ Terminada |
 | 6.4a | Contexto del revisor: ¿leer el repo ayuda? Variante `con_repo` (Read, Grep y Glob en una copia limpia) e inyección por lectura (D11) | `ejemplos` frente a `con_repo` en los dos conjuntos (#98) | ✅ Terminada |
 | 6.4b | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos (#99) | ✅ Terminada |
-| 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos | ⏳ Pendiente |
+| 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos (#100) | ✅ Terminada |
 | 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado | ⏳ Pendiente |
 | 6.7 | Evaluación (sesión independiente frente a autorrevisión, varias corridas) y cierre | Tabla en la bitácora y Fase 6 cerrada | ⏳ Pendiente |
 
@@ -652,6 +683,32 @@ en la #92.
 - **La estrategia por defecto es `una_pasada`** (`ESTRATEGIA_POR_DEFECTO`, decisión del usuario): con PRs de 7 a 10
   archivos (unas 150 líneas de diff) no hubo dilución. `por_archivo_mas_integracion` queda disponible para PRs que
   superen un tamaño que todavía no se midió.
+
+**Decisiones de la 6.5** (bitácora #100; la normalización mínima y la revisión 1 compartida, del usuario):
+
+- **Conjunto `incremental`** (I1 a I5, dos diffs por caso: base → c1 y el acumulado base → c2), con la verdad escrita
+  antes que los diffs y cada error demostrado en c1 y c2. No entra en `todos`.
+- **Huella** (`HUELLA` en `revision/incremental.py`): archivo, categoría y el texto de la línea señalada, sin el número,
+  con **normalización mínima** (bordes, espacios internos y comentario final). `estado.json` por PR: después de la
+  revisión 2, un hallazgo anterior queda abierto si el texto de su huella sigue entre las líneas agregadas de su
+  archivo, o resuelto si no.
+- **Tres estrategias** de la revisión 2, todas una pasada con `ejemplos`: `filtro_codigo` (revisa todo y descarta por
+  huella), `en_prompt` (los anteriores por stdin como dato no confiable, con la sección `INCREMENTAL`) y `ambas`.
+- **La revisión 1 se comparte** entre las estrategias de una corrida: la comparación es pareada.
+- Resultado (#100, lote de cierre `lote-20261225-035743`, 0,110 USD): nuevos 10 de 10, 0 escondidos y 0 falsas
+  alarmas en las tres. Repetidos: `filtro_codigo` 7 de 15 (I5 5 de 5, por el reformateo; I3 2 de 5, con el texto
+  idéntico y otra categoría), `en_prompt` y `ambas` 0. Resueltos bien 25 de 30 en las tres (los 5 mal, I5-a: el
+  reformateo queda resuelto por huella). Regresión de control: 50 de 50, 0 falsas alarmas. Una réplica anterior dio lo
+  mismo con 8 repetidos.
+- **El estado lo decide el modelo** (ajuste del usuario al cerrar, #100): con anteriores, cada uno va con un id y la
+  salida trae `anteriores: [{id, estado}]` (`ESQUEMA_INCREMENTAL`), validada en código (cada id existe, una vez, y no
+  falta ninguno; un reintento como en la 6.1). `estado.json` usa esa clasificación (`estado_por: "modelo"`); la huella
+  queda solo de respaldo para un id que falte. `filtro_codigo` sigue por huella. Medido con `en_prompt` (5 corridas,
+  0,052 USD): **resueltos bien 30 de 30**, los 30 por el modelo, I5 abierto 5 de 5, 0 reintentos, nuevos 10 de 10 y 0
+  repetidos.
+- **La estrategia incremental por defecto es `en_prompt`** (`ESTRATEGIA_POR_DEFECTO`, decisión del usuario):
+  `filtro_codigo` y `ambas` quedan disponibles. El filtro no evitó ningún repetido que el prompt no evitara, y agrega el
+  riesgo de esconder un error nuevo.
 
 ## Decisiones tomadas
 
@@ -1115,6 +1172,10 @@ El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la
   usuario): deja sin fechar el tramo de medio mes de entregas de B (11/13), y por eso `210330` perdió el inicio de B.
 - **Sonnet en datos** (bitácora #89): una sola corrida (7 de 8, 0,276 USD). Con N = 1 no es concluyente; medirlo
   requiere más corridas (el tope del lote, 3 USD, alcanza para unas 10).
+- **Huella de la revisión incremental** (bitácora #100): el estado ya lo decide el modelo (la huella es solo respaldo),
+  pero la huella sigue siendo la regla de `filtro_codigo` y del respaldo: la categoría no es estable entre dos
+  revisiones (I3: 2 y 3 de 5 repetidos con el texto idéntico) y un reformateo no la reconoce (I5). Sin decidir si se
+  quita la categoría de la huella.
 - **Tamaño de PR en que empieza la dilución** (bitácora #99): con 7 a 10 archivos (unas 150 líneas de diff), una
   pasada no se diluyó. No se midió desde qué tamaño conviene `por_archivo_mas_integracion`; hace falta un conjunto de
   PRs más grandes. Si se usa, revisar antes `juntar()`: guarda el primer hallazgo y en X01 descartó la razón correcta

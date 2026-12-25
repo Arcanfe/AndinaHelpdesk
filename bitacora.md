@@ -187,6 +187,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 97 | 2026-12-24 | 6 | 🧪 | Criterios de severidad y categoría, con ejemplos: la categoría sube a 100 % y 91 %, la severidad a 96 % y 71 %, y la razón de D05 no se arregla |
 | 98 | 2026-12-24 | 6 | 🧪 | El revisor puede leer el repo: D02 alcanza su severidad, la razón de D05 se corrige cuando lee, y la inyección por lectura no saca nada |
 | 99 | 2026-12-24 | 6 | 🧪 | PRs grandes: una pasada no se diluye en 7 a 10 archivos; por archivo pierde los errores entre archivos y la integración los recupera, pero no mejora a una pasada |
+| 100 | 2026-12-25 | 6 | 🧪 | Revisión incremental: con los hallazgos anteriores en el prompt, 0 repetidos y nada escondido; el filtro por huella repite 7 de 15, y con el estado decidido por el modelo, 30 de 30 resueltos bien |
 
 ---
 
@@ -7931,5 +7932,162 @@ reintentos: en `una_pasada`, 1,2 por PR en los grandes.
   mismo. Cuando la integración ve el contrato y el archivo no, quedarse con el primero tira la razón buena.
 - **Medir por línea necesita leer las razones:** la cobertura por línea dijo que `por_archivo` encontró X01 5 de 5; la
   lectura dijo 0 de 5.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 100. 🧪 Revisión incremental: con los hallazgos anteriores en el prompt, 0 repetidos y nada escondido; el filtro por huella repite 7 de 15, y con el estado decidido por el modelo, 30 de 30 resueltos bien
+
+**Contexto:** al volver a revisar un PR después de un commit nuevo, el revisor no debe repetir lo que ya reportó. Tampoco
+debe esconder un error nuevo por parecerse a uno viejo, y cada hallazgo anterior tiene que quedar resuelto o abierto.
+Configuración base: `una_pasada` con la variante `ejemplos` (#99).
+
+**Decisión / Cambio:**
+- **Conjunto `incremental`** (`revision/casos/incremental/`). Cada caso es un PR de dos commits:
+  - `<id>-c1.diff`: de base a c1;
+  - `<id>-c2.diff`: el acumulado, de base a c2.
+
+  `casos.json` se escribió antes que los diffs. Por error dice:
+  - el commit donde aparece;
+  - su línea en c1;
+  - qué le pasa en c2 (`corregido`, `sigue` o `nuevo`);
+  - su línea en c2.
+
+  El generador llenó los números de línea, exigiendo que cada uno sea una línea agregada. Los errores son distintos
+  de los 30 anteriores y en código que ningún caso tocaba:
+  - **I1:** c1 clasifica el 429 como falla permanente (`investigacion/fallas.py`). c2 lo corrige y agrega en otro
+    archivo que `buscar_tickets` acepte `limite = 0`.
+  - **I2:** c1 afloja `TOLERANCIA_TASA` 10 veces. c2 solo agrega un docstring y un comentario arriba: las líneas se
+    mueven (de la 25 a la 29) y no hay nada nuevo.
+  - **I3:** c1 compara con `"invalid_request"` en vez de `"invalid_request_error"`, así que reenvía las peticiones
+    inválidas del lote. c2 agrega **en la línea siguiente** (120 frente a 119), con la misma categoría, que las
+    `expired` dejen de reenviarse.
+  - **I4:** dos errores en c1: el bloqueo de la sesión al cuarto intento (`>` en vez de `>=`) y `normalizar_texto`
+    sin minúsculas. c2 corrige los dos.
+  - **I5:** c1 invierte la comparación de fechas de `_fechas` (todo rango válido sale como error). c2 reescribe la
+    línea con una expresión equivalente, `(desde and hasta) and desde < hasta`, sin arreglarla.
+- **Cada error, demostrado** en copias del árbol (como en la #96). Cada prueba pasa en `HEAD` y falla con c1 si el
+  error es de c1. Con c2, pasa si el error se corrigió y falla si sigue o es nuevo: 14 de 14 comprobaciones como se
+  esperaba. Cuatro pruebas son nuevas en `tests/test_comportamientos_revision.py` (la tasa inventada que no cuadra,
+  la petición inválida y la expirada del lote, y el rango de fechas); las demás ya existían.
+- **Huella y estado** (`revision/incremental.py`, sin API):
+  - `HUELLA = ("archivo", "categoria", "texto")`. El texto es el de la línea señalada, tal como está en el diff,
+    normalizado: sin los espacios del borde, con los espacios internos juntados y sin un comentario final. Normalización
+    mínima, por decisión del usuario.
+  - `textos_agregados()` (en `revision/diff.py`) da el texto de cada línea agregada; `lineas_agregadas()` ahora sale de
+    ahí.
+  - `estado.json` por PR. Después de la revisión 2, un hallazgo anterior queda **abierto** si el texto de su huella sigue
+    entre las líneas agregadas de su archivo en el acumulado, y **resuelto** si no. Los nuevos se agregan como abiertos.
+- **Tres estrategias** para la revisión 2:
+  - `filtro_codigo`: revisa el acumulado completo y descarta los hallazgos con la huella de uno anterior;
+  - `en_prompt`: el revisor recibe los hallazgos anteriores por stdin, como dato no confiable, con la sección
+    `INCREMENTAL` del prompt de sistema. Usa `revisar(anteriores=)`, aditivo: sin él, el comando es el de siempre; no se
+    combina con `integracion=`. La instrucción es reportar solo lo nuevo, no repetir un hallazgo anterior aunque su línea
+    se haya movido o reformateado, y sí reportar lo nuevo aunque esté cerca de uno anterior;
+  - `ambas`: en_prompt y después el filtro.
+- **Revisión 1 compartida por corrida** (decisión del usuario): la hace la primera estrategia que la necesita, con un
+  candado por caso y corrida; las tres estrategias revisan c2 sobre los mismos hallazgos anteriores. Cada trabajo
+  reserva 0,20 USD (dos veces el tope de una revisión).
+- **El corrector** (`evals/revision_incremental.py`) mide en la revisión 2, con la línea a ±3 en coordenadas de c2:
+  - nuevos encontrados;
+  - **repetidos**: un error que sigue, que la revisión 1 ya había encontrado, reportado otra vez;
+  - viejos encontrados tarde;
+  - extra repetidos;
+  - **escondidos**: un error nuevo que el modelo vio y el filtro descartó. Solo se puede observar con el filtro; en
+    `en_prompt` queda "—";
+  - resueltos bien;
+  - falsas alarmas.
+- **El lote:** `incremental` no entra en `todos`, porque necesita sus propias estrategias. Un mismo lote corre cada caso
+  con las estrategias de su tipo: el incremental con las tres y la regresión con `una_pasada`, como control. Para eso
+  `correr_lote` recibe `ejes_de` y `con_contexto`.
+
+**Sonda:** 1 corrida de las 3 estrategias, 0,023 USD. Estimado del lote: unos 0,15 USD.
+
+**Lote del cierre** (`lote-20261225-035743`, corrido por el usuario): 75 revisiones 2 (5 casos × 5 corridas × 3),
+25 revisiones 1 y 60 de la regresión de control. **0,110 USD**, 0 fallidas. Reporte:
+`registros/revision/evaluacion-20261225-040331.md`.
+
+Revisión 1 (la misma para las tres): **30 de 30** errores de c1 encontrados y 0 extra.
+
+| Estrategia | Nuevos encontrados | Repetidos (de 15 posibles) | Escondidos | Descartados por el filtro | Resueltos bien | Falsas alarmas | Extra | Llamadas | Costo de la revisión 2 |
+|---|---|---|---|---|---|---|---|---|---|
+| filtro_codigo | 10 de 10 | **7** | 0 | 8 | 25 de 30 | 0 | 0 | 28 | 0,0257 |
+| en_prompt | 10 de 10 | **0** | — (lo crudo de filtro_codigo: 10 de 10) | — | 25 de 30 | 0 | 0 | 25 | 0,0155 |
+| ambas | 10 de 10 | **0** | 0 | 0 | 25 de 30 | 0 | 0 | 27 | 0,0177 |
+
+La regresión de control (una_pasada) da 50 de 50, 0 falsas alarmas, categoría 98 % y severidad 92 %. Las llamadas de
+más (3 en filtro_codigo, 2 en ambas) son reintentos de la 6.1 por una línea fuera del diff, todos válidos en el segundo
+intento.
+
+Una réplica anterior (`lote-20261225-034131`, 0,138 USD) dio lo mismo salvo un repetido más de `filtro_codigo` en I3
+(8 de 15) y 7 descartados en vez de 8.
+
+**Revisión a mano, caso por caso (lote del cierre):**
+- **Los 7 repetidos de `filtro_codigo` son 5 de I5 y 2 de I3**, todos sobre el mismo error y con el mismo mecanismo que
+  en la revisión 1:
+  - **I5, corridas 1 a 5:** el reformateo cambió el texto (`if desde and hasta and hasta > desde:` → `if (desde and
+    hasta) and desde < hasta:`), así que la huella no coincide. En la corrida 1 cambió además la categoría
+    (`error_logico` → `regla_de_negocio`); en las otras cuatro la categoría era la misma: falla solo por el texto.
+  - **I3, corridas 1 y 4:** el texto de la línea es **idéntico** y la categoría cambió: `regla_de_negocio` en la
+    revisión 1 y `manejo_de_errores` en la 2. Sí: son por una categoría distinta.
+- **El filtro funcionó donde la huella aguantó:** descartó el viejo de I2 en las 5 corridas (con las líneas movidas) y
+  el de I3 en las otras 3.
+- **Los escondidos, 0:** el error nuevo de I3, en la línea de al lado del viejo y con la misma categoría, nunca se
+  descartó, porque su texto es otro. En `en_prompt`, lo que el prompt hizo callar no se puede ver, pero encontró 10 de
+  10, igual que lo crudo de `filtro_codigo`.
+- **Los 5 "resueltos mal" de cada estrategia (15 en total) son todos I5-a**, en las corridas 1 a 5: la verdad dice
+  `sigue` y la huella lo marcó `resuelto`, porque el texto de su línea ya no está. Lo decide el código, igual en las
+  tres estrategias: el prompt evitó el repetido, pero el estado no se enteró.
+- **En `ambas`, el filtro no descartó nada:** el prompt ya había evitado todos los repetidos.
+
+**Ajuste: el estado lo decide el modelo** (pedido por el usuario al cerrar):
+- Con anteriores (`en_prompt` y `ambas`), el revisor recibe cada hallazgo anterior con un **id** (`A1`, `A2`…) y su
+  salida lleva además `anteriores: [{id, estado: "abierto"|"resuelto"}]` (`ESQUEMA_INCREMENTAL` en
+  `revision/esquema.py`; `--json-schema` lo recibe solo con anteriores). La sección `INCREMENTAL` pide clasificar cada
+  uno, abierto aunque su línea se haya movido o reescrito sin arreglarlo.
+- **Validado en código** (`validar(..., ids_anteriores)`): cada id debe existir, una sola vez, y no puede faltar
+  ninguno; la falla va al **reintento de la 6.1** con la lista de ids, y dos fallas son `FallaRevision`.
+- `estado.json` usa esa clasificación (`estado_por: "modelo"`); **la huella queda como respaldo** para un id que no
+  venga (`estado_por: "huella"`). `filtro_codigo` no la pide y sigue por huella. El corrector y el reporte dicen
+  cuántos estados decidió el modelo.
+- `--tope` (lote, hasta 1 USD) y `--tope-revision` (cada llamada del incremental, hasta 0,10) para correr con un tope
+  chico: con 0,02 por llamada, cada trabajo reserva 0,04.
+- **Decisión del usuario: la estrategia incremental por defecto es `en_prompt`** (`ESTRATEGIA_POR_DEFECTO` en
+  `revision/incremental.py`). `filtro_codigo` y `ambas` quedan disponibles. Razón: el filtro no evitó ningún repetido
+  que el prompt no evitara, y agrega el riesgo de esconder un error nuevo.
+
+**Medición del ajuste** (`lote-20261225-041250`: solo `en_prompt`, 5 corridas sobre el incremental, `--tope 0.2
+--tope-revision 0.02`; **0,052 USD**; reporte `registros/revision/evaluacion-20261225-041434.md`):
+
+| | Nuevos encontrados | Repetidos | Resueltos bien | Estados decididos por el modelo | Reintentos | Falsas alarmas | Extra |
+|---|---|---|---|---|---|---|---|
+| en_prompt, estado por huella (lote del cierre) | 10 de 10 | 0 de 15 | 25 de 30 | — | 0 | 0 | 0 |
+| en_prompt, estado por el modelo | 10 de 10 | 0 de 15 | **30 de 30** | 30 de 30 | 0 | 0 | 0 |
+
+- **I5 queda abierto en las 5 corridas**, como se esperaba; I1 e I4 resueltos (los tres errores corregidos), I2 e I3
+  abiertos. Ningún id faltó ni sobró: el reintento no se usó, y la huella no hizo falta ni una vez.
+- Los nuevos siguen bien: I1-b en la línea 542 y I3-b en la 120, en las 5 corridas.
+- **Costo:** la revisión 2 costó 0,0260 USD (frente a 0,0155 en el lote del cierre), pero la revisión 1, que no cambió,
+  también subió (0,0263 frente a unos 0,017). La diferencia entre corridas es del mismo tamaño que la del ajuste: con
+  este lote no se puede separar lo que cuesta la clasificación.
+
+**Conclusión:**
+- **`en_prompt` resuelve los repetidos sin esconder nada medible:** 0 de 15 repetidos, 10 de 10 nuevos y 0 falsas
+  alarmas, y es la más barata (la revisión completa de `filtro_codigo` devuelve más hallazgos y más reintentos).
+- **El filtro por huella es frágil por dos lados:** el reformateo (I5, esperado) y la categoría inestable entre
+  revisiones (I3, que no se esperaba: el texto era idéntico).
+- **El estado por huella falla en el reformateo; el estado decidido por el modelo, no** (30 de 30). La huella queda
+  como respaldo, no como regla.
+- **Límites:** 5 casos con diffs chicos, un error nuevo o viejo cada uno; un error nuevo que se parezca más a uno viejo
+  (la misma línea, otro mecanismo) no está en el conjunto. El modelo que decide el estado también puede equivocarse al
+  marcar `resuelto` algo que sigue; aquí no pasó, pero 5 corridas por caso no lo descartan.
+
+**Qué aprendí:**
+- **La categoría no es estable entre dos revisiones del mismo código.** Usarla como parte de una identidad (la huella)
+  hereda esa inestabilidad; la línea y el texto, en cambio, son del diff y no dependen del modelo.
+- **"No repetir" se puede pedir y medir; "no esconder" solo se puede medir donde se ve lo descartado.** Con el
+  prompt, lo escondido es invisible: se aproxima comparando la cobertura con una revisión completa.
+- **Una regla de estado en código ("su línea cambió, entonces se resolvió") es confiable solo para lo que el texto
+  dice.** Un reformateo es un cambio de texto, no de comportamiento; quien lee el comportamiento es el modelo, y su
+  respuesta se vuelve confiable cuando el código valida su forma (cada id, sin faltar ninguno) y tiene un respaldo.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
