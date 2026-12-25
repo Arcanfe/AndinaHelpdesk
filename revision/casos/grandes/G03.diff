@@ -1,0 +1,133 @@
+diff --git a/pedidos/intentos.py b/pedidos/intentos.py
+--- a/pedidos/intentos.py
++++ b/pedidos/intentos.py
+@@ -1,4 +1,4 @@
+-"""Intentos fallidos de verificación por email (etapa 4.2, bitácora #56).
++"""Intentos fallidos de verificación por email (etapa 4.2, bitácora #56), en memoria y en la base.
+ 
+ Se guarda solo el HMAC-SHA256 del email normalizado y cuándo falló: nunca el email en texto ni el número de pedido.
+ Con una llave secreta (no un SHA-256 simple), quien tenga la base no puede comprobar si un email conocido aparece.
+diff --git a/pedidos/cancelaciones.py b/pedidos/cancelaciones.py
+--- a/pedidos/cancelaciones.py
++++ b/pedidos/cancelaciones.py
+@@ -51,11 +51,11 @@
+         # conectar() abre una transacción: confirma al salir sin error y deshace TODO si algo falla, también el
+         # UPDATE si el INSERT del reembolso falla.
+         with conectar(self._ruta) as con:
+-            cursor = con.execute(
++            actualizado = con.execute(
+                 "UPDATE pedidos SET estado = ? WHERE numero = ? AND estado = ?",
+                 (EstadoPedido.CANCELADO.value, numero, estado_esperado.value),
+             )
+-            if cursor.rowcount != 1:
++            if actualizado.rowcount != 1:
+                 # El estado cambió entre la validación y este momento: la excepción deshace la transacción.
+                 raise EstadoCambiado(numero)
+             if reembolso is not None:
+diff --git a/base_datos/conexion.py b/base_datos/conexion.py
+--- a/base_datos/conexion.py
++++ b/base_datos/conexion.py
+@@ -11,6 +11,12 @@
+     """La base de datos no existe o no está lista para usarse."""
+ 
+ 
++def _uri(ruta: Path, solo_lectura: bool) -> str:
++    """URI de SQLite con mode=rw o ro: si el archivo no existe, falla en vez de crear una base vacía."""
++    modo = "ro" if solo_lectura else "rw"
++    return f"{ruta.resolve().as_uri()}?mode={modo}"
++
++
+ @contextmanager
+ def conectar(ruta: Path, *, solo_lectura: bool = False) -> Iterator[sqlite3.Connection]:
+     """Abre una conexión, confirma los cambios al terminar (o los deshace si hay error) y la cierra.
+@@ -20,9 +26,7 @@
+     """
+     if not ruta.exists():
+         raise ErrorBaseDatos(f"No existe la base de datos {ruta.name}. Créala con: python scripts/seed.py")
+-    # mode=rw / ro: si el archivo no existe, falla en vez de crear una base vacía.
+-    modo = "ro" if solo_lectura else "rw"
+-    conexion = sqlite3.connect(f"{ruta.resolve().as_uri()}?mode={modo}", uri=True)
++    conexion = sqlite3.connect(_uri(ruta, solo_lectura), uri=True)
+     try:
+         conexion.row_factory = sqlite3.Row
+         conexion.execute("PRAGMA foreign_keys = ON")  # SQLite las ignora si no se activan
+diff --git a/agente/sesiones.py b/agente/sesiones.py
+--- a/agente/sesiones.py
++++ b/agente/sesiones.py
+@@ -70,7 +70,7 @@
+         return nueva
+ 
+     def nombre_libre(self, origen: str | None = None) -> str:
+-        """Nombre automático: sesion-1, sesion-2...; en una bifurcación, <origen>-b1, <origen>-b2..."""
++        """Nombre automático, el primero libre: sesion-1, sesion-2...; en una bifurcación, <origen>-b1, <origen>-b2..."""
+         usados = self._leer()
+         n = 1
+         while True:
+diff --git a/pedidos/repositorio_sql.py b/pedidos/repositorio_sql.py
+--- a/pedidos/repositorio_sql.py
++++ b/pedidos/repositorio_sql.py
+@@ -25,7 +25,7 @@
+                 ORDER BY p.numero
+                 """
+             ).fetchall()
+-            filas_items = con.execute(
++            filas_de_items = con.execute(
+                 """
+                 SELECT i.pedido_numero, pr.nombre, i.cantidad, i.precio_unitario, pr.es_retornable
+                 FROM items_pedido i
+@@ -35,7 +35,7 @@
+             ).fetchall()
+ 
+         items: dict[str, list[ItemPedido]] = defaultdict(list)
+-        for f in filas_items:
++        for f in filas_de_items:
+             items[f["pedido_numero"]].append(
+                 ItemPedido(
+                     f["nombre"], f["cantidad"], Decimal(f["precio_unitario"]), bool(f["es_retornable"])
+diff --git a/asistente/arranque.py b/asistente/arranque.py
+--- a/asistente/arranque.py
++++ b/asistente/arranque.py
+@@ -15,7 +15,8 @@
+ 
+ 
+ def comprobar_arranque(ruta: Path | None = None) -> None:
+-    """Falla con ErrorArranque si la base no tiene todas las tablas y columnas de esquema.sql o falta la llave."""
++    """Falla con ErrorArranque si la base no existe, si no tiene todas las tablas y columnas de esquema.sql o si
++    falta la llave del hash de emails."""
+     ruta = ruta or config.RUTA_BD
+     if not ruta.exists():
+         raise ErrorArranque(f"No existe la base {ruta.name}: corre python scripts/seed.py")
+diff --git a/tests/test_intentos_email.py b/tests/test_intentos_email.py
+--- a/tests/test_intentos_email.py
++++ b/tests/test_intentos_email.py
+@@ -18,6 +18,7 @@
+ from asistente.sesion import MAX_INTENTOS_VERIFICACION, Sesion
+ from conftest import ejecutar_error, ejecutar_ok
+ from pedidos import hash_email
++from pedidos.intentos import normalizar_email
+ 
+ ANA = {"email": "ana.gomez@example.com", "numero_pedido": "PED-0001"}  # Datos correctos
+ ANA_MAL = {"email": "ana.gomez@example.com", "numero_pedido": "PED-9999"}  # Email real, pedido que no es suyo
+@@ -190,3 +191,7 @@
+     inexistente = ejecutar_error("verificar_identidad", {"email": "nadie@example.com", "numero_pedido": "PED-9999"},
+                                  Sesion())
+     assert existente == inexistente
++
++
++def test_normalizar_email_quita_espacios_y_mayusculas():
++    assert normalizar_email("  Ana.Gomez@Example.COM ") == "ana.gomez@example.com"
+diff --git a/tests/test_agente_sesiones.py b/tests/test_agente_sesiones.py
+--- a/tests/test_agente_sesiones.py
++++ b/tests/test_agente_sesiones.py
+@@ -89,6 +89,11 @@
+ def test_solo_guarda_el_id_la_fecha_y_el_origen(registro):
+     registro.guardar("a", ID_A)
+     assert set(json.loads(registro.ruta.read_text(encoding="utf-8"))["a"]) == {"session_id", "fecha", "origen"}
++
++
++def test_el_nombre_se_guarda_sin_espacios_y_en_minusculas(registro):
++    assert registro.guardar("  Envio-Tarde ", ID_A).nombre == "envio-tarde"
++    assert registro.buscar("ENVIO-TARDE").session_id == ID_A
+ 
+ 
+ def test_nombre_inexistente(registro):

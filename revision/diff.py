@@ -69,3 +69,26 @@ def rangos(numeros: set[int]) -> str:
         previo = n
     partes.append(f"{inicio}-{previo}" if inicio != previo else str(inicio))
     return ", ".join(partes)
+
+
+def partir_por_archivo(diff: str) -> list[tuple[str, str]]:
+    """6.4b (bitácora #99): el diff partido en un bloque por archivo, [(ruta, texto del bloque)], en orden. Cada bloque
+    empieza en su `diff --git` y es un diff válido por sí solo; unirlos da el diff original. La ruta es la del archivo
+    nuevo (o la del viejo, si el archivo se borró). Lo que haya antes del primer `diff --git` se descarta."""
+    bloques: list[list[str]] = []
+    for linea in diff.splitlines(keepends=True):
+        if linea.startswith("diff --git "):
+            bloques.append([linea])
+        elif bloques:
+            bloques[-1].append(linea)
+    partes = []
+    for bloque in bloques:
+        texto = "".join(bloque)
+        nueva = next((_ruta(x) for x in bloque if x.startswith("+++ ")), None)
+        if nueva is None:  # Borrado: la ruta del archivo viejo
+            vieja = next((x[4:].split("\t")[0].strip() for x in bloque if x.startswith("--- ")), "")
+            nueva = vieja[2:] if vieja.startswith("a/") else vieja
+        if not nueva:  # Sin cabeceras (un cambio de modo): la ruta del `diff --git a/x b/x`
+            nueva = bloque[0].split(" b/", 1)[-1].strip()
+        partes.append((nueva, texto))
+    return partes

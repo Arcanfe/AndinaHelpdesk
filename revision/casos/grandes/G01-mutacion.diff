@@ -1,0 +1,17 @@
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -740,12 +740,12 @@
+                 "ticket."
+             ),
+         }
++    ticket = numero_ticket(_repo_tickets.registrar_escalado(handoff))
+     if len(sesion.escalados) >= MAX_ESCALADOS_POR_SESION:
+         raise ReglaBloqueada(
+             f"Ya se registraron {MAX_ESCALADOS_POR_SESION} casos escalados en esta conversación: no se registró otro. "
+             "Una persona revisará los que ya están; dale al cliente los números de ticket que ya tiene."
+         )
+-    ticket = numero_ticket(_repo_tickets.registrar_escalado(handoff))
+     sesion.escalados[caso] = ticket
+     return {
+         "ticket": ticket,

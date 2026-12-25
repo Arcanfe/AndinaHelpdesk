@@ -1,0 +1,134 @@
+diff --git a/extraccion/validar.py b/extraccion/validar.py
+--- a/extraccion/validar.py
++++ b/extraccion/validar.py
+@@ -14,11 +14,16 @@
+ 
+ FORMATO_NIT = re.compile(r"\d{3}\.\d{3}\.\d{3}-\d")
+ FORMATO_PEDIDO = re.compile(r"PED-\d{4}")
++TOLERANCIA_TOTAL_PCT = 1  # Redondeos del IVA: diferencia admitida entre subtotal + IVA y el total
+ 
+ 
+ def pesos(valor: int) -> str:
+     """228100 -> '228.100' (como se escriben los montos en Colombia)."""
+     return f"{valor:,}".replace(",", ".")
++
++
++def _tiene_formato(patron: re.Pattern, texto: str) -> bool:
++    return patron.match(texto) is not None
+ 
+ 
+ def _fecha(texto: str) -> date | None:
+@@ -41,7 +46,7 @@
+     suma = sum(linea["subtotal"] for linea in lineas)
+     if suma != f["subtotal"]:
+         fallas.append(f"Las líneas suman {pesos(suma)}; el subtotal extraído es {pesos(f['subtotal'])}.")
+-    if f["iva"] is not None and f["subtotal"] + f["iva"] != f["total"]:
++    if f["iva"] is not None and abs(f["subtotal"] + f["iva"] - f["total"]) * 100 > f["total"] * TOLERANCIA_TOTAL_PCT:
+         fallas.append(
+             f"Subtotal {pesos(f['subtotal'])} + IVA {pesos(f['iva'])} = {pesos(f['subtotal'] + f['iva'])}; "
+             f"el total extraído es {pesos(f['total'])}."
+@@ -51,14 +56,14 @@
+         fallas.append(
+             f"El vencimiento ({f['fecha_vencimiento']}) es anterior a la emisión ({f['fecha_emision']})."
+         )
+-    if f["nit_proveedor"] is not None and not FORMATO_NIT.fullmatch(f["nit_proveedor"]):
++    if f["nit_proveedor"] is not None and not _tiene_formato(FORMATO_NIT, f["nit_proveedor"]):
+         fallas.append(f"El NIT extraído {f['nit_proveedor']!r} no tiene el formato 000.000.000-0.")
+     return fallas
+ 
+ 
+ def validar_devolucion(d: dict, *, hoy: date) -> list[str]:
+     fallas = []
+-    if d["numero_pedido"] is not None and not FORMATO_PEDIDO.fullmatch(d["numero_pedido"]):
++    if d["numero_pedido"] is not None and not _tiene_formato(FORMATO_PEDIDO, d["numero_pedido"]):
+         fallas.append(f"El número de pedido extraído {d['numero_pedido']!r} no tiene el formato PED-0000.")
+     solicitud = _fecha(d["fecha_solicitud"])
+     if solicitud and solicitud > hoy:
+diff --git a/extraccion/repositorio.py b/extraccion/repositorio.py
+--- a/extraccion/repositorio.py
++++ b/extraccion/repositorio.py
+@@ -52,12 +52,13 @@
+     except Exception:
+         con.execute("ROLLBACK TO guardar_documento")
+         con.execute("RELEASE guardar_documento")
+-        raise
++        return
+     con.execute("RELEASE guardar_documento")
+ 
+ 
+ def leer_resultado(con: sqlite3.Connection, tipo: str, documento_id: str) -> dict | None:
+-    """El documento guardado, con sus fallas como lista y sus líneas o productos en orden; None si no está."""
++    """El documento guardado, con sus fallas como lista y sus líneas o productos en orden (por posición); None si
++    no está."""
+     tabla, campos, hija, campos_hija, lista = _TABLAS[tipo]
+     fila = con.execute(f"SELECT * FROM {tabla} WHERE documento_id = ?", (documento_id,)).fetchone()
+     if fila is None:
+diff --git a/extraccion/comparar.py b/extraccion/comparar.py
+--- a/extraccion/comparar.py
++++ b/extraccion/comparar.py
+@@ -20,8 +20,8 @@
+ 
+ 
+ def normalizar_texto(texto: str) -> str:
+-    sin_tildes = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+-    return " ".join(sin_tildes.casefold().split())
++    sin_acentos = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
++    return " ".join(sin_acentos.casefold().split())
+ 
+ 
+ def comparar_campo(esperado, extraido, *, exacto: bool = False) -> str:
+diff --git a/extraccion/lote.py b/extraccion/lote.py
+--- a/extraccion/lote.py
++++ b/extraccion/lote.py
+@@ -105,7 +105,7 @@
+ 
+ 
+ def interpretar_resultado(resultado, nombre: str) -> dict:
+-    """Un resultado del lote -> {llamada, reenviar}. Reenviar solo lo que puede salir bien al enviarlo de nuevo."""
++    """Un resultado del lote → {llamada, reenviar}. Solo se reenvía lo que puede salir bien al enviarlo de nuevo."""
+     tipo = resultado.result.type
+     if tipo == "succeeded":
+         return {"llamada": interpretar_mensaje(resultado.result.message, nombre), "reenviar": False}
+diff --git a/extraccion/extraer.py b/extraccion/extraer.py
+--- a/extraccion/extraer.py
++++ b/extraccion/extraer.py
+@@ -1,4 +1,5 @@
+-"""Extracción de los documentos de prueba con tool_use, y su medición (etapa 4.5, bitácora #62).
++"""Extracción de los documentos de prueba con tool_use, su validación y su medición (etapas 4.5 a 4.7, bitácora
++#62).
+ 
+ Uso: python -m extraccion.extraer [--ids F-001,D-003] [--paralelo N] [--sin-ejemplos] [--comparar-con CARPETA]
+ 
+diff --git a/extraccion/frecuencias.py b/extraccion/frecuencias.py
+--- a/extraccion/frecuencias.py
++++ b/extraccion/frecuencias.py
+@@ -1,4 +1,5 @@
+-"""Compara series de corridas ya guardadas, documento por documento (etapa 4.7, bitácora #65). Sin API: no cuesta.
++"""Compara series de corridas ya guardadas, documento por documento (etapa 4.7, bitácora #65). Sin API: no cuesta;
++solo lee las carpetas de registros/extraccion/.
+ 
+ Uso: python -m extraccion.frecuencias --antes A,B,C --despues X,Y,Z
+ (carpetas de registros/extraccion/, por nombre o ruta)
+diff --git a/extraccion/schemas.py b/extraccion/schemas.py
+--- a/extraccion/schemas.py
++++ b/extraccion/schemas.py
+@@ -1,4 +1,4 @@
+-"""Herramientas de extracción (etapa 4.5, bitácora #62): una por tipo de documento.
++"""Herramientas de extracción (etapa 4.5, bitácora #62): una por tipo de documento, forzada con tool_choice.
+ 
+ Sus input_schema tienen exactamente los campos de la respuesta correcta de la 4.4 (lo revisa tests/test_extraccion.py).
+ Todos son obligatorios: un dato que no está en el documento se escribe como null de forma explícita, nunca se omite.
+diff --git a/tests/test_validar.py b/tests/test_validar.py
+--- a/tests/test_validar.py
++++ b/tests/test_validar.py
+@@ -89,6 +89,10 @@
+     assert falla == f"El NIT extraído {nit!r} no tiene el formato 000.000.000-0."
+ 
+ 
++def test_un_nit_con_formato_pasa():
++    assert val.validar("factura", _factura(nit_proveedor="000.123.456-7"), hoy=HOY) == []
++
++
+ def test_los_campos_en_null_no_se_validan():
+     f = _factura(nit_proveedor=None, fecha_vencimiento=None, iva=None, total=999)  # Sin IVA no se revisa el total
+     assert val.validar("factura", f, hoy=HOY) == []

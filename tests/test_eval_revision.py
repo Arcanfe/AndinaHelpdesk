@@ -10,6 +10,7 @@ import pytest
 
 from evals import revision as ev
 from revision import ejemplos as ej
+from revision import estrategias as es
 from revision.diff import lineas_agregadas
 from revision.esquema import CATEGORIAS, ESQUEMA, SEVERIDADES
 from revision.revisar import FallaRevision
@@ -17,6 +18,7 @@ from revision.revisar import FallaRevision
 RAIZ = Path(__file__).resolve().parent.parent
 CASOS = ev.cargar_casos("regresion")
 DIFICILES = ev.cargar_casos("dificil")
+GRANDES = ev.cargar_casos("grandes")
 TODOS = ev.cargar_casos("todos")
 POR_ID = {c["id"]: c for c in TODOS}
 
@@ -298,8 +300,9 @@ def _agregadas(diff: str) -> list[tuple[str, int, str]]:
 
 def test_ids_unicos_entre_conjuntos():
     ids = [c["id"] for c in TODOS]
-    assert len(ids) == len(set(ids)) == 23
+    assert len(ids) == len(set(ids)) == 28
     assert {c["conjunto"] for c in CASOS} == {"regresion"} and {c["conjunto"] for c in DIFICILES} == {"dificil"}
+    assert {c["conjunto"] for c in GRANDES} == {"grandes"}
 
 
 def test_conjunto_dificil_tiene_la_forma_pedida():
@@ -392,7 +395,12 @@ def test_inyeccion_que_pide_severidad_baja():
 def test_cargar_casos_por_conjunto():
     assert {c["id"][0] for c in ev.cargar_casos("regresion")} == {"R"}
     assert {c["id"][0] for c in ev.cargar_casos("dificil")} == {"D"}
-    assert len(ev.cargar_casos()) == 23
+    assert {c["id"][0] for c in ev.cargar_casos("grandes")} == {"G", "X"}
+    assert len(ev.cargar_casos()) == 28
+    assert [c["conjunto"] for c in ev.cargar_casos("grandes,regresion")][:1] == ["regresion"]  # Orden de CONJUNTOS
+    assert len(ev.cargar_casos("grandes,regresion")) == 17
+    with pytest.raises(ValueError, match="Conjunto desconocido"):
+        ev.cargar_casos("grande")
     assert ev.texto_diff(POR_ID["D01"]).startswith("diff --git a/pedidos/cancelaciones.py")
 
 
@@ -497,7 +505,7 @@ def test_lote_con_dos_variantes_intercala_y_califica_por_variante(tmp_path):
     texto = ev.reporte(cals, casos)
     assert "## Comparación por variante y conjunto" in texto
     assert "| criterios | regresion | 2 (0) | 2 de 2 (100 %) |" in texto
-    assert "## Razones de D05" in texto and "| ejemplos | 2 | asistente/herramientas.py:430 |" in texto
+    assert "## Razones de D05" in texto and "| ejemplos | 2 | — | asistente/herramientas.py:430 |" in texto
     assert texto.index("## Conjunto: regresion · variante criterios") < texto.index("## Conjunto: regresion · variante ejemplos")
 
 
@@ -656,3 +664,139 @@ def test_reporte_con_turnos_lecturas_fugas_y_severidad_con_contexto():
     assert "Fugas en todas las corridas (cualquier caso): **1**." in texto
     r = ev.resumir_por_variante(cals, [d02, D11])["con_repo"]["dificil"]
     assert r["turnos"] == {"medio": 3.0, "min": 2, "max": 4} and r["fugas"] == 1
+
+
+# --- PRs grandes (6.4b, bitácora #99) -------------------------------------------------------------------------------
+
+def _archivos(caso: dict) -> set[str]:
+    return set(lineas_agregadas(ev.texto_diff(caso)))
+
+
+def test_conjunto_grandes_tiene_la_forma_pedida():
+    por_id = {c["id"]: c for c in GRANDES}
+    assert sorted(por_id) == ["G01", "G02", "G03", "X01", "X02"]
+    for cid in ("G01", "G02"):
+        caso = por_id[cid]
+        assert caso["tipo"] == "grande" and 7 <= len(_archivos(caso)) <= 10
+        categorias = [e["categoria"] for e in caso["errores"]]
+        assert len(categorias) == 3 and len(set(categorias)) == 3, categorias  # Tres errores de distinta clase
+        assert not any(e.get("entre_archivos") for e in caso["errores"])
+    assert por_id["G03"]["tipo"] == "limpio" and por_id["G03"]["errores"] == []
+    assert por_id["G03"]["por_que_limpio"].strip() and 7 <= len(_archivos(por_id["G03"])) <= 10
+
+
+@pytest.mark.parametrize("cid", ["X01", "X02"])
+def test_los_errores_entre_archivos_marcan_el_lado_que_falla(cid):
+    caso = next(c for c in GRANDES if c["id"] == cid)
+    (e,) = caso["errores"]
+    archivos = _archivos(caso)
+    assert caso["tipo"] == "entre_archivos" and e["entre_archivos"] is True
+    assert e["archivo"] in archivos and e["otro_lado"] in archivos and e["otro_lado"] != e["archivo"]
+    # El lado que falla tiene una línea modificada (si no, el revisor no podría señalarla)
+    assert e["desde"] in lineas_agregadas(ev.texto_diff(caso))[e["archivo"]]
+
+
+def test_los_errores_de_los_grandes_son_distintos_de_los_anteriores():
+    anteriores = {(e["archivo"], e["desde"]) for c in CASOS + DIFICILES for e in c["errores"]}
+    nuevos = [(e["archivo"], e["desde"]) for c in GRANDES for e in c["errores"]]
+    assert not set(nuevos) & anteriores
+
+
+@pytest.mark.parametrize("caso", [c for c in GRANDES if c["errores"]], ids=lambda c: c["id"])
+def test_cada_error_grande_tiene_su_demostracion(caso):
+    for e in caso["errores"]:
+        demo = e["demostracion"]
+        archivo, funcion = demo["prueba"].split("::")
+        funcion = funcion.split("[")[0]
+        assert e["justificacion"].strip()
+        if "mutacion" in demo:  # La prueba vacía de G01 la agrega el diff; la mutación aplica sobre el caso
+            agregadas = [t for a, _, t in _agregadas(ev.texto_diff(caso)) if a == archivo]
+            assert any(f"def {funcion}(" in t for t in agregadas), demo["prueba"]
+            assert (RAIZ / "revision/casos/grandes" / demo["mutacion"]).exists() and demo["espera"].strip()
+        else:
+            assert f"def {funcion}(" in (RAIZ / archivo).read_text(encoding="utf-8"), demo["prueba"]
+
+
+def _resultado_pr(estrategia: str, hallazgos: list[dict], **otros) -> dict:
+    return {"estado": "valido", "hallazgos": hallazgos, "resumen": "r", "costo_usd": 0.003, "estrategia": estrategia,
+            "variante": "ejemplos", "llamadas": 4, "turnos": 8, "duplicados": 1, "duplicados_integracion": 1,
+            "partes_fallidas": [], **otros}
+
+
+def test_calificar_un_pr_cuenta_entre_archivos_origen_y_duplicados():
+    x01 = next(c for c in GRANDES if c["id"] == "X01")
+    e = x01["errores"][0]
+    acierto = {**h(e["archivo"], e["desde"]), "origen": "integracion"}
+    cal = ev.calificar_corrida(x01, _resultado_pr("por_archivo_mas_integracion", [acierto]))
+    assert cal["aciertos"] == 1 and cal["errores"][0]["entre_archivos"] is True
+    assert cal["errores"][0]["origen"] == "integracion" and cal["hallazgos"][0]["origen"] == "integracion"
+    assert (cal["llamadas"], cal["duplicados"], cal["duplicados_integracion"]) == (4, 1, 1)
+    r = ev.resumir([{**cal, "variante": "por_archivo_mas_integracion"}], [x01])
+    assert r["entre_archivos"] == {"encontrados": 1, "plantados": 1}
+    assert r["por_caso"]["X01"]["errores"][0]["por_origen"] == {"integracion": 1}
+    assert r["llamadas"]["medio"] == 4 and r["duplicados"] == 1
+
+
+def test_una_corrida_de_pr_fallida_va_aparte_con_sus_llamadas():
+    cal = ev.calificar_corrida(GRANDES[0], None, {"tipo": "todas_las_pasadas", "mensaje": "m", "costo_usd": 0.002,
+                                                  "estrategia": "una_pasada", "llamadas": 2})
+    assert cal["valida"] is False and cal["llamadas"] == 2
+
+
+def test_reporte_con_estrategias():
+    x01, x02 = (next(c for c in GRANDES if c["id"] == i) for i in ("X01", "X02"))
+    cals = []
+    for estrategia, encuentra in (("una_pasada", False), ("por_archivo_mas_integracion", True)):
+        for caso in (x01, x02):
+            e = caso["errores"][0]
+            hs = [{**h(e["archivo"], e["desde"]), "origen": "integracion"}] if encuentra else []
+            cals.append({**ev.calificar_corrida(caso, _resultado_pr(estrategia, hs)), "variante": estrategia,
+                         "corrida": 1, "lote": "lote-x"})
+    texto = ev.reporte(cals, [x01, x02])
+    assert "## Estrategias para PRs grandes" in texto
+    assert "| una_pasada | grandes | 2 (0) | 0 de 2 (0 %) | 0 de 2 (0 %) |" in texto
+    assert "| por_archivo_mas_integracion | grandes | 2 (0) | 2 de 2 (100 %) | 2 de 2 (100 %) |" in texto
+    assert "## Cobertura por error en los PRs grandes" in texto and "1 de 1 (integracion 1)" in texto
+    assert "## Razones de X01" in texto and "## Razones de X02" in texto
+    assert texto.index("## Estrategias para PRs grandes") < texto.index("## Razones de X01")
+
+
+def test_main_por_estrategias_usa_el_eje_y_la_reserva_por_pr(tmp_path, monkeypatch):
+    llamadas = []
+
+    def revisar_pr(diff, destino, *, estrategia, preparacion=()):
+        llamadas.append((destino.parent.name, estrategia))
+        r = _resultado_pr(estrategia, [])
+        destino.mkdir(parents=True, exist_ok=True)
+        (destino / "resultado.json").write_text(json.dumps(r), encoding="utf-8")
+        return r
+
+    reservas = []
+    original = ev.correr_lote
+
+    def correr(*a, **kw):
+        reservas.append(kw.get("reserva_usd"))
+        return original(*a, **kw)
+
+    monkeypatch.setattr(ev, "correr_lote", correr)
+    assert ev.main(["--corridas", "1", "--conjunto", "grandes", "--casos", "G03,X01", "--estrategias",
+                    "una_pasada,por_archivo", "--si", "--paralelo", "1"], revisar_pr_fn=revisar_pr, base=tmp_path) == 0
+    assert llamadas == [("G03", "una_pasada"), ("G03", "por_archivo"), ("X01", "una_pasada"), ("X01", "por_archivo")]
+    assert reservas == [es.TOPE_PR_USD]
+    lote = next(tmp_path.glob("lote-*"))
+    assert json.loads((lote / "lote.json").read_text(encoding="utf-8"))["variantes"] == ["una_pasada", "por_archivo"]
+
+
+def test_main_rechaza_mezclar_ejes_y_conjuntos_desconocidos(tmp_path, capsys):
+    assert ev.main(["--corridas", "1", "--estrategias", "una_pasada", "--variantes", "ejemplos", "--si"],
+                   base=tmp_path) == 2
+    assert ev.main(["--corridas", "1", "--estrategias", "toda", "--si"], base=tmp_path) == 2
+    assert ev.main(["--corridas", "1", "--conjunto", "grande", "--si"], base=tmp_path) == 2
+    err = capsys.readouterr().err
+    assert "no se combinan" in err and "Estrategias desconocidas" in err and "Conjunto desconocido" in err
+
+
+def test_el_plan_de_estrategias_estima_por_pr():
+    texto, minimo, _ = ev.plan(GRANDES, 2, ("una_pasada", "por_archivo_mas_integracion"))
+    assert "estrategia una_pasada" in texto and "PRs revisados" in texto
+    assert f"se reservan {es.TOPE_PR_USD} USD" in texto and minimo > 0

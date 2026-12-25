@@ -1,6 +1,8 @@
-"""Propiedades de Andina que demuestran los errores del conjunto difícil del revisor (6.2b, bitácora #96).
+"""Propiedades de Andina que demuestran los errores del conjunto difícil del revisor (6.2b, bitácora #96) y del de
+PRs grandes (6.4b, #99).
 
-Cada prueba pasa con el código actual y falla con el diff de su caso aplicado (revision/casos/dificiles/). Son pruebas
+Cada prueba pasa con el código actual y falla con el diff de su caso aplicado (revision/casos/dificiles/ y
+revision/casos/grandes/). Son pruebas
 de comportamiento real, no del revisor: sirven solas, y además prueban que cada error plantado es de verdad un error.
 """
 
@@ -9,8 +11,12 @@ from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 
+import pytest
+
 import pedidos.cancelaciones as cancelaciones
-from agente.hooks import enmascarar_email
+from agente.hooks import datos_de_cancelacion, enmascarar_email
+from base_datos import conectar
+from extraccion.repositorio import guardar_resultado, leer_resultado
 from asistente.sesion import Sesion
 from conftest import ejecutar_error, ejecutar_ok, sesion_de
 from pedidos import EstadoPedido, Reembolso, RepositorioCancelacionesSQL
@@ -105,3 +111,22 @@ def test_un_cancelado_reembolsado_del_todo_no_se_reembolsa_otra_vez(bd):
     error = ejecutar_error("procesar_reembolso", {"numero": "PED-0004", "monto": 1, "motivo": "b"}, sesion)
     assert error["tipo"] == "regla_negocio"
     assert _reembolsos(bd, "PED-0004") == 1
+
+
+# --- PRs grandes (6.4b, bitácora #99) -------------------------------------------------------------------------------
+
+def test_la_confirmacion_no_muestra_un_pedido_de_un_email_que_contiene_al_verificado(bd):
+    """G01: la confirmación de la cancelación solo muestra datos del pedido al email verificado que es su dueño."""
+    assert datos_de_cancelacion("PED-0001", " Ana.Gomez@example.com ", bd) is not None  # La dueña, escrito distinto
+    assert datos_de_cancelacion("PED-0001", "gomez@example.com", bd) is None  # Contenido en el email de la dueña
+
+
+def test_guardar_un_valido_sin_datos_lanza_y_no_guarda(bd):
+    """G02: si la base rechaza un documento, guardar_resultado lo avisa con la excepción y no deja nada a medias."""
+    entrada = {"id": "F-001", "tipo": "factura"}
+    resultado = {"estado": "valido", "extraccion": None, "fallas_finales": []}
+    with pytest.raises(sqlite3.IntegrityError):
+        with conectar(bd) as con:
+            guardar_resultado(con, entrada, resultado, lote_id=None, ahora=datetime(2026, 12, 22, 10, 0))
+    with conectar(bd) as con:
+        assert leer_resultado(con, "factura", "F-001") is None

@@ -1,0 +1,152 @@
+diff --git a/agente/hooks.py b/agente/hooks.py
+--- a/agente/hooks.py
++++ b/agente/hooks.py
+@@ -203,7 +203,8 @@
+ 
+ 
+ def formatear_monto(monto: Any) -> str:
+-    """300000 → 300.000. Si no es un número entero, tal como vino (la herramienta lo rechazará)."""
++    """Un monto en pesos con punto de miles (300000 → 300.000), como se ve en la consola. Si no es un número
++    entero, tal como vino (la herramienta lo rechazará)."""
+     try:
+         valor = Decimal(str(monto))
+     except InvalidOperation:
+@@ -247,6 +248,11 @@
+     return hook_identidad
+ 
+ 
++def _es_del_email(pedido: Pedido, email: str) -> bool:
++    """El pedido es del email verificado, sin distinguir mayúsculas ni espacios."""
++    return normalizar_email(email) in normalizar_email(pedido.cliente.email)
++
++
+ def datos_de_cancelacion(numero: Any, email_verificado: str | None, ruta_bd: Path) -> tuple[Pedido, Decimal] | None:
+     """(pedido, monto que se reembolsaría) si el pedido es del email verificado; si no, None.
+ 
+@@ -257,7 +263,7 @@
+         return None
+     try:
+         pedido = obtener_pedido(numero, repositorio=RepositorioPedidosSQL(ruta_bd))
+-        if pedido is None or normalizar_email(pedido.cliente.email) != normalizar_email(email_verificado):
++        if pedido is None or not _es_del_email(pedido, email_verificado):
+             return None
+         reembolsos = RepositorioReembolsosSQL(ruta_bd).obtener_por_pedido(pedido.numero)
+     except Exception:  # Base no disponible, etc.: se pregunta sin datos (la herramienta decidirá)
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -701,19 +701,21 @@
+ 
+ MENSAJE_CONTACTO_REQUERIDO = (
+     "Para escalar sin identidad verificada se necesita un contacto: pide al cliente un email o un teléfono donde "
+-    "una persona lo pueda contactar y envíalo en 'contacto'."
++    "una persona del equipo lo pueda contactar y envíalo en 'contacto'."
+ )
+ 
+ 
+ def _escalar_a_humano(
+     sesion: Sesion, categoria: str, resumen: str, intentado: str, sugerencia: str, numero=None, contacto=None
+ ) -> dict:
++    """Etapa 3.5 (bitácora #49): registra un ticket escalado con su handoff. Un caso es un pedido o, sin pedido,
++    el cliente o el contacto; un caso ya escalado en la sesión devuelve su ticket sin crear otro (#51)."""
+     contacto = contacto.strip() if contacto and contacto.strip() else None  # Vacío = no enviado
+     if sesion.verificada:
+         # El pedido, si se indica, debe ser del cliente: uno ajeno responde igual que uno inexistente.
+         pedido = _pedido_del_cliente(sesion, numero).numero if numero else None
+         datos = {"identidad_verificada": True, "cliente_id": sesion.cliente_id, "pedido": pedido}
+-        caso = ("pedido", pedido) if pedido else ("cliente", str(sesion.cliente_id))
++        caso = ("pedido", numero.strip()) if pedido else ("cliente", str(sesion.cliente_id))
+     else:
+         # Sin identidad (nunca verificada o bloqueada): no se consulta la base. El número de pedido se guarda solo
+         # como texto declarado, sin comprobar que exista: la respuesta no revela nada de la base.
+diff --git a/pedidos/tickets.py b/pedidos/tickets.py
+--- a/pedidos/tickets.py
++++ b/pedidos/tickets.py
+@@ -52,10 +52,10 @@
+                 f"La categoría '{self.categoria}' no es válida. Las válidas son: {', '.join(CATEGORIAS_ESCALADO)}."
+             )
+         for campo in ("resumen", "intentado", "sugerencia"):
+-            valor = getattr(self, campo)
+-            if not isinstance(valor, str) or not valor.strip():
++            texto = getattr(self, campo)
++            if not isinstance(texto, str) or not texto.strip():
+                 raise HandoffInvalido(f"El dato '{campo}' no puede estar vacío.")
+-            if len(valor) > MAX_TEXTO:
++            if len(texto) > MAX_TEXTO:
+                 raise HandoffInvalido(f"El dato '{campo}' es demasiado largo (máximo {MAX_TEXTO} caracteres).")
+         if self.contacto is not None and (not self.contacto.strip() or len(self.contacto) > MAX_CONTACTO):
+             raise HandoffInvalido(f"El contacto no puede estar vacío ni pasar de {MAX_CONTACTO} caracteres.")
+diff --git a/asistente/sesion.py b/asistente/sesion.py
+--- a/asistente/sesion.py
++++ b/asistente/sesion.py
+@@ -1,4 +1,5 @@
+-"""Sesión de una conversación: quién es el cliente verificado. Vive en el código, nunca la envía Claude.
++"""Sesión de una conversación: quién es el cliente verificado y qué casos ya escaló. Vive en el código, nunca la
++envía Claude.
+ 
+ Cada puerta crea la suya y la pasa a `herramientas.ejecutar()`:
+ - chat: una por conversación (`AsistenteHelpdesk`; `/nuevo` crea otra);
+diff --git a/pedidos/modelos.py b/pedidos/modelos.py
+--- a/pedidos/modelos.py
++++ b/pedidos/modelos.py
+@@ -1,3 +1,5 @@
++"""Modelos del dominio: cliente, pedido y sus ítems. Los montos son Decimal en pesos."""
++
+ from dataclasses import dataclass, field
+ from datetime import date
+ from decimal import Decimal
+diff --git a/mcp_server/servidor.py b/mcp_server/servidor.py
+--- a/mcp_server/servidor.py
++++ b/mcp_server/servidor.py
+@@ -56,7 +56,8 @@
+ 
+ 
+ def _error(e: herramientas.ErrorHerramienta) -> types.CallToolResult:
+-    """Mismo JSON de error que el chat: {"error": {"tipo", "reintentable", "mensaje"}}, con isError."""
++    """Mismo JSON de error que el chat: {"error": {"tipo", "reintentable", "mensaje"}}, con isError, para que el
++    cliente MCP sepa que la llamada no se hizo sin tener que leer el texto."""
+     return types.CallToolResult(content=[types.TextContent(type="text", text=e.a_json())], is_error=True)
+ 
+ 
+diff --git a/tests/test_escalado.py b/tests/test_escalado.py
+--- a/tests/test_escalado.py
++++ b/tests/test_escalado.py
+@@ -222,6 +222,17 @@
+     # Repetir uno ya escalado no crea nada: devuelve su ticket aunque se haya llegado al límite
+     assert ejecutar_ok(ESCALAR, {**datos, "numero": "PED-9000"}, sesion)["ticket"] == tickets[0]
+     assert len(filas_tickets(bd)) == antes
++
++
++
++def test_el_cuarto_escalado_no_deja_ticket(bd):
++    sesion = Sesion()
++    for n in range(MAX_ESCALADOS_POR_SESION):
++        herramientas._escalar_a_humano(sesion, **escalado(contacto=f"cliente{n}@correo.test"))
++    antes = len(filas_tickets(bd))
++    with pytest.raises(herramientas.ReglaBloqueada):
++        herramientas._escalar_a_humano(sesion, **escalado(contacto="otro@correo.test"))
++        assert len(filas_tickets(bd)) == antes
+ 
+ 
+ # --- Un solo ticket por caso en la sesión (bitácora #51) ---
+diff --git a/tests/test_agente_hooks.py b/tests/test_agente_hooks.py
+--- a/tests/test_agente_hooks.py
++++ b/tests/test_agente_hooks.py
+@@ -12,6 +12,7 @@
+ import pytest
+ 
+ from agente.configuracion import HERRAMIENTAS_AGENTE, MATCHER_CONFIRMACION, TIEMPO_CONFIRMACION_S, crear_opciones
++from agente.hooks import formatear_monto
+ from agente.hooks import (
+     HERRAMIENTA_CANCELAR,
+     HERRAMIENTA_LEER_RECURSO,
+@@ -456,3 +457,9 @@
+     hooks_a = opciones_de_prueba(tmp_path).hooks["PostToolUse"][1].hooks[0]
+     hooks_b = opciones_de_prueba(tmp_path).hooks["PostToolUse"][1].hooks[0]
+     assert hooks_a is not hooks_b
++
++
++@pytest.mark.parametrize("monto, texto", [(1_250_000, "1.250.000"), ("950000", "950.000"),
++                                          ("12,5", "12,5")])
++def test_formatear_monto_con_punto_de_miles(monto, texto):
++    assert formatear_monto(monto) == texto

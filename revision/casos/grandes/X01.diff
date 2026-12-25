@@ -1,0 +1,61 @@
+diff --git a/pedidos/reembolsos.py b/pedidos/reembolsos.py
+--- a/pedidos/reembolsos.py
++++ b/pedidos/reembolsos.py
+@@ -22,6 +22,10 @@
+ 
+     def obtener_por_pedido(self, numero_pedido: str) -> list[Reembolso]: ...
+ 
++    def total_por_pedido(self, numero_pedido: str) -> int:
++        """Lo ya reembolsado en el pedido, en centavos: un entero exacto, sin traer todas las filas."""
++        ...
++
+ 
+ class RepositorioReembolsosEnMemoria:
+     def __init__(self):
+@@ -32,6 +36,9 @@
+ 
+     def obtener_por_pedido(self, numero_pedido: str) -> list[Reembolso]:
+         return [r for r in self._reembolsos if r.numero_pedido == numero_pedido]
++
++    def total_por_pedido(self, numero_pedido: str) -> int:
++        return int(sum((r.monto for r in self.obtener_por_pedido(numero_pedido)), Decimal("0")) * 100)
+ 
+ 
+ class RepositorioReembolsosSQL:
+@@ -60,3 +67,11 @@
+             Reembolso(f["pedido_numero"], Decimal(f["monto"]), f["motivo"], datetime.fromisoformat(f["fecha"]))
+             for f in filas
+         ]
++
++    def total_por_pedido(self, numero_pedido: str) -> int:
++        with conectar(self._ruta) as con:
++            fila = con.execute(
++                "SELECT COALESCE(SUM(monto), 0) * 100 AS centavos FROM reembolsos WHERE pedido_numero = ?",
++                (numero_pedido,),
++            ).fetchone()
++        return int(fila["centavos"])
+diff --git a/asistente/herramientas.py b/asistente/herramientas.py
+--- a/asistente/herramientas.py
++++ b/asistente/herramientas.py
+@@ -595,7 +595,7 @@
+             f"días). No se registró el reembolso de {monto} COP. Disponible para reembolso: 0 COP."
+         )
+ 
+-    ya_reembolsado = _total_reembolsado(_repo_reembolsos.obtener_por_pedido(pedido.numero))
++    ya_reembolsado = Decimal(_repo_reembolsos.total_por_pedido(pedido.numero))
+     disponible = pedido.total - ya_reembolsado
+     if monto > disponible:
+         raise ReglaBloqueada(
+diff --git a/tests/test_reglas_reembolso.py b/tests/test_reglas_reembolso.py
+--- a/tests/test_reglas_reembolso.py
++++ b/tests/test_reglas_reembolso.py
+@@ -433,3 +433,9 @@
+     assert datos["motivo_no_disponible"] == f"no entregado: el pedido está '{otro_estado}'"
+     error = ejecutar_error("procesar_reembolso", reembolso("PED-0004", 1))
+     assert "cancelados que ya se pagaron" in error["mensaje"]
++
++
++def test_total_por_pedido_en_centavos(bd):
++    repo = RepositorioReembolsosSQL(bd)
++    assert repo.total_por_pedido("PED-0008") == 500_000 * 100
++    assert repo.total_por_pedido("PED-0001") == 0

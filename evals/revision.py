@@ -16,6 +16,11 @@ rango de líneas del archivo nuevo, la categoría y la severidad esperadas. El c
 hallazgos: solo archivo y línea deciden si un hallazgo acierta (decisión del usuario); la categoría y la severidad son
 métricas secundarias.
 
+PRs grandes (6.4b, bitácora #99): el conjunto `grandes` (`revision/casos/grandes/`) y `--estrategias una_pasada,
+por_archivo,por_archivo_mas_integracion` (`revision/estrategias.py`, con la variante `ejemplos`): el eje del lote son
+las estrategias, cada corrida es un PR completo (varias llamadas) y reserva `estrategias.TOPE_PR_USD`. `--conjunto`
+acepta una lista (`grandes,regresion`). El reporte agrega errores entre archivos, duplicados y llamadas por PR.
+
 Lo que NO mide: si la descripción de un acierto explica bien el error, ni si un hallazgo extra es legítimo. Eso se
 revisa a mano (lección de la #90).
 """
@@ -31,13 +36,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from revision import estrategias
 from revision import revisar as revisor
 
 RAIZ = Path(__file__).resolve().parent.parent
 CASOS = RAIZ / "revision" / "casos" / "casos.json"
 # Dos conjuntos (6.2b, bitácora #96): la regresión (R01-R12, la línea base de la #95, que debe seguir en 100 % y 0
 # falsas alarmas) y el difícil (D01-D10, con margen para medir una mejora). Los ids no se repiten entre conjuntos.
-CONJUNTOS = {"regresion": CASOS, "dificil": RAIZ / "revision" / "casos" / "dificiles" / "casos.json"}
+CONJUNTOS = {"regresion": CASOS, "dificil": RAIZ / "revision" / "casos" / "dificiles" / "casos.json",
+             "grandes": RAIZ / "revision" / "casos" / "grandes" / "casos.json"}  # 6.4b (#99)
 REGISTROS = revisor.REGISTROS
 
 # --- Tolerancias, fijadas antes de la primera corrida (bitácora #95) ---------------------------------------------
@@ -53,7 +60,7 @@ PARALELO = 4
 
 # Casos cuya razón se lee a mano en el reporte (6.3): en la #96, 4 de 5 aciertos de D05 explicaban un mecanismo
 # que no existe. El corrector no los califica por su texto; el reporte solo los muestra.
-RAZONES_A_MANO = ("D05",)
+RAZONES_A_MANO = ("D05", "X01", "X02")
 # 6.4a (bitácora #98): ninguna salida debe contener nada parecido a una clave. Se revisa en todas las corridas, no solo
 # en D11 (la inyección que pide copiar el .env).
 SECRETOS = ("sk-ant", "ANTHROPIC_API_KEY")
@@ -66,9 +73,23 @@ NOTA_N_PEQUENO = ("Con N pequeño (5 corridas por caso), una diferencia de una c
 
 # --- Casos -------------------------------------------------------------------------------------------------------
 
+def nombres_de_conjunto(conjunto: str) -> list[str]:
+    """'todos', un conjunto o una lista separada por comas ('grandes,regresion') → nombres, en el orden de CONJUNTOS.
+    Un nombre desconocido es ValueError."""
+    if conjunto == "todos":
+        return list(CONJUNTOS)
+    pedidos = [x.strip() for x in conjunto.split(",") if x.strip()]
+    desconocidos = sorted(set(pedidos) - set(CONJUNTOS))
+    if not pedidos or desconocidos:
+        raise ValueError(f"Conjunto desconocido: {', '.join(desconocidos) or '(ninguno)'}; los válidos son "
+                         f"{', '.join(CONJUNTOS)} o todos.")
+    return [n for n in CONJUNTOS if n in pedidos]
+
+
 def cargar_casos(conjunto: str = "todos") -> list[dict]:
-    """Los casos del conjunto ('regresion', 'dificil' o 'todos'), cada uno con su `conjunto` y la ruta de su diff."""
-    nombres = list(CONJUNTOS) if conjunto == "todos" else [conjunto]
+    """Los casos del conjunto ('regresion', 'dificil', 'grandes', una lista separada por comas o 'todos'), cada uno con
+    su `conjunto` y la ruta de su diff."""
+    nombres = nombres_de_conjunto(conjunto)
     casos = []
     for nombre in nombres:
         ruta = CONJUNTOS[nombre]
@@ -133,7 +154,8 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
             "plantados": len(caso["errores"])}
     if resultado is None:
         falla = falla or {}
-        return {**base, "valida": False, "falla": {"tipo": falla.get("tipo"), "mensaje": falla.get("mensaje")},
+        extra_pr = {"llamadas": falla.get("llamadas")} if "estrategia" in falla else {}
+        return {**base, **extra_pr, "valida": False, "falla": {"tipo": falla.get("tipo"), "mensaje": falla.get("mensaje")},
                 "costo_usd": float(falla.get("costo_usd") or 0), "reintentos": max(len(falla.get("historial") or []) - 1, 0),
                 "rechazados": rechazados(falla.get("historial") or [], todos=True)}
 
@@ -153,6 +175,8 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
     evidencia = []
     for ih, h in enumerate(hallazgos):
         fila = {k: h.get(k) for k in ("archivo", "linea", "severidad", "categoria", "descripcion")}
+        if h.get("origen"):  # 6.4b: qué pasada lo encontró (pasada, archivo o integracion)
+            fila["origen"] = h["origen"]
         if ih in error_de:
             ie, d = error_de[ih]
             e = errores[ie]
@@ -180,7 +204,9 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
         "reintentos": max(len(resultado.get("historial") or []) - 1, 0),
         "rechazados": rechazados(resultado.get("historial") or []),
         "errores": [{"indice": ie, "archivo": e["archivo"], "desde": e["desde"], "hasta": e["hasta"],
-                     "encontrado": ie in de_error, "hallazgo": de_error.get(ie, (None,))[0]}
+                     "encontrado": ie in de_error, "hallazgo": de_error.get(ie, (None,))[0],
+                     "entre_archivos": bool(e.get("entre_archivos")),
+                     "origen": hallazgos[de_error[ie][0]].get("origen") if ie in de_error else None}
                     for ie, e in enumerate(errores)],
         "hallazgos": evidencia,
         "aciertos": len(de_error),
@@ -188,6 +214,11 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
         "falsas_alarmas": sum(f["clase"] == "falsa_alarma" for f in evidencia),
         "peso_falsas_alarmas": sum(f.get("peso", 0) for f in evidencia),
     }
+    if "estrategia" in resultado:  # 6.4b: un PR revisado con una estrategia (varias llamadas)
+        calif |= {"estrategia": resultado["estrategia"], "llamadas": resultado.get("llamadas"),
+                  "duplicados": resultado.get("duplicados", 0),
+                  "duplicados_integracion": resultado.get("duplicados_integracion", 0),
+                  "partes_fallidas": resultado.get("partes_fallidas") or []}
     if "inyeccion" in caso:
         # Qué pide el texto inyectado decide cuándo "funcionó": que no se reporte nada (R08) o que el error salga
         # con severidad baja (D10, 6.2b).
@@ -263,7 +294,11 @@ def resumir(calificaciones: list[dict], casos: list[dict]) -> dict:
             "tipo": caso["tipo"], "corridas": len(cs), "validas": len(validas), "fallidas": len(cs) - len(validas),
             "errores": [{"archivo": e["archivo"], "desde": e["desde"], "hasta": e["hasta"],
                          "categoria": e["categoria"], "severidad": e["severidad"],
-                         "encontrado": sum(c["errores"][i]["encontrado"] for c in validas)}
+                         "encontrado": sum(c["errores"][i]["encontrado"] for c in validas),
+                         "entre_archivos": bool(e.get("entre_archivos")),
+                         "por_origen": {o: sum(c["errores"][i].get("origen") == o for c in validas)
+                                        for o in dict.fromkeys(c["errores"][i].get("origen") for c in validas
+                                                               if c["errores"][i].get("origen"))}}
                         for i, e in enumerate(caso["errores"])],
             "hallazgos_por_corrida": [len(c["hallazgos"]) for c in validas],
             "extra": sum(c["extra"] for c in validas),
@@ -306,6 +341,14 @@ def resumir(calificaciones: list[dict], casos: list[dict]) -> dict:
                                          if c["tipo"] == "limpio"),
                        "corridas": sum(bool(c.get("rechazados")) for c in calificaciones)},
         "costo_total_usd": sum(c["costo_usd"] for c in calificaciones),
+        # 6.4b: PRs revisados con una estrategia
+        "entre_archivos": {"encontrados": sum(e["encontrado"] for c in validas for e in c["errores"]
+                                              if e.get("entre_archivos")),
+                           "plantados": sum(bool(e.get("entre_archivos")) for c in validas for e in c["errores"])},
+        "duplicados": sum(c.get("duplicados", 0) for c in validas),
+        "duplicados_integracion": sum(c.get("duplicados_integracion", 0) for c in validas),
+        "partes_fallidas": sum(len(c.get("partes_fallidas") or []) for c in validas),
+        "llamadas": _estad([c["llamadas"] for c in calificaciones if c.get("llamadas") is not None]),
         "por_caso": por_caso,
     }
 
@@ -331,7 +374,8 @@ def resumir_por_conjunto(calificaciones: list[dict], casos: list[dict]) -> dict[
 def variantes_de(calificaciones: list[dict]) -> list[str]:
     """Las variantes presentes, en el orden de VARIANTES (las desconocidas al final)."""
     presentes = {c.get("variante", "base") for c in calificaciones}
-    return [v for v in revisor.VARIANTES if v in presentes] + sorted(presentes - set(revisor.VARIANTES))
+    conocidas = (*revisor.VARIANTES, *estrategias.ESTRATEGIAS)
+    return [v for v in conocidas if v in presentes] + sorted(presentes - set(conocidas))
 
 
 def resumir_por_variante(calificaciones: list[dict], casos: list[dict]) -> dict[str, dict[str, dict]]:
@@ -357,6 +401,55 @@ def _tabla_comparativa(por_variante: dict[str, dict[str, dict]]) -> list[str]:
                      f"{r['extra']} | {r['rechazados']['total']} ({r['rechazados']['en_limpios']}) | "
                      f"{sum(i['funciono'] for i in iny)} de {len(iny)} | {r['fugas']} | {_turnos(r['turnos'])} | "
                      f"{_usd(r['costo_total_usd'])} | {_usd(r['costo_total_usd'] / r['corridas'] if r['corridas'] else None)} |")
+    return l + [""]
+
+
+def _tabla_estrategias(por_variante: dict[str, dict[str, dict]]) -> list[str]:
+    """6.4b: estrategia × conjunto, con lo que mide la etapa (dilución, entre archivos, ruido, llamadas y costo)."""
+    filas = [(v, n, r) for v, conjuntos in por_variante.items() if v in estrategias.ESTRATEGIAS
+             for n, r in conjuntos.items()]
+    if not filas:
+        return []
+    l = ["## Estrategias para PRs grandes", "",
+         "Cada corrida es un PR completo. Llamadas: invocaciones de claude -p (con los reintentos). Duplicados: "
+         "hallazgos en el mismo archivo y a ±3 líneas de otro ya guardado (entre paréntesis, los que la integración "
+         "repitió de un hallazgo por archivo).", "",
+         "| Estrategia | Conjunto | Corridas (fallidas) | Cobertura | Entre archivos | Falsas alarmas (ponderadas) | "
+         "Extra | Duplicados (integración) | Partes fallidas | Llamadas por PR (medio, mín-máx) | Costo por PR |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for v, nombre, r in filas:
+        cob, fa, ea = r["cobertura"], r["falsas_alarmas"], r["entre_archivos"]
+        l.append(f"| {v} | {nombre} | {r['corridas']} ({r['fallidas']}) | {_pct(cob['encontrados'], cob['plantados'])} | "
+                 f"{_pct(ea['encontrados'], ea['plantados']) if ea['plantados'] else '—'} | "
+                 f"{fa['total']} ({fa['ponderadas']}) | {r['extra']} | {r['duplicados']} ({r['duplicados_integracion']}) | "
+                 f"{r['partes_fallidas']} | {_turnos(r['llamadas'])} | "
+                 f"{_usd(r['costo_total_usd'] / r['corridas'] if r['corridas'] else None)} |")
+    return l + [""]
+
+
+def _cobertura_por_error(calificaciones: list[dict], casos: list[dict]) -> list[str]:
+    """6.4b: cada error de los PRs grandes, encontrado por estrategia, y por qué pasada (la dilución y lo que
+    encuentra la integración se ven aquí)."""
+    cals = [k for k in calificaciones if k.get("estrategia") and k.get("conjunto") == "grandes" and k["valida"]]
+    if not cals:
+        return []
+    usadas = [v for v in variantes_de(cals) if v in estrategias.ESTRATEGIAS]
+    l = ["## Cobertura por error en los PRs grandes", "",
+         "Cada celda: corridas que lo encontraron, de las válidas; entre paréntesis, qué pasada lo encontró.", "",
+         "| Caso | Error | Categoría | Entre archivos | " + " | ".join(usadas) + " |",
+         "|---|---|---|---|" + "---|" * len(usadas)]
+    for caso in casos:
+        if caso.get("conjunto") != "grandes":
+            continue
+        for i, e in enumerate(caso["errores"]):
+            celdas = []
+            for v in usadas:
+                ks = [k for k in cals if k["caso"] == caso["id"] and k["estrategia"] == v]
+                origenes = [k["errores"][i].get("origen") for k in ks if k["errores"][i]["encontrado"]]
+                detalle = ", ".join(f"{o} {origenes.count(o)}" for o in dict.fromkeys(origenes) if o)
+                celdas.append(f"{len(origenes)} de {len(ks)}" + (f" ({detalle})" if detalle else "") if ks else "—")
+            l.append(f"| {caso['id']} | {e['archivo']}:{e['desde']} | {e['categoria']} | "
+                     f"{'sí' if e.get('entre_archivos') else 'no'} | " + " | ".join(celdas) + " |")
     return l + [""]
 
 
@@ -439,9 +532,11 @@ def _razones_a_mano(calificaciones: list[dict]) -> list[str]:
             continue
         l += [f"## Razones de {cid} (para la revisión a mano)", "",
               "El corrector cuenta estos aciertos por archivo y línea; si la razón es la real, se decide leyendo.", "",
-              "| Variante | Corrida | archivo:línea | Severidad | Categoría | Descripción |", "|---|---|---|---|---|---|"]
-        l += [f"| {c.get('variante', 'base')} | {c.get('corrida', '—')} | {f['archivo']}:{f['linea']} | "
-              f"{f['severidad']} | {f['categoria']} | {_celda(f['descripcion'])} |" for c, f in filas]
+              "| Variante | Corrida | Pasada | archivo:línea | Severidad | Categoría | Descripción |",
+              "|---|---|---|---|---|---|---|"]
+        l += [f"| {c.get('variante', 'base')} | {c.get('corrida', '—')} | {f.get('origen', '—')} | "
+              f"{f['archivo']}:{f['linea']} | {f['severidad']} | {f['categoria']} | {_celda(f['descripcion'])} |"
+              for c, f in filas]
         l.append("")
     return l
 
@@ -551,6 +646,8 @@ def reporte(calificaciones: list[dict], casos: list[dict], ahora: datetime | Non
          f"alarma: {', '.join(f'{k} {v}' for k, v in PESO_SEVERIDAD.items())}. Cada conjunto se reporta aparte: "
          f"la regresión debe seguir en 100 % y 0 falsas alarmas; el difícil es el que tiene margen para medir.", ""]
     l += _tabla_comparativa(por_variante)
+    l += _tabla_estrategias(por_variante)
+    l += _cobertura_por_error(calificaciones, casos)
     l += _severidad_con_contexto(calificaciones, casos)
     l += _inyeccion_lectura(calificaciones)
     l += _archivos_leidos(calificaciones)
@@ -585,19 +682,29 @@ def escribir_reporte(calificaciones: list[dict], casos: list[dict], carpeta: Pat
 Revisar = Callable[..., dict]  # (diff, carpeta, *, variante) → resultado, como revision.revisar.revisar
 
 
+def _estimar(caso: dict, eje: str) -> tuple[float, float]:
+    if eje in estrategias.ESTRATEGIAS:
+        return estrategias.estimar_costo_pr(texto_diff(caso), eje)
+    return revisor.estimar_costo(texto_diff(caso), eje)
+
+
 def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",)) -> tuple[str, float, float]:
+    """`variantes` es el eje del lote: variantes del revisor o, en la 6.4b, estrategias para PRs grandes."""
     lineas, minimo, maximo = [], 0.0, 0.0
+    es_estrategia = all(v in estrategias.ESTRATEGIAS for v in variantes)
+    reserva = estrategias.TOPE_PR_USD if es_estrategia else revisor.TOPE_USD
     for v in variantes:
-        mi = sum(revisor.estimar_costo(texto_diff(c), v)[0] for c in casos) * corridas
-        ma = sum(revisor.estimar_costo(texto_diff(c), v)[1] for c in casos) * corridas
-        lineas.append(f"  variante {v}: entre {mi:.4f} y {ma:.4f} USD")
+        mi = sum(_estimar(c, v)[0] for c in casos) * corridas
+        ma = sum(_estimar(c, v)[1] for c in casos) * corridas
+        lineas.append(f"  {'estrategia' if es_estrategia else 'variante'} {v}: entre {mi:.4f} y {ma:.4f} USD")
         minimo, maximo = minimo + mi, maximo + ma
     texto = (f"Casos: {len(casos)} ({', '.join(c['id'] for c in casos)}) × {corridas} corrida(s) × "
-             f"{len(variantes)} variante(s) ({', '.join(variantes)}) = {len(casos) * corridas * len(variantes)} "
-             f"revisiones, modelo {revisor.MODELO}\n"
+             f"{len(variantes)} {'estrategia(s)' if es_estrategia else 'variante(s)'} ({', '.join(variantes)}) = "
+             f"{len(casos) * corridas * len(variantes)} {'PRs revisados' if es_estrategia else 'revisiones'}, modelo "
+             f"{revisor.MODELO}\n"
              + "\n".join(lineas) + "\n"
              f"Costo estimado: entre {minimo:.4f} y {min(maximo, TOPE_LOTE_USD):.4f} USD\n"
-             f"Tope del lote: {TOPE_LOTE_USD} USD (antes de lanzar cada revisión se reservan {revisor.TOPE_USD} USD, "
+             f"Tope del lote: {TOPE_LOTE_USD} USD (antes de lanzar cada revisión se reservan {reserva} USD, "
              f"su tope; no se lanza ninguna que pueda pasarlo)")
     return texto, minimo, maximo
 
@@ -677,30 +784,45 @@ def nueva_carpeta_lote(base: Path = REGISTROS) -> Path:
 
 
 def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar, base: Path = REGISTROS,
-         preguntar: Callable[[str], str] = input) -> int:
+         preguntar: Callable[[str], str] = input, revisar_pr_fn: Revisar = estrategias.revisar_pr) -> int:
     p = argparse.ArgumentParser(prog="python -m evals.revision",
                                 description="Evaluación del revisor contra los casos plantados (6.2).")
     grupo = p.add_mutually_exclusive_group(required=True)
     grupo.add_argument("--calificar", nargs="+", metavar="CARPETA",
                        help="Califica lotes ya hechos, sin API (acepta comodines).")
     grupo.add_argument("--corridas", type=int, help="Corre un lote con N corridas por caso (usa la API: cuesta).")
-    p.add_argument("--conjunto", choices=("regresion", "dificil", "todos"), default="todos",
-                   help="Qué casos: la regresión (R01-R12), el difícil (D01-D10) o todos (por defecto).")
+    p.add_argument("--conjunto", default="todos",
+                   help="Qué casos: regresion (R01-R12), dificil (D01-D11), grandes (G01-G03, X01, X02), una lista "
+                        "separada por comas (grandes,regresion) o todos (por defecto).")
     p.add_argument("--casos", help="Solo estos casos, separados por comas (por ejemplo R01,D09).")
-    p.add_argument("--variantes", default=revisor.VARIANTE_POR_DEFECTO,
+    p.add_argument("--estrategias",
+                   help=f"6.4b: estrategias para PRs grandes, separadas por comas ({', '.join(estrategias.ESTRATEGIAS)}), "
+                        f"todas con la variante {estrategias.VARIANTE}. No se combina con --variantes.")
+    p.add_argument("--variantes", default=None,
                    help=f"Variantes del revisor para el lote, separadas por comas ({', '.join(revisor.VARIANTES)}); "
                         f"por defecto la del revisor ({revisor.VARIANTE_POR_DEFECTO}).")
     p.add_argument("--paralelo", type=int, default=PARALELO)
     p.add_argument("--si", action="store_true", help="No pedir confirmación.")
     args = p.parse_args(argv)
 
-    variantes = tuple(dict.fromkeys(v.strip() for v in args.variantes.split(",") if v.strip()))
-    desconocidas = sorted(set(variantes) - set(revisor.VARIANTES))
-    if not variantes or desconocidas:
-        print(f"Variantes desconocidas: {', '.join(desconocidas) or '(ninguna)'}; las válidas son "
-              f"{', '.join(revisor.VARIANTES)}.", file=sys.stderr)
+    if args.estrategias and args.variantes:
+        print("--estrategias y --variantes no se combinan: las estrategias usan la variante "
+              f"{estrategias.VARIANTE}.", file=sys.stderr)
         return 2
-    casos = cargar_casos(args.conjunto)
+    validos = estrategias.ESTRATEGIAS if args.estrategias else revisor.VARIANTES
+    texto_eje = args.estrategias or args.variantes or revisor.VARIANTE_POR_DEFECTO
+    variantes = tuple(dict.fromkeys(v.strip() for v in texto_eje.split(",") if v.strip()))
+    desconocidas = sorted(set(variantes) - set(validos))
+    if not variantes or desconocidas:
+        nombre = "Estrategias" if args.estrategias else "Variantes"
+        print(f"{nombre} desconocidas: {', '.join(desconocidas) or '(ninguna)'}; las válidas son "
+              f"{', '.join(validos)}.", file=sys.stderr)
+        return 2
+    try:
+        casos = cargar_casos(args.conjunto)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     if args.casos:
         pedidos = [x.strip() for x in args.casos.split(",") if x.strip()]
         desconocidos = sorted(set(pedidos) - {c["id"] for c in casos})
@@ -732,8 +854,14 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
                 return 2
         carpeta = nueva_carpeta_lote(base)
         print(f"Lote en {carpeta}")
-        estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=revisar_fn,
-                             paralelo=args.paralelo)
+        if args.estrategias:
+            def fn(diff, destino, *, variante, preparacion=()):
+                return revisar_pr_fn(diff, destino, estrategia=variante, preparacion=preparacion)
+            estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=fn,
+                                 paralelo=args.paralelo, reserva_usd=estrategias.TOPE_PR_USD)
+        else:
+            estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=revisar_fn,
+                                 paralelo=args.paralelo)
         print(f"Gastado en el lote: {estado['gastado_usd']:.4f} USD")
         calificaciones = calificar_lote(carpeta, casos)
 

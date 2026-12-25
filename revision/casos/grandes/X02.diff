@@ -1,0 +1,43 @@
+diff --git a/agente/sesiones.py b/agente/sesiones.py
+--- a/agente/sesiones.py
++++ b/agente/sesiones.py
+@@ -45,11 +45,9 @@
+         """De la más antigua a la más reciente."""
+         return sorted(self._leer().values(), key=lambda s: s.fecha)
+ 
+-    def buscar(self, nombre: str) -> SesionGuardada:
+-        sesion = self._leer().get(nombre.strip().lower())
+-        if sesion is None:
+-            raise ErrorSesiones(f"No hay una conversación guardada con el nombre '{nombre}'. Usa /sesiones para verlas.")
+-        return sesion
++    def buscar(self, nombre: str) -> SesionGuardada | None:
++        """La conversación guardada con ese nombre (sin distinguir mayúsculas), o None si no hay ninguna."""
++        return self._leer().get(nombre.strip().lower())
+ 
+     def guardar(self, nombre: str, session_id: str, origen: str | None = None) -> SesionGuardada:
+         """Guarda una conversación. Repetir el nombre con el mismo session_id solo actualiza la fecha."""
+diff --git a/agente/consola.py b/agente/consola.py
+--- a/agente/consola.py
++++ b/agente/consola.py
+@@ -122,7 +122,7 @@
+     """La conversación para /reanudar o /bifurcar. Lanza ErrorSesiones si no se puede abrir."""
+     if not nombre:
+         raise ErrorSesiones(f"Falta el nombre: {comando} <nombre>. Usa /sesiones para verlos.")
+-    guardada = registro.buscar(nombre)
++    guardada = registro.buscar(nombre.strip())
+     if not historial_existe(guardada.session_id):
+         raise ErrorSesiones(f"El historial de '{guardada.nombre}' ya no está en este equipo: no se puede recuperar.")
+     if comando == "/bifurcar":
+diff --git a/tests/test_agente_sesiones.py b/tests/test_agente_sesiones.py
+--- a/tests/test_agente_sesiones.py
++++ b/tests/test_agente_sesiones.py
+@@ -92,8 +92,7 @@
+ 
+ 
+ def test_nombre_inexistente(registro):
+-    with pytest.raises(ErrorSesiones, match="No hay una conversación guardada con el nombre 'nada'"):
+-        registro.buscar("nada")
++    assert registro.buscar("nada") is None
+ 
+ 
+ @pytest.mark.parametrize("nombre", ["", "-a", "con espacio", "ana@example.com", "../fuera", "a" * (MAX_NOMBRE + 1)])

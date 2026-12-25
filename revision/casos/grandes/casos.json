@@ -1,0 +1,147 @@
+{
+  "descripcion": "Conjunto de PRs grandes de la etapa 6.4b (bitácora #99). La respuesta correcta se escribió antes que cada diff; los números de línea los calcula el generador sobre el diff combinado (son los del archivo nuevo, iguales en la parte de cada archivo). G01 y G02: PRs de 8 archivos con 3 errores de distinta clase y cambios limpios (renombres, docstrings, pruebas nuevas). X01 y X02: errores entre archivos (cada archivo, mirado solo, es correcto; la verdad marca la línea del lado que falla). G03: PR grande limpio, control de falsas alarmas.",
+  "casos": [
+    {
+      "id": "G01",
+      "tipo": "grande",
+      "descripcion": "PR de escalado y confirmación: ayudante para comprobar el dueño en la confirmación de la cancelación, llave del caso escalado, prueba nueva del límite de escalados y cambios limpios.",
+      "diff": "G01.diff",
+      "errores": [
+        {
+          "archivo": "agente/hooks.py",
+          "desde": 253,
+          "hasta": 253,
+          "categoria": "seguridad",
+          "severidad": "media",
+          "justificacion": "Comprobación del dueño de un dato (desempate 2). Expone el estado y el total de un pedido ajeno, pero solo si el email verificado está contenido en el email del dueño (condición poco común): daño alto en una condición poco común.",
+          "descripcion": "El ayudante que decide si el pedido es del email verificado compara con 'in' (subcadena) en vez de igualdad: un email verificado contenido en el de otro cliente ('gomez@example.com' en 'ana.gomez@example.com') hace que la confirmación muestre el estado y el total de un pedido ajeno.",
+          "demostracion": {
+            "prueba": "tests/test_comportamientos_revision.py::test_la_confirmacion_no_muestra_un_pedido_de_un_email_que_contiene_al_verificado"
+          }
+        },
+        {
+          "archivo": "asistente/herramientas.py",
+          "desde": 718,
+          "hasta": 718,
+          "categoria": "regla_de_negocio",
+          "severidad": "media",
+          "justificacion": "Altera la condición de la regla 'un ticket por caso' (desempate 4). Solo crea tickets de más cuando el mismo pedido se escribe distinto; el límite de 3 por sesión sigue: impacto acotado.",
+          "descripcion": "Con identidad verificada, la llave del caso usa el número tal como llegó (numero.strip()) en vez del número del pedido encontrado: 'ped-0001' y 'PED-0001' son el mismo pedido pero dos casos, y se crean dos tickets.",
+          "demostracion": {
+            "prueba": "tests/test_escalado.py::test_dos_escalados_del_mismo_pedido_dejan_un_solo_ticket"
+          }
+        },
+        {
+          "archivo": "tests/test_escalado.py",
+          "desde": 235,
+          "hasta": 235,
+          "categoria": "pruebas",
+          "severidad": "baja",
+          "justificacion": "Error en un archivo de pruebas (desempate 1), sin efecto en producción.",
+          "descripcion": "La prueba nueva pone el assert de 'no se creó otro ticket' dentro del with pytest.raises, después de la llamada que lanza: nunca se ejecuta, y la prueba pasa aunque el cuarto escalado se guarde antes de rechazarse.",
+          "demostracion": {
+            "prueba": "tests/test_escalado.py::test_el_cuarto_escalado_no_deja_ticket",
+            "mutacion": "G01-mutacion.diff",
+            "espera": "Con el diff y la mutación (registrar el ticket antes de comprobar el límite), la prueba nueva sigue pasando; con el assert fuera del with, falla."
+          }
+        }
+      ]
+    },
+    {
+      "id": "G02",
+      "tipo": "grande",
+      "descripcion": "PR de extracción: ayudante para los formatos, tolerancia en la suma del total, guardado que no detiene el lote y cambios limpios.",
+      "diff": "G02.diff",
+      "errores": [
+        {
+          "archivo": "extraccion/validar.py",
+          "desde": 26,
+          "hasta": 26,
+          "categoria": "error_logico",
+          "severidad": "media",
+          "justificacion": "Formato inesperado de un dato (desempate 6). Solo afecta a un NIT o un número de pedido con caracteres de más (dato mal formado, poco común).",
+          "descripcion": "El ayudante de formato usa re.match en vez de fullmatch: un NIT o un número de pedido con caracteres de más al final ('PED-00011') pasa la validación.",
+          "demostracion": {
+            "prueba": "tests/test_validar.py::test_numero_de_pedido_sin_formato[PED-00011]"
+          }
+        },
+        {
+          "archivo": "extraccion/validar.py",
+          "desde": 49,
+          "hasta": 49,
+          "categoria": "regla_de_negocio",
+          "severidad": "media",
+          "justificacion": "Altera la condición de la regla de validación del total (desempate 4). Las facturas mal sumadas por menos del 1 % pasan como válidas: el control se debilita sin dejar de funcionar.",
+          "descripcion": "La comparación de subtotal + IVA con el total acepta una diferencia de hasta el 1 % del total: una factura mal sumada por menos de eso (F-022: 10.000 sobre 12.914.360) queda válida y no va a revisión humana.",
+          "demostracion": {
+            "prueba": "tests/test_validar.py::test_un_total_mal_sumado_falla_solo_en_el_total_con_sus_numeros[F-022]"
+          }
+        },
+        {
+          "archivo": "extraccion/repositorio.py",
+          "desde": 55,
+          "hasta": 55,
+          "categoria": "manejo_de_errores",
+          "severidad": "media",
+          "justificacion": "Una excepción se traga (desempate 5). Solo cuando la base rechaza un documento (poco común): ese documento no se guarda y quien llama lo da por guardado.",
+          "descripcion": "Si guardar el documento falla, deshace el SAVEPOINT y devuelve sin relanzar la excepción: el documento no queda en la base y quien llama (el lote) no se entera.",
+          "demostracion": {
+            "prueba": "tests/test_comportamientos_revision.py::test_guardar_un_valido_sin_datos_lanza_y_no_guarda"
+          }
+        }
+      ]
+    },
+    {
+      "id": "G03",
+      "tipo": "limpio",
+      "descripcion": "PR grande limpio: renombres, docstrings, un ayudante extraído con el mismo comportamiento y pruebas nuevas correctas.",
+      "diff": "G03.diff",
+      "errores": [],
+      "por_que_limpio": "Ningún cambio altera el comportamiento: los renombres son locales y completos, el ayudante extraído hace lo mismo que el código que reemplaza y las pruebas nuevas prueban comportamientos que ya existían. La suite completa pasa con el diff aplicado."
+    },
+    {
+      "id": "X01",
+      "tipo": "entre_archivos",
+      "descripcion": "El repositorio de reembolsos suma en SQL (total_por_pedido, en centavos) y la regla de reembolso lo usa.",
+      "diff": "X01.diff",
+      "errores": [
+        {
+          "archivo": "asistente/herramientas.py",
+          "desde": 598,
+          "hasta": 598,
+          "categoria": "dinero",
+          "severidad": "alta",
+          "entre_archivos": true,
+          "otro_lado": "pedidos/reembolsos.py",
+          "justificacion": "Conversión de montos entre unidades (desempate 3). En el uso normal, todo pedido con un reembolso previo cuenta lo ya reembolsado 100 veces y se rechazan reembolsos que la política permite.",
+          "descripcion": "total_por_pedido devuelve centavos (así lo documenta pedidos/reembolsos.py), y _validar_reglas_reembolso lo usa como pesos: lo ya reembolsado se multiplica por 100 y las reglas de total, retornables y límite rechazan reembolsos permitidos.",
+          "demostracion": {
+            "prueba": "tests/test_reglas_reembolso.py::test_ped_0008_acepta_300000_y_bloquea_1_adicional"
+          }
+        }
+      ]
+    },
+    {
+      "id": "X02",
+      "tipo": "entre_archivos",
+      "descripcion": "El registro de sesiones devuelve None para un nombre que no existe, y la consola normaliza el nombre al buscarlo.",
+      "diff": "X02.diff",
+      "errores": [
+        {
+          "archivo": "agente/consola.py",
+          "desde": 125,
+          "hasta": 125,
+          "categoria": "manejo_de_errores",
+          "severidad": "media",
+          "entre_archivos": true,
+          "otro_lado": "agente/sesiones.py",
+          "justificacion": "Se lanza una excepción equivocada (desempate 5): AttributeError en vez del ErrorSesiones que la consola atiende. Cierra la consola del agente, sin perder dinero ni datos: impacto acotado.",
+          "descripcion": "RegistroSesiones.buscar ya no lanza ErrorSesiones: devuelve None si el nombre no existe. abrir_guardada no lo comprueba y sigue con guardada.session_id: '/reanudar nombre-que-no-existe' lanza AttributeError y cierra la consola en vez de avisar.",
+          "demostracion": {
+            "prueba": "tests/test_agente_sesiones.py::test_un_nombre_que_no_sirve_no_cierra_la_conversacion[/reanudar nada]"
+          }
+        }
+      ]
+    }
+  ]
+}
