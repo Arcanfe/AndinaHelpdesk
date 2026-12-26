@@ -4,6 +4,21 @@ Etapa 6.6 (bitácora #101). El workflow `.github/workflows/revision.yml` revisa 
 (`claude -p` con Haiku, sin herramientas, el diff por stdin) y deja **un único comentario** con los hallazgos. Al
 volver a revisar el mismo PR (un commit nuevo), reporta solo lo nuevo y dice qué sigue abierto y qué se resolvió.
 
+## 0. Antes del Action: el revisor en local y su evaluación
+
+El Action corre el mismo revisor que se puede correr en local. Los dos usan `ANTHROPIC_API_KEY` de `.env` y la CLI
+`claude` en el `PATH`.
+
+- **Una revisión local:** `python -m revision.revisar ARCHIVO.diff` (o `git diff | python -m revision.revisar - --si`).
+  - Muestra el costo estimado y pide confirmación.
+  - **Costo:** unos 0,001 USD por diff (0,0008 a 0,003 USD), con un tope de 0,10 USD.
+  - Guarda la salida en `registros/revision/<fecha-hora>/`.
+- **La evaluación con casos plantados:** `python -m evals.revision --corridas 5 --conjunto regresion,dificil`.
+  - Son 115 revisiones, unos 0,1 USD, con un tope de 1 USD por lote.
+  - Con `--conjunto regresion` solo son 60 revisiones, unos 0,04 USD.
+  - `python -m evals.revision --calificar "registros/revision/lote-*"` recalifica sin API.
+- **En el Action:** unos 0,0015 a 0,003 USD por revisión de un PR, medido en el PR real de la bitácora #101.
+
 ## 1. Crear una clave exclusiva para CI, con límite de gasto
 
 No uses tu clave personal: si el workflow la filtrara o la usara de más, afectaría todo lo demás. Una clave solo para

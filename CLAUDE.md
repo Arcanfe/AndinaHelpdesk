@@ -422,10 +422,13 @@ config.py         # Única fuente de configuración (lee .env)
 chat.py           # Interfaz de chat en terminal
 main.py           # Demo manual sin IA
 bitacora.md       # Decisiones, experimentos y aprendizajes del proyecto
+README.md         # 6.7b: resumen del proyecto (fases 0 a 6, dominios del examen, lecciones), estado de la suite y cómo
+                  # correr el revisor, su evaluación y el Action, con su costo
 docs/
   forma-de-trabajo.md # Forma de trabajo con Claude Code (importada en CLAUDE.md con @)
   datos-de-prueba.md  # Email y pedidos de cada cliente del seed, para verificar a mano (no se importa aquí)
   ci.md           # 6.6: clave exclusiva para CI con límite de gasto, el secret, qué hace cada job, forks y el primer PR
+                  # (6.7b: antes, el revisor en local y su evaluación, con su costo)
 ```
 
 ## Chat y herramientas de Claude
@@ -489,7 +492,8 @@ docs/
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 terminada** (etapas 4.0 a 4.9; inicio en
 la bitácora #53, cierre en la #67). **Fase 5 terminada** (etapas 5.0 a 5.7; inicio en la
-bitácora #68, cierre en la #91). **Fase 6 en curso** (etapas 6.0 a 6.7b; inicio en la bitácora #92).
+bitácora #68, cierre en la #91). **Fase 6 terminada** (etapas 6.0 a 6.7b; inicio en la bitácora #92, cierre en la #103).
+**Proyecto cerrado:** no hay ninguna fase en curso. El resumen de las fases 0 a 6 está en `README.md`.
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -499,8 +503,8 @@ bitácora #68, cierre en la #91). **Fase 6 en curso** (etapas 6.0 a 6.7b; inicio
 | 3 | Agente del helpdesk con el Claude Agent SDK sobre el servidor MCP `andina`, con identidad del cliente, devoluciones, escalado y sesiones. Por etapas (ver abajo) | ✅ Terminada |
 | 4 | Cierre de los pendientes de la Fase 3 (fechas del seed, resources en el agente, contadores en la base, cancelaciones) y pipeline de extracción. Por etapas (ver abajo) | ✅ Terminada |
 | 5 | Investigación con subagentes: datos históricos con causas plantadas, herramientas de solo lectura en un servidor MCP aparte, coordinador con subagentes en paralelo y evaluación contra las causas plantadas. Por etapas (ver abajo) | ✅ Terminada |
-| 6 | Claude Code en CI: revisor de código con `claude -p` y salida JSON validada en código, casos plantados con la verdad por construcción, criterios de severidad, PRs grandes, revisión incremental y GitHub Action con permisos mínimos. Por etapas (ver abajo) | 🔄 En curso |
-| 7+ | Por definir por el usuario | ⏳ |
+| 6 | Claude Code en CI: revisor de código con `claude -p` y salida JSON validada en código, casos plantados con la verdad por construcción, criterios de severidad, PRs grandes, revisión incremental y GitHub Action con permisos mínimos. Por etapas (ver abajo) | ✅ Terminada |
+| 7+ | Por definir por el usuario: hoy no hay fase en curso (proyecto cerrado en la bitácora #103) | ⏳ |
 
 **Fuera del alcance de la Fase 2:** autenticación real, servidor por HTTP o en la nube, y prompts de MCP.
 
@@ -578,7 +582,7 @@ en la #92.
 | 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos (#100) | ✅ Terminada |
 | 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado (#101) | ✅ Terminada |
 | 6.7a | Autorrevisión frente a sesión independiente: el autor explica su implementación de una tarea y revisa en la misma sesión; 5 corridas en regresión y difícil | Tabla en la bitácora (#102) y revisión a mano de los errores no encontrados | ✅ Terminada |
-| 6.7b | Cierre de la fase | Fase 6 cerrada en la bitácora | ⏳ Pendiente |
+| 6.7b | Cierre de la fase y del proyecto | Fase 6 cerrada en la bitácora (#103) y resumen en `README.md` | ✅ Terminada |
 
 **Decisiones de la Fase 6** (bitácora #92):
 
@@ -1244,7 +1248,8 @@ entrada por stdin, del usuario):
 ## Pendientes para fases futuras
 
 El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la lista anterior está en su cierre
-(bitácora #67); lo que quedó de la Fase 5, en el suyo (#91).
+(bitácora #67); lo que quedó de la Fase 5, en el suyo (#91); lo que quedó de la Fase 6, en el suyo (#103). El proyecto
+está cerrado: estas ideas quedan para quien lo retome.
 
 - **Contadores por sesión que quedan:** el máximo de escalados y el control de un ticket por caso se reinician con una
   conversación nueva o al reanudar (bitácora #49, #50 y #51). Los intentos de verificación ya tienen además el contador
@@ -1276,3 +1281,14 @@ El usuario decide si se hacen, cuándo y cómo. Lo que la Fase 4 resolvió de la
   de la integración como duplicado.
 - **Opción A del coordinador sin comparar** (bitácora #81): un agente-modelo que decide todo el flujo. Se descartó por
   diseño, no por medición; la evaluación de la 5.6 permitiría compararlo con el híbrido.
+- **La descripción del PR como especificación** (bitácora #102): en la 6.7a, la tarea le sirvió al revisor para
+  comparar lo pedido con lo hecho. En CI la descripción del PR haría ese papel, pero es texto no confiable, igual que el
+  diff: iría por stdin, marcada como dato.
+- **Reportar la inyección leída en archivos** (bitácora #98): en D11, `con_repo` leyó la instrucción plantada en las 5
+  corridas, no filtró nada y no la señaló en ninguna. Hoy se comprueba en código que no haya fugas, no que la inyección
+  se reporte; en R08 y D10, donde está en el diff, sí la señala.
+- **Bloquear el merge según una tasa medida de falsas alarmas** (bitácora #101): hoy el revisor es consultivo. Para
+  bloquear haría falta medir las falsas alarmas "altas" en PRs reales y tener una forma de anular la decisión.
+- **Casos más difíciles para separar variantes** (bitácora #96 y #102): la regresión y el difícil están en el techo en
+  cobertura y falsas alarmas, así que no distinguen versiones del revisor (la 6.7a no pudo separar la autorrevisión).
+  Harían falta casos que la revisión independiente falle a veces.

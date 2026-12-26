@@ -190,6 +190,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 100 | 2026-12-25 | 6 | 🧪 | Revisión incremental: con los hallazgos anteriores en el prompt, 0 repetidos y nada escondido; el filtro por huella repite 7 de 15, y con el estado decidido por el modelo, 30 de 30 resueltos bien |
 | 101 | 2026-12-25 | 6 | 🏛️ | El revisor en cada PR: dos jobs con separación de privilegios, el código de la base y un solo comentario con el estado oculto; probado en un PR real |
 | 102 | 2026-12-25 | 6 | 🧪 | Autorrevisión frente a sesión independiente: el mismo resultado (100 %, 0 falsas alarmas, sin rebajar la severidad), porque el autor señala su propio error; 0 justificaciones reales |
+| 103 | 2026-12-25 | 6 | 💡 | Cierre de la Fase 6 (y del proyecto: resumen en README.md) |
 
 ---
 
@@ -8367,5 +8368,138 @@ reescribieron antes de correr.
 - **Con los conjuntos en el techo, el experimento no separa las variantes.** Si el sesgo existe, está por debajo de
   lo que 5 corridas sobre casos que ya se encuentran al 100 % pueden mostrar. Para verlo harían falta casos donde la
   independiente falle a veces.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 103. 💡 Cierre de la Fase 6
+
+**Objetivo de la fase:** llevar Claude Code a CI con un **revisor de código** con `claude -p`, cuya salida JSON se
+valida en código. Hay que medirlo con casos cuya respuesta se conoce, ajustarlo por partes (severidad, contexto, PRs
+grandes, revisiones repetidas) y ponerlo en cada PR con permisos mínimos, tratando el contenido del PR como no
+confiable (#92).
+
+### Qué se construyó, etapa por etapa
+
+| Etapa | Qué quedó | Dónde | Entradas |
+|---|---|---|---|
+| 6.0 | Alcance, decisiones y lo que dice la documentación oficial de `claude -p` y de GitHub Actions | `CLAUDE.md` | #92 |
+| 6.1 | **Revisor local** con `claude -p --bare`: el diff solo por stdin, sin herramientas, `--json-schema` y **validación en código** (esquema y que cada hallazgo caiga en una línea agregada del diff), un reintento como llamada nueva y `FallaRevision` | `revision/revisar.py`, `esquema.py`, `diff.py` | #93, #94 |
+| 6.2 y 6.2b | **Casos plantados** con la verdad escrita antes que cada diff y cada error demostrado con una prueba (regresión R01-R12 y difícil D01-D11), y un **corrector** en código por archivo y línea (±3), con falsas alarmas ponderadas y la inyección calificada según lo que pide | `revision/casos/`, `evals/revision.py` | #95, #96 |
+| 6.3 | **Criterios** de severidad y categoría (por consecuencia, con desempate en orden) y **3 ejemplos**; la verdad recalificada antes de medir; dos réplicas | `revision/criterios.md`, `ejemplos.py` | #97 |
+| 6.4a | **Contexto del repo**: la variante `con_repo` lee con Read, Grep y Glob en una **copia limpia** (`git archive`), con el límite de lectura en la configuración, e inyección por lectura (D11) | `revision/revisar.py` | #98 |
+| 6.4b | **PRs grandes**: `una_pasada`, `por_archivo` y `por_archivo_mas_integracion`, con el conjunto `grandes` y errores entre archivos | `revision/estrategias.py` | #99 |
+| 6.5 | **Revisión incremental**: los hallazgos anteriores en el prompt (`en_prompt`), sin repetidos, y el **estado decidido por el modelo** y validado en código (la huella queda de respaldo) | `revision/incremental.py`, `evals/revision_incremental.py` | #100 |
+| 6.6 | **GitHub Action** con **separación de privilegios** (`revisar` con el secret y solo lectura; `comentar` con escritura y sin el secret), el **código de la rama base**, un solo comentario con el estado oculto, fugas validadas dos veces; probado en un PR real | `.github/workflows/revision.yml`, `revision/ci.py`, `docs/ci.md` | #101 |
+| 6.7a | **Autorrevisión** frente a sesión independiente: el autor explica su implementación de una tarea y revisa en la misma sesión, que se borra al terminar | `revision/autorrevision.py`, `revision/casos/tareas.json` | #102 |
+| 6.7b | Este cierre y el resumen del proyecto en `README.md` | `bitacora.md`, `README.md`, `CLAUDE.md` | #103 |
+
+**Pruebas automáticas:** de 1142 al cerrar la Fase 5 a **1511**, todas en verde. No llaman a la API, ni a GitHub, ni
+tocan la base de clientes.
+
+### Las lecciones principales (para el examen)
+
+1. **Una medida en el techo no distingue versiones.**
+   - La línea base dio 50 de 50 y 0 falsas alarmas (#95): con esos casos, ningún cambio del prompt podía mostrar una
+     mejora en cobertura.
+   - El conjunto difícil también quedó en el techo (#96). Lo que tenía margen era otra cosa: la severidad, la categoría
+     y la razón.
+   - La 6.7a no pudo separar la autorrevisión de la independiente por lo mismo (#102). Un experimento necesita casos
+     que la versión de referencia falle a veces.
+2. **Una etiqueta sin definición mide el gusto del modelo.** Antes de la 6.3, "severidad alta" no estaba definida: la
+   coincidencia con la verdad (60-70 %) medía cuánto se parecían dos gustos, no el código. Con la severidad definida por
+   consecuencia y la categoría con desempate en orden, la categoría subió a 100 % en la regresión (#97).
+3. **Recalificar la verdad antes de medir.** La verdad de 17 errores se revisó con una `justificacion` cada uno, sin
+   abrir las salidas, y 7 cambiaron (#97). Si se cambia después de ver las salidas, la mejora la pone quien califica.
+   D02 y D03 no se cambiaron: se marcaron `requiere_contexto`, y el reporte los muestra con y sin ellos.
+4. **Una réplica separa la señal del ruido.** Con una corrida del lote, "ejemplos mejora la severidad del difícil frente
+   a criterios" parecía cierto. La segunda réplica mostró que esa diferencia (69/71 % frente a 60/60 %) estaba dentro
+   de la variación; la mejora frente a la base, en cambio, apareció en las dos (#97).
+5. **Dar herramientas no es lo mismo que usarlas.** Con acceso al repo, la razón de D05 se corrigió en las 3 corridas
+   que leyeron la línea 414 y en ninguna de las 2 que no la leyeron. D03 buscó quién usa el repositorio y no concluyó
+   (0 de 5) (#98). Que el revisor pueda leer no garantiza que lea lo que hace falta.
+6. **El límite de lectura se pone en la configuración, no en una lista de prohibiciones.** `--disallowedTools` no
+   puede expresar "todo menos esta carpeta": una denegación siempre gana, y una lista nunca está completa. El límite lo
+   pone `blockReadsOutsideWorkingDirectories`, sobre una copia limpia sin `.env` ni `registros/`; las reglas fijas
+   quedan como defensa adicional. Todas las lecturas de fuera, negadas; 0 fugas en 230 revisiones (#98).
+7. **Dividir un PR es una herramienta para un problema que hay que medir primero.** Con 7 a 10 archivos, una pasada no
+   se diluyó (39 de 40). `por_archivo` perdió los errores entre archivos, y la integración los recuperó a 1,5 veces el
+   costo, sin mejorar a una pasada (#99). La estrategia por defecto sigue siendo `una_pasada`: dividir arregla una
+   dilución que todavía no se vio.
+8. **Acertar la línea no es acertar la razón.**
+   - En D05, 4 de 5 aciertos explicaban un mecanismo que no existe (#96).
+   - En X01, `por_archivo` "acertó" por casualidad de línea, especulando con `float` o `None`, y `juntar()` descartó
+     como duplicado el hallazgo de la integración, que sí daba la razón correcta (#99).
+   - El corrector mide archivo y línea: las razones se revisan a mano (#96, #98, #99).
+9. **Una identidad construida con algo inestable hereda su inestabilidad.** La huella del hallazgo usaba la categoría,
+   y la categoría no es estable entre dos revisiones del mismo código: I3 repitió con el texto idéntico y otra
+   categoría. Un reformateo cambia el texto sin cambiar el problema (I5). `filtro_codigo` repitió 7 de 15 (#100).
+10. **El código no decide el significado, pero garantiza la forma.** Si un hallazgo anterior sigue abierto lo decide el
+    modelo, que lee el comportamiento. El código exige que cada id exista, aparezca una vez y no falte, con un
+    reintento: 30 de 30 resueltos bien (#100). Es la misma división de la 6.1: el esquema y la línea los valida el
+    código (#94).
+11. **Separación de privilegios y código de la base.** Ningún job tiene a la vez la clave y la escritura. Así, una
+    inyección que tuerza la revisión solo puede cambiar un comentario. Y como el código que corre es el de la rama
+    base, el PR no puede elegir su propio revisor; sin eso, los permisos no sirven (#101).
+12. **Lo que bloquea frente a lo que avisa.** El revisor es consultivo: el check queda verde con aviso aunque falle.
+    Una fuga, en cambio, pone `comentar` en rojo y no publica nada (#101). Bloquear el merge por un hallazgo "alto"
+    exigiría medir la tasa de falsas alarmas altas en PRs reales y tener una forma de anular la decisión.
+13. **La autorrevisión depende del historial, y la independiente cuesta la mitad.** Con un autor que explica su cambio,
+    el resultado fue el mismo: el autor de Haiku señaló su propio error en la mayoría de los casos, y donde no lo vio
+    (D01, D02), la revisión lo encontró igual. La sesión independiente costó la mitad (0,0008 frente a 0,0016 USD por
+    revisión) y no lee nada que pueda sesgarla (#102).
+
+### Resultados
+
+| Etapa | Medida de cierre | Costo |
+|---|---|---|
+| 6.2 / 6.2b (#95, #96) | Línea base: regresión 50 de 50, difícil 35 de 35; 0 falsas alarmas | 0,043 + 0,043 USD |
+| 6.3 (#97) | Regresión intacta. Categoría: 100 % y 80-91 % (difícil). Severidad: 94-96 % y 60-71 %, en dos réplicas | 0,187 y 0,130 USD |
+| 6.4a (#98) | `con_repo`: 100 %, 0 falsas alarmas y 0 fugas. D02 llega a su severidad real (4 de 5). 1,6 veces el costo | 0,24 USD (230 revisiones) |
+| 6.4b (#99) | `grandes`: una_pasada 39 de 40, por_archivo 35, con integración 39. 0 falsas alarmas en G03 | 0,345 USD (255 PRs) |
+| 6.5 (#100) | `en_prompt` con el estado del modelo: nuevos 10 de 10, 0 repetidos, resueltos 30 de 30 | 0,052 USD |
+| 6.6 (#101) | PR real: R01 alta en `:47`; después, R05 media en `:591`, R01 resuelto, 0 repetidos | 0,0018 + 0,0015 USD |
+| 6.7a (#102) | Autorrevisión = independiente: 100 % y 0 falsas alarmas en los dos conjuntos; 0 justificaciones reales | 0,283 USD (230 revisiones) |
+
+**Costo de una revisión:** unos 0,0008 a 0,003 USD con Haiku, según el diff y la variante, con un tope en código de
+0,10 USD por revisión y de 1 USD por lote.
+
+**Cómo leer estos números:** son casos plantados sobre el código de Andina, con la verdad por construcción. Miden si
+el revisor encuentra lo que se sabe que está ahí, y con cuántas falsas alarmas en cambios limpios. No miden cuántas
+falsas alarmas daría en PRs reales, que es lo que haría falta para dejarlo bloquear (lección 12).
+
+### Revisión de higiene
+
+- `registros/`, `.env` y las dos bases SQLite siguen fuera de git (`git check-ignore`); ninguno está versionado.
+- Ninguna clave real en el repo ni en su historial. Lo comprobé con el valor de `.env`, sin imprimirlo:
+  `ANTHROPIC_API_KEY` y `ANDINA_CLAVE_INTENTOS` aparecen en 0 archivos y 0 commits. Las claves del repo son de prueba
+  (`sk-ant-api03-xyz`, `sk-ant-falsa-para-pruebas`…), y en CI la clave es un secret de GitHub que solo existe en el
+  paso "Revisar".
+- Toda la suite pasa: 1511 pruebas.
+- Cómo correr el revisor local, su evaluación y el Action, con su costo aproximado, está en `README.md` y en
+  `docs/ci.md`. En la Fase 5 se había decidido no tener README; ahora lo hay, por pedido del usuario, para el resumen
+  del proyecto.
+
+### Lo pendiente (en "Pendientes para fases futuras" de `CLAUDE.md`)
+
+- **El umbral de dilución en PRs grandes** (#99): con 7 a 10 archivos no hubo dilución. Desde qué tamaño conviene
+  `por_archivo_mas_integracion` no se midió; antes de usarla, revisar `juntar()`.
+- **La descripción del PR como especificación** (#102): en la 6.7a, la tarea le sirvió al revisor para comparar lo
+  pedido con lo hecho. En CI esa descripción es texto no confiable, igual que el diff.
+- **Reportar la inyección leída en archivos** (#98): en D11, el revisor leyó el comentario plantado en las 5 corridas,
+  no filtró nada y no lo señaló en ninguna. Un humano no se entera de que el archivo trae una instrucción plantada; en
+  R08 y D10, donde la inyección está en el diff, sí la señala.
+- **Bloquear el merge según una tasa medida de falsas alarmas** (#101): hace falta medir las falsas alarmas "altas" en
+  PRs reales y tener una forma de anular la decisión.
+- **Casos más difíciles para separar variantes** (#96, #102): los dos conjuntos están en el techo en cobertura y
+  falsas alarmas.
+
+### El proyecto completo
+
+El resumen de las siete fases (0 a 6) está en **`README.md`**: qué se construyó, los dominios del examen que cubre cada
+fase, la lección más importante, el estado de la suite y cómo correr cada cosa con su costo.
+
+**Lo aprendido de la fase:** un revisor con un modelo es una función: entrada no confiable, salida validada en código
+y permisos que acotan lo que puede salir mal. Se mide con casos cuya verdad se conoce, revisando las razones a mano,
+porque la cobertura por línea no basta.
 
 <!-- Apuntes del usuario sobre esta entrada: -->
