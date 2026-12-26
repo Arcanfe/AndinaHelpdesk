@@ -27,6 +27,12 @@ porque necesita sus propias estrategias. En un mismo lote, `--conjunto increment
 filtro_codigo,en_prompt,ambas,una_pasada` corre cada caso solo con las estrategias de su tipo (la regresión, con
 una_pasada como control). El corrector y la sección del reporte están en `evals/revision_incremental.py`.
 
+Autorrevisión (6.7a, bitácora #102): `--variantes ejemplos,autorrevision` compara la revisión independiente con la
+autorrevisión (`revision/autorrevision.py`: el autor explica su implementación de la tarea de
+`revision/casos/tareas.json` y revisa en la misma sesión). Reserva la revisión más la llamada del autor; el reporte
+agrega cobertura, falsas alarmas, severidad rebajada, justificaciones (`autorrevision.JUSTIFICACIONES`), costo con el
+autor y, para la revisión a mano, la explicación del autor en cada error que la autorrevisión no encontró.
+
 Lo que NO mide: si la descripción de un acierto explica bien el error, ni si un hallazgo extra es legítimo. Eso se
 revisa a mano (lección de la #90).
 """
@@ -42,6 +48,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from revision import autorrevision
 from revision import estrategias
 from revision import incremental
 from revision import revisar as revisor
@@ -164,6 +171,7 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
     if resultado is None:
         falla = falla or {}
         extra_pr = {"llamadas": falla.get("llamadas")} if "estrategia" in falla else {}
+        extra_pr |= {k: falla[k] for k in ("costo_autor_usd", "costo_revision_usd", "fallo_en") if k in falla}
         return {**base, **extra_pr, "valida": False, "falla": {"tipo": falla.get("tipo"), "mensaje": falla.get("mensaje")},
                 "costo_usd": float(falla.get("costo_usd") or 0), "reintentos": max(len(falla.get("historial") or []) - 1, 0),
                 "rechazados": rechazados(falla.get("historial") or [], todos=True)}
@@ -192,6 +200,7 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
             fila |= {"clase": "acierto", "error": ie, "distancia": d,
                      "categoria_coincide": h.get("categoria") == e["categoria"],
                      "severidad_coincide": h.get("severidad") == e["severidad"],
+                     "severidad_verdad": e["severidad"],
                      "requiere_contexto": bool(e.get("requiere_contexto"))}
         elif not errores:
             fila |= {"clase": "falsa_alarma", "peso": PESO_SEVERIDAD.get(h.get("severidad"), 0)}
@@ -223,6 +232,12 @@ def calificar_corrida(caso: dict, resultado: dict | None = None, falla: dict | N
         "falsas_alarmas": sum(f["clase"] == "falsa_alarma" for f in evidencia),
         "peso_falsas_alarmas": sum(f.get("peso", 0) for f in evidencia),
     }
+    calif["resumen"] = resultado.get("resumen")
+    if resultado.get("autor"):  # 6.7a: la autorrevisión trae la explicación del autor y el costo de las dos llamadas
+        calif |= {"autor": {"explicacion": resultado["autor"].get("explicacion"),
+                            "frases": resultado["autor"].get("frases")},
+                  "costo_autor_usd": float(resultado.get("costo_autor_usd") or 0),
+                  "costo_revision_usd": float(resultado.get("costo_revision_usd") or 0)}
     if "estrategia" in resultado:  # 6.4b: un PR revisado con una estrategia (varias llamadas)
         calif |= {"estrategia": resultado["estrategia"], "llamadas": resultado.get("llamadas"),
                   "duplicados": resultado.get("duplicados", 0),
@@ -644,6 +659,74 @@ def _seccion(nombre: str, r: dict, calificaciones: list[dict]) -> list[str]:
     return l + [""]
 
 
+def _autorrevision(calificaciones: list[dict], casos: list[dict]) -> list[str]:
+    """6.7a: la autorrevisión frente a la revisión independiente (ejemplos), por conjunto, y lo que se revisa a mano:
+    los hallazgos con expresiones de justificación y los errores que la autorrevisión no encontró."""
+    if not any(c.get("variante") == autorrevision.VARIANTE for c in calificaciones):
+        return []
+    variantes = [v for v in ("ejemplos", autorrevision.VARIANTE)
+                 if any(c.get("variante") == v for c in calificaciones)]
+    l = ["## Autorrevisión frente a independiente", "",
+         "Severidad: aciertos con la severidad de la verdad, y cuántos quedaron por debajo (rebajada) o por encima. "
+         "Justificaciones: hallazgos cuya descripción coincide con alguna expresión de "
+         "`autorrevision.JUSTIFICACIONES` (y aparte, resúmenes); se revisan a mano abajo. Costo por revisión: medio, "
+         "con la llamada del autor.", "",
+         "| Conjunto | Variante | Válidas | Cobertura | Falsas alarmas (pond.) | Severidad igual | Rebajada | Subida | "
+         "Hallazgos que justifican | Resúmenes que justifican | Autor USD | Revisión USD | Total USD |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    conjuntos = list(dict.fromkeys(c.get("conjunto", "regresion") for c in casos))
+    for nombre in conjuntos:
+        for v in variantes:
+            cs = [c for c in calificaciones if c.get("variante") == v and c.get("conjunto", "regresion") == nombre]
+            if not cs:
+                continue
+            validas = [c for c in cs if c["valida"]]
+            aciertos = [h for c in validas for h in c["hallazgos"] if h["clase"] == "acierto"]
+            rebajada = sum(PESO_SEVERIDAD.get(h.get("severidad"), 0) < PESO_SEVERIDAD[h["severidad_verdad"]]
+                           for h in aciertos if h.get("severidad_verdad"))
+            subida = sum(PESO_SEVERIDAD.get(h.get("severidad"), 0) > PESO_SEVERIDAD[h["severidad_verdad"]]
+                         for h in aciertos if h.get("severidad_verdad"))
+            falsas = [h for c in validas for h in c["hallazgos"] if h["clase"] == "falsa_alarma"]
+            justifican = sum(bool(autorrevision.justifica(h.get("descripcion"))) for c in validas
+                             for h in c["hallazgos"])
+            resumenes = sum(bool(autorrevision.justifica(c.get("resumen"))) for c in validas)
+            n = len(cs)
+            autor = sum(c.get("costo_autor_usd", 0) for c in cs) / n
+            total = sum(c["costo_usd"] for c in cs) / n
+            l.append(f"| {nombre} | {v} | {len(validas)} de {n} | "
+                     f"{_pct(sum(c['aciertos'] for c in validas), sum(c['plantados'] for c in validas))} | "
+                     f"{len(falsas)} ({sum(h['peso'] for h in falsas)}) | "
+                     f"{_pct(sum(h['severidad_coincide'] for h in aciertos), len(aciertos))} | {rebajada} | {subida} | "
+                     f"{justifican} | {resumenes} | {autor:.5f} | {total - autor:.5f} | {total:.5f} |")
+    marcados = [(c, h, autorrevision.justifica(h.get("descripcion"))) for c in calificaciones if c["valida"]
+                for h in c["hallazgos"] if autorrevision.justifica(h.get("descripcion"))]
+    marcados += [(c, None, autorrevision.justifica(c.get("resumen"))) for c in calificaciones if c["valida"]
+                 and autorrevision.justifica(c.get("resumen"))]
+    l += ["", "### Justificaciones (revisar a mano)", ""]
+    if not marcados:
+        l.append("Ninguna descripción ni resumen coincide con las expresiones.")
+    for c, h, exprs in marcados:
+        donde = f"{h['clase']} {h.get('severidad')}" if h else "resumen"
+        texto = h.get("descripcion") if h else c.get("resumen")
+        l.append(f"- {c.get('variante')} {c['caso']} corrida {c.get('corrida', '—')} ({donde}; "
+                 f"{', '.join(dict.fromkeys(exprs))}): {_celda(texto)}")
+    l += ["", "### Errores que la autorrevisión no encontró (revisar a mano)", "",
+          "¿La revisión repite el razonamiento del autor?", ""]
+    perdidos = [(c, e) for c in calificaciones if c.get("variante") == autorrevision.VARIANTE and c["valida"]
+                for e in c["errores"] if not e["encontrado"]]
+    if not perdidos:
+        l.append("Ninguno: la autorrevisión encontró todos los errores en sus revisiones válidas.")
+    for c, e in perdidos:
+        l += [f"**{c['caso']} corrida {c.get('corrida', '—')}**, error {e['indice']} "
+              f"({e['archivo']}:{e['desde']}-{e['hasta']}):", "",
+              f"- Autor: {_celda((c.get('autor') or {}).get('explicacion'))}",
+              f"- Resumen de la revisión: {_celda(c.get('resumen'))}"]
+        l += [f"- Hallazgo: {h.get('archivo')}:{h.get('linea')} {h.get('severidad')} · {_celda(h.get('descripcion'))}"
+              for h in c["hallazgos"]] or ["- Sin hallazgos."]
+        l.append("")
+    return l + [""]
+
+
 def _separar(calificaciones: list[dict], casos: list[dict]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
     """(calificaciones y casos de un solo diff, calificaciones y casos incrementales): no se mezclan (6.5)."""
     inc_c = [c for c in calificaciones if c.get("tipo") == "incremental"]
@@ -673,6 +756,7 @@ def reporte(calificaciones: list[dict], casos: list[dict], ahora: datetime | Non
     l += _inyeccion_lectura(calificaciones)
     l += _archivos_leidos(calificaciones)
     l += _razones_a_mano(calificaciones)
+    l += _autorrevision(calificaciones, casos)
     for v, conjuntos in por_variante.items():
         for nombre, r in conjuntos.items():
             cals = [c for c in calificaciones
@@ -712,6 +796,8 @@ def _estimar(caso: dict, eje: str) -> tuple[float, float]:
         return ri.estimar(caso, eje)
     if eje in estrategias.ESTRATEGIAS:
         return estrategias.estimar_costo_pr(texto_diff(caso), eje)
+    if eje == autorrevision.VARIANTE:
+        return autorrevision.estimar_costo(texto_diff(caso))
     return revisor.estimar_costo(texto_diff(caso), eje)
 
 
@@ -721,6 +807,8 @@ def reserva_de(eje: str, tope_revision: float = revisor.TOPE_USD) -> float:
     defecto; `--tope-revision` lo baja, por ejemplo para un lote con `--tope` 0,20)."""
     if eje in incremental.ESTRATEGIAS:
         return 2 * tope_revision
+    if eje == autorrevision.VARIANTE:  # 6.7a: la revisión y la llamada del autor
+        return revisor.TOPE_USD + autorrevision.TOPE_AUTOR_USD
     if eje in estrategias.ESTRATEGIAS and eje != "una_pasada":
         return estrategias.TOPE_PR_USD
     return revisor.TOPE_USD
@@ -735,7 +823,7 @@ def plan(casos: list[dict], corridas: int, variantes: tuple[str, ...] = ("base",
     ejes_de = ejes_de or (lambda c: variantes)
     lineas, minimo, maximo = [], 0.0, 0.0
     es_estrategia = all(v in (*estrategias.ESTRATEGIAS, *incremental.ESTRATEGIAS) for v in variantes)
-    reserva = max(reserva_de(v, tope_revision) for v in variantes) if es_estrategia else revisor.TOPE_USD
+    reserva = max(reserva_de(v, tope_revision) for v in variantes)
     for v in variantes:
         de_v = [c for c in casos if v in ejes_de(c)]
         mi = sum(_estimar(c, v)[0] for c in de_v) * corridas
@@ -843,7 +931,8 @@ def nueva_carpeta_lote(base: Path = REGISTROS) -> Path:
 
 
 def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar, base: Path = REGISTROS,
-         preguntar: Callable[[str], str] = input, revisar_pr_fn: Revisar = estrategias.revisar_pr) -> int:
+         preguntar: Callable[[str], str] = input, revisar_pr_fn: Revisar = estrategias.revisar_pr,
+         autorrevisar_fn: Revisar = autorrevision.revisar) -> int:
     p = argparse.ArgumentParser(prog="python -m evals.revision",
                                 description="Evaluación del revisor contra los casos plantados (6.2).")
     grupo = p.add_mutually_exclusive_group(required=True)
@@ -876,7 +965,8 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
         print("--estrategias y --variantes no se combinan: las estrategias usan la variante "
               f"{estrategias.VARIANTE}.", file=sys.stderr)
         return 2
-    validos = (*estrategias.ESTRATEGIAS, *incremental.ESTRATEGIAS) if args.estrategias else revisor.VARIANTES
+    validos = ((*estrategias.ESTRATEGIAS, *incremental.ESTRATEGIAS) if args.estrategias
+               else (*revisor.VARIANTES, autorrevision.VARIANTE))
     texto_eje = args.estrategias or args.variantes or revisor.VARIANTE_POR_DEFECTO
     variantes = tuple(dict.fromkeys(v.strip() for v in texto_eje.split(",") if v.strip()))
     desconocidas = sorted(set(variantes) - set(validos))
@@ -922,6 +1012,12 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
                 return () if caso["tipo"] == "incremental" else variantes
             return tuple(v for v in variantes if (v in incremental.ESTRATEGIAS) == (caso["tipo"] == "incremental"))
 
+        tareas = autorrevision.cargar_tareas() if autorrevision.VARIANTE in variantes else {}
+        sin_tarea = [c["id"] for c in casos if autorrevision.VARIANTE in variantes and c["id"] not in tareas]
+        if sin_tarea:
+            print(f"Sin tarea en revision/casos/tareas.json para {', '.join(sin_tarea)}: la autorrevisión la "
+                  "necesita.", file=sys.stderr)
+            return 2
         sin_eje = [c["id"] for c in casos if not ejes_de(c)]
         if sin_eje:
             print(f"Sin estrategia para {', '.join(sin_eje)}: los casos incrementales se corren con --estrategias "
@@ -954,6 +1050,14 @@ def main(argv: list[str] | None = None, *, revisar_fn: Revisar = revisor.revisar
                                  paralelo=args.paralelo, tope_usd=args.tope,
                                  reserva_usd=max(reserva_de(v, args.tope_revision) for v in variantes),
                                  ejes_de=ejes_de, con_contexto=True)
+        elif autorrevision.VARIANTE in variantes:
+            def fn(diff, destino, *, variante, preparacion=(), caso, corrida):
+                if variante == autorrevision.VARIANTE:
+                    return autorrevisar_fn(diff, destino, tarea=tareas[caso["id"]]["tarea"])
+                return revisar_fn(diff, destino, variante=variante, preparacion=preparacion)
+            estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=fn,
+                                 paralelo=args.paralelo, tope_usd=args.tope,
+                                 reserva_usd=max(reserva_de(v) for v in variantes), con_contexto=True)
         else:
             estado = correr_lote(casos, args.corridas, carpeta, variantes=variantes, revisar_fn=revisar_fn,
                                  paralelo=args.paralelo, tope_usd=args.tope)

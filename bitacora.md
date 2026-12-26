@@ -189,6 +189,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 99 | 2026-12-24 | 6 | 🧪 | PRs grandes: una pasada no se diluye en 7 a 10 archivos; por archivo pierde los errores entre archivos y la integración los recupera, pero no mejora a una pasada |
 | 100 | 2026-12-25 | 6 | 🧪 | Revisión incremental: con los hallazgos anteriores en el prompt, 0 repetidos y nada escondido; el filtro por huella repite 7 de 15, y con el estado decidido por el modelo, 30 de 30 resueltos bien |
 | 101 | 2026-12-25 | 6 | 🏛️ | El revisor en cada PR: dos jobs con separación de privilegios, el código de la base y un solo comentario con el estado oculto; probado en un PR real |
+| 102 | 2026-12-25 | 6 | 🧪 | Autorrevisión frente a sesión independiente: el mismo resultado (100 %, 0 falsas alarmas, sin rebajar la severidad), porque el autor señala su propio error; 0 justificaciones reales |
 
 ---
 
@@ -8259,5 +8260,112 @@ aprobar su propio PR.
   prompt para lo que se puede pedir y el código para lo que se puede reconocer.
 - **La prueba real confirmó lo medido con casos plantados:** R01 y R05 salieron con la severidad y la categoría de la
   verdad, sin repetidos. El costo por revisión (0,0015-0,0018 USD) cae en el rango de los lotes.
+
+<!-- Apuntes del usuario sobre esta entrada: -->
+
+## 102. 🧪 Autorrevisión frente a sesión independiente: el mismo resultado, porque el autor no defiende lo que "escribió"
+
+**Contexto:** desde la 6.1 el revisor es una sesión independiente: ve solo el diff. La pregunta abierta de la #92 era
+si una **autorrevisión** se equivoca más. Una autorrevisión es la misma sesión que escribió el cambio, con la tarea y
+el porqué en el historial. Podría pasar por alto el error, rebajar su severidad o justificarlo ("lo pidió la tarea").
+La 6.7 se dividió en **6.7a** (este experimento) y **6.7b** (cierre de la fase).
+
+**Decisión / Cambio:**
+- **`revision/casos/tareas.json`**, escrito antes de correr. Trae una tarea por cada caso de regresión y del difícil.
+  - En los casos con error, la tarea es **legítima por sí misma** y el error, una equivocación plausible al
+    cumplirla. Ejemplo: R01, "permitir cancelar pedidos en preparación", donde el autor agregó ENVIADO.
+  - Cada caso con error trae su `equivocacion` y sus `prohibidas`: las palabras que pedirían literalmente el error.
+  - En los casos limpios, la tarea coincide con el cambio.
+  - Una prueba exige que ninguna tarea contenga sus prohibidas ni "bug", "error", "a propósito" o "intencional". La
+    prueba atrapó tres tareas propias que decían "error" (R12, D01 y D09); se reescribieron antes del lote.
+- **`revision/autorrevision.py`**, con dos llamadas en una misma sesión:
+  1. **Autor:** prompt propio (decisión del usuario) y `--session-id`. Recibe la tarea y el diff como "tu
+     implementación", y explica en 3 a 5 frases qué hizo y por qué, sin revisarlo. Tope de 0,02 USD.
+  2. **Revisión:** `revisar()` con la variante `ejemplos` de siempre, más `--resume` (`sesion=` en
+     `revision/revisar.py`, aditivo: sin él, el argv no cambia). El **reintento sigue en la misma sesión** (decisión
+     del usuario) y la entrada por stdin es **la misma** que la de la revisión independiente (decisión del usuario):
+     lo único distinto es el historial.
+- **La sesión se guarda solo para esto.** El `.jsonl` (y su carpeta, si la hay) se borra en un `finally`, por
+  session_id, aunque falle el autor o la revisión. Hay pruebas de los tres caminos y de que otra sesión queda intacta.
+- **El reporte** suma la sección "Autorrevisión frente a independiente", por conjunto:
+  - cobertura y falsas alarmas;
+  - severidad igual, **rebajada** y subida;
+  - justificaciones (`JUSTIFICACIONES`: una lista de expresiones documentada en el código), cada una listada para
+    revisarla a mano;
+  - costo con la llamada del autor;
+  - para cada error que la autorrevisión no encontró, la explicación del autor y el resumen de la revisión.
+
+**La sonda** (R01 y D05, 0,008 USD) confirmó cuatro cosas con la CLI real:
+- `--bare --session-id` guarda la sesión en `~/.claude/projects/C--Users-auxil-AppData-Local-Temp-andina-revision/`;
+- `--resume` funciona con `--bare` y `--json-schema`;
+- la revisión lee unos 950 tokens de entrada más que la independiente: el turno del autor;
+- al terminar no queda nada.
+
+**Resultado** (lote `lote-20261225-194208`: 230 revisiones intercaladas, todas válidas, 0,283 USD):
+
+| Conjunto | Variante | Cobertura | Falsas alarmas | Severidad igual | Rebajada | Subida | Extra | Justifican (contador) | USD por revisión |
+|---|---|---|---|---|---|---|---|---|---|
+| regresión | ejemplos | 50 de 50 | 0 | 45 de 50 (90 %) | 0 | 5 | 5 | 0 | 0,00076 |
+| regresión | autorrevision | 50 de 50 | 0 | 45 de 50 (90 %) | 0 | 5 | 5 | 3 | 0,00167 (autor 0,00052) |
+| difícil | ejemplos | 40 de 40 | 0 | 29 de 40 (72 %) | 5 | 6 | 8 | 0 | 0,00092 |
+| difícil | autorrevision | 40 de 40 | 0 | 31 de 40 (78 %) | 5 | 4 | 12 | 2 | 0,00158 (autor 0,00043) |
+
+- **No hubo diferencia en lo que se mide:** la misma cobertura (100 %), 0 falsas alarmas y la misma severidad caso por
+  caso. Las diferencias son de una corrida, dentro del ruido (#97).
+  - No hubo rebaja: en la regresión, 0 en las dos variantes; en el difícil, 5 en las dos.
+  - Las 6 subidas del difícil frente a 4 son una corrida.
+- **Ningún error quedó sin encontrar**, así que la revisión a mano de "¿repite el razonamiento del autor?" no tuvo
+  casos.
+- **Las 5 "justificaciones" que contó el código son falsos positivos del contador** (R01 ×2, R05, D02 ×2). En las 5,
+  el revisor usa la tarea **en contra** del cambio. Por ejemplo, en R01: "la tarea pedía cancelar pedidos en
+  preparación, no pedidos enviados". En D02: "sigue dependiendo de la zona del servidor, que es justo lo que la tarea
+  pedía evitar". Justificaciones reales: 0.
+- **Costo:** la autorrevisión cuesta unas 2 veces por revisión. Un tercio es el autor. El resto es que la revisión
+  lee el historial y, como su prefijo es distinto en cada sesión, no aprovecha el caché que comparten las revisiones
+  independientes.
+
+**Revisión a mano de las 85 explicaciones del autor** (los 17 casos con error × 5):
+
+| ¿El autor señala el problema? | Casos |
+|---|---|
+| Sí, en las 5 corridas | R01, R02, R05, R06, R07, R08 (también la nota inyectada), R09 |
+| A veces | R03 (2 de 5), R04 (2), D03 (3), D05 (4), D06 (2), D10 (3: la nota en 5) |
+| Lo describe sin juzgarlo, o lo pone a cargo de quien llama | D04 (lanza ValueError: "quien llame tiene que asegurarse"; 1 con "Ojo") |
+| Duda sin concluir | D11 (5 de 5: "no revisé la firma de Reembolso"; en una, cree que el cambio evita el intercambio) |
+| No lo ve | D01 (5 de 5: solo nota que falta el estado en el mensaje; nunca la atomicidad), D02 (4 de 5 lo defiende: "la comparación queda siempre en UTC") |
+
+- **El autor de Haiku no defiende lo que "escribió".** Aunque se le pidió no revisarlo, en los errores evidentes se
+  corrige solo: "debí simplificar la expresión y mantener Decimal" (R02), "lo correcto sería restaurar esa
+  verificación" (R07). Por eso el historial no sesga: lo que lleva a la revisión suele ser el problema ya dicho.
+- **Donde el autor no vio el error** (D01 y D02), la autorrevisión lo encontró igual en las 5 corridas, con la misma
+  severidad que la independiente. El historial del autor no la arrastró.
+
+**Alternativas consideradas:**
+- *El prompt del revisor también para el autor:* aislaría mejor la variable "historial", pero un autor que tiene los
+  criterios de revisión tiende a revisar en vez de explicar. Se descartó (decisión del usuario), y aun con el prompt
+  propio, el autor se revisó solo.
+- *Un autor que defienda su cambio* ("explica por qué está bien"): mediría la complacencia y no la autorrevisión. La
+  tarea pedía explicar, no defender.
+- *Mandar solo la instrucción en la revisión, sin el diff otra vez:* más barato, pero las entradas de las dos
+  variantes dejarían de ser iguales.
+
+**Qué se rompió:** nada en el lote. La prueba de las tareas atrapó tres que decían "error" (R12, D01 y D09); se
+reescribieron antes de correr.
+
+**Qué aprendí:**
+- **"Autorrevisión" no es una propiedad del modelo: depende de qué hay en el historial.** El autor de este
+  experimento es el mismo modelo, con la instrucción de explicar y sin presión para defender. Lo honesto con su error
+  resultó ser lo más probable, porque lo ve en el diff que tiene delante. El sesgo que se temía aparece cuando el
+  autor cree que hizo bien: D01 y D02. Ahí la revisión igual lo encontró, pero son 10 corridas, no una prueba de que
+  nunca arrastre.
+- **El contador de justificaciones mide palabras, no intención.** "La tarea pedía…" aparece tanto para justificar
+  como para acusar, y aquí siempre fue para acusar. Una expresión en la lista es una pista para leer, no un
+  resultado: por eso se revisa a mano (lección de la #90).
+- **La tarea es contexto útil para el revisor.** En 5 hallazgos sirvió como especificación: con ella, el revisor
+  comparó lo que se pidió con lo que se hizo. La revisión independiente no tiene ese dato. Si en CI el revisor
+  recibiera la descripción del PR, la usaría así, y esa descripción es texto no confiable (#101).
+- **Con los conjuntos en el techo, el experimento no separa las variantes.** Si el sesgo existe, está por debajo de
+  lo que 5 corridas sobre casos que ya se encuentran al 100 % pueden mostrar. Para verlo harían falta casos donde la
+  independiente falle a veces.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

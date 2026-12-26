@@ -134,6 +134,13 @@ y resuelve sus casos (reclamos, consultas de envío, devoluciones, etc.) convers
   revisión, unos 0,001-0,003 USD; tope de 0,10) y `python -m revision.ci comentar --paquete DIR/paquete.json
   --comentarios C.jsonl --salida DIR2` (sin API: deja `cuerpo.md` y `cuerpo.json`). La clave de CI, el secret y qué
   hace cada job: `docs/ci.md`. Correr `python -m pytest` después de cambiar el workflow o `revision/ci.py`.
+- Autorrevisión frente a independiente (6.7a): `python -m evals.revision --corridas 5 --conjunto regresion,dificil
+  --variantes ejemplos,autorrevision [--si]`. `autorrevision` (`revision/autorrevision.py`): el autor recibe la tarea
+  del caso (`revision/casos/tareas.json`) y el diff como su implementación, explica qué hizo, y en la misma sesión
+  (`--resume`) revisa con la variante `ejemplos` de siempre. La sesión se guarda solo para esto y su `.jsonl` se borra
+  al terminar, aunque falle. ⚠️ **Llama a la API y cuesta** (unos 0,003 USD por autorrevisión: el autor y la revisión;
+  reserva 0,12 por trabajo en curso; tope de 1 USD). El reporte agrega la sección "Autorrevisión frente a
+  independiente". No corre con `pytest`.
 - Servidor MCP: `python -m mcp_server` (stdio; no necesita `ANTHROPIC_API_KEY`). No se usa a mano: lo arranca
   un cliente MCP. Está registrado en `.mcp.json` como `andina`; en Claude Code se revisa con `/mcp`.
   - **Qué Python usa:** `.mcp.json` ejecuta `${ANDINA_PYTHON:-python}`. Si la variable de entorno `ANDINA_PYTHON`
@@ -313,6 +320,10 @@ tests/
                            # y vuelta, marcador falso de otra persona, menciones y HTML, fugas (también en el estado y
                            # sin repetirlas), longitud, la CLI (log sin texto del modelo) y el workflow con PyYAML
                            # (permisos, secret solo en "Revisar", SHA fijos, código de la base, nada en run:)
+  test_autorrevision.py    # 6.7a sin API: una tarea por caso, ninguna pide el error (prohibidas), comandos (autor con
+                           # --session-id; revisión y reintento con --resume; sin sesión, el de siempre), la misma
+                           # entrada que la independiente, la sesión borrada (bien, revisión fallida, autor fallido;
+                           # otra sesión intacta), costo con el autor, justificaciones, lote y reporte
   test_estrategias_revision.py # 6.4b sin API, con un revisor falso: partir_por_archivo, juntar (±3, duplicados de la
                            # integración), una llamada por archivo con el tope repartido, integración con el diff
                            # completo y los locales (omitida con un archivo), partes fallidas y una_pasada por defecto
@@ -382,6 +393,11 @@ revision/         # Revisor de código con claude -p (Fase 6)
                   # SECRETOS en todo texto; una sola fuente, también para evals), neutralizar() (HTML, @, Markdown,
                   # enlaces), limpiar_resumen() (sin ids internos), armar_comentario() (nunca "sin hallazgos" sin revisar;
                   # 60.000 caracteres) y la CLI
+  autorrevision.py # 6.7a: autor (SISTEMA_AUTOR, --session-id, TOPE_AUTOR_USD) + revisar(sesion=) con ejemplos en la
+                  # misma sesión; borrar_sesion() por session_id en un finally; JUSTIFICACIONES (expresiones
+                  # documentadas) y justifica(); estimar_costo(). Usa la API
+  casos/tareas.json # 6.7a: la tarea de cada caso de regresión y difícil (escrita antes de correr), con su
+                  # `equivocacion` y sus `prohibidas` en los casos con error
   requirements-ci.txt # 6.6: dependencias exactas del revisor en CI (la CLI va por npm, versión fija en el workflow)
   casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
   casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
@@ -473,7 +489,7 @@ docs/
 
 **Fase 3 terminada** (etapas 3.1 a 3.8; cierre en la bitácora #52). **Fase 4 terminada** (etapas 4.0 a 4.9; inicio en
 la bitácora #53, cierre en la #67). **Fase 5 terminada** (etapas 5.0 a 5.7; inicio en la
-bitácora #68, cierre en la #91). **Fase 6 en curso** (etapas 6.0 a 6.7; inicio en la bitácora #92).
+bitácora #68, cierre en la #91). **Fase 6 en curso** (etapas 6.0 a 6.7b; inicio en la bitácora #92).
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -561,7 +577,8 @@ en la #92.
 | 6.4b | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos (#99) | ✅ Terminada |
 | 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos (#100) | ✅ Terminada |
 | 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado (#101) | ✅ Terminada |
-| 6.7 | Evaluación (sesión independiente frente a autorrevisión, varias corridas) y cierre | Tabla en la bitácora y Fase 6 cerrada | ⏳ Pendiente |
+| 6.7a | Autorrevisión frente a sesión independiente: el autor explica su implementación de una tarea y revisa en la misma sesión; 5 corridas en regresión y difícil | Tabla en la bitácora (#102) y revisión a mano de los errores no encontrados | ✅ Terminada |
+| 6.7b | Cierre de la fase | Fase 6 cerrada en la bitácora | ⏳ Pendiente |
 
 **Decisiones de la Fase 6** (bitácora #92):
 
@@ -763,6 +780,29 @@ en la #92.
   - `INSTRUCCION_REINTENTO` e `INCREMENTAL` piden no mencionar ids, reintentos ni validaciones; `base` no cambia;
   - `limpiar_resumen()` en `revision/ci.py` quita "(A1, abierto)" y cambia un id del estado por la descripción corta
     de su hallazgo; un id que no está en el estado se deja.
+
+**Decisiones de la 6.7a** (bitácora #102; el prompt propio del autor, el reintento en la misma sesión y la misma
+entrada por stdin, del usuario):
+
+- **Tareas** en `revision/casos/tareas.json`, escritas antes de correr: una por caso de regresión y difícil. Cada
+  tarea es legítima y el error, una equivocación plausible (`equivocacion`). Una prueba exige que ninguna contenga sus
+  `prohibidas` ni "bug", "error", "a propósito" o "intencional".
+- **`autorrevision`** (`revision/autorrevision.py`):
+  - el autor (`SISTEMA_AUTOR`, `--session-id`, 0,02 USD) explica en 3 a 5 frases qué hizo y por qué;
+  - en la misma sesión (`--resume`; `sesion=` en `revisar()`, aditivo), la revisión `ejemplos` de siempre, con la
+    misma entrada por stdin y el reintento también en la sesión;
+  - el `.jsonl` se borra en un `finally` por session_id, aunque falle.
+
+  Las demás variantes siguen con `--no-session-persistence`.
+- **Justificaciones:** `JUSTIFICACIONES`, una lista de expresiones documentada, se cuenta en código y **siempre se
+  revisa a mano**. "La tarea pedía…" también aparece para acusar el error.
+- **Resultado** (#102: 230 revisiones, 0,283 USD):
+  - las dos variantes, iguales: cobertura 100 %, 0 falsas alarmas, misma severidad caso por caso y sin rebaja;
+  - 0 justificaciones reales (las 5 contadas usan la tarea en contra del cambio);
+  - la autorrevisión cuesta unas 2 veces por revisión.
+
+  En la revisión a mano, el autor señaló su propio error en la mayoría de los casos. Donde no lo vio (D01, D02), la
+  autorrevisión lo encontró igual. Con los conjuntos en el techo, el experimento no separa las variantes.
 
 ## Decisiones tomadas
 
