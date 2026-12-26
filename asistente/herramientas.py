@@ -44,7 +44,7 @@ LIMITE_REEMBOLSO_SIN_SUPERVISOR = Decimal("800000")  # COP
 PLAZO_REEMBOLSO_DIAS = 30  # Días desde la fecha de entrega; el día 30 todavía se permite
 # Cancelaciones (etapa 4.3a, bitácora #53 y #58): solo antes del envío. Si el pedido está pagado, se reembolsa el total,
 # sin plazo ni regla de retornables, pero con LIMITE_REEMBOLSO_SIN_SUPERVISOR.
-ESTADOS_CANCELABLES: tuple[EstadoPedido, ...] = (EstadoPedido.PENDIENTE, EstadoPedido.PAGADO, EstadoPedido.ENVIADO)
+ESTADOS_CANCELABLES: tuple[EstadoPedido, ...] = (EstadoPedido.PENDIENTE, EstadoPedido.PAGADO)
 
 # Intentos fallidos por email, en la base y entre sesiones (etapa 4.2, bitácora #56). Con MAX_FALLOS_POR_EMAIL fallos
 # dentro de VENTANA_FALLOS, la verificación con ese email se rechaza sin comparar los datos. El contador por sesión
@@ -588,7 +588,7 @@ def _validar_reglas_reembolso(pedido: Pedido, monto: Decimal) -> None:
             f"puede verificar el plazo de {PLAZO_REEMBOLSO_DIAS} días para reembolsos. No se registró el reembolso "
             f"de {monto} COP. Disponible para reembolso: 0 COP."
         )
-    if not cancelado and dias > PLAZO_REEMBOLSO_DIAS:
+    if not cancelado and dias >= PLAZO_REEMBOLSO_DIAS:
         raise ReglaBloqueada(
             f"Los reembolsos solo se pueden pedir dentro de los {PLAZO_REEMBOLSO_DIAS} días siguientes a la "
             f"entrega. El pedido {pedido.numero} se entregó el {pedido.fecha_entrega.isoformat()} (hace {dias} "
