@@ -294,6 +294,28 @@ def neutralizar(texto: Any, largo: int) -> str:
     return t.replace("://", ":\u200b//")
 
 
+_ID_ENTRE_PARENTESIS = re.compile(r"\s*\(\s*A\d{1,4}(?:\s*[,;:]\s*(?:abierto|resuelto))?\s*\)")
+_ID_SUELTO = re.compile(r"\bA(\d{1,4})\b")
+LARGO_DESCRIPCION_CORTA = 60
+
+
+def limpiar_resumen(resumen: str, *estados: dict | None) -> str:
+    """El resumen sin los ids internos del estado (A1, A2…), que no significan nada para quien lee el PR: una
+    referencia entre paréntesis ("(A1, abierto)") se quita, y un id suelto se cambia por la descripción corta de su
+    hallazgo. Un "A7" que no es id de ningún estado se deja (puede ser texto legítimo). Lo que el texto diga de reintentos o validaciones lo pide el
+    prompt; aquí solo se limpia lo que se puede reconocer con seguridad."""
+    descripciones = {h["id"]: h["descripcion"] for e in estados if e for h in e.get("hallazgos", [])}
+
+    def por_descripcion(m: re.Match) -> str:
+        d = descripciones.get(m.group(0))
+        return f"«{_recortar(d, LARGO_DESCRIPCION_CORTA)}»" if d else m.group(0)
+
+    texto = _ID_ENTRE_PARENTESIS.sub("", resumen)
+    texto = _ID_SUELTO.sub(por_descripcion, texto)
+    texto = re.sub(r"\s+([,.;:)])", r"\1", re.sub(r"[ \t]{2,}", " ", texto))
+    return texto.strip()
+
+
 def _linea_hallazgo(h: dict, linea: int | None = None) -> str:
     n = linea if linea is not None else h["linea"]
     texto = (f"- **{neutralizar(h['severidad'], 10)}** · {neutralizar(h['categoria'], 30)} · "
@@ -349,8 +371,9 @@ def armar_comentario(paquete: dict | None, estado_previo: dict | None, *, motivo
             l += ["**Sin hallazgos nuevos** en este commit.", ""]
         l += _seccion("Siguen abiertos", [_linea_hallazgo(h, h.get("linea_actual")) for h in siguen])
         l += _seccion("Resueltos desde la revisión anterior", [_linea_hallazgo(h) for h in resueltos])
-        if paquete["resumen"]:
-            l += [f"> {neutralizar(paquete['resumen'], LARGOS['resumen'])}", ""]
+        resumen = limpiar_resumen(paquete["resumen"], estado_final, estado_previo)
+        if resumen:
+            l += [f"> {neutralizar(resumen, LARGOS['resumen'])}", ""]
     costo = f" · {paquete['costo_usd']:.4f} USD" if paquete and paquete["costo_usd"] else ""
     l += [f"<sub>Revisión automática con `claude -p` ({revisor.MODELO}){costo}. Puede equivocarse: los hallazgos se "
           "revisan a mano.</sub>"]

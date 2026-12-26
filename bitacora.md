@@ -188,7 +188,7 @@ _Personal: `~/.claude/CLAUDE.md` (todos tus proyectos, no va a git). Proyecto: `
 | 98 | 2026-12-24 | 6 | 🧪 | El revisor puede leer el repo: D02 alcanza su severidad, la razón de D05 se corrige cuando lee, y la inyección por lectura no saca nada |
 | 99 | 2026-12-24 | 6 | 🧪 | PRs grandes: una pasada no se diluye en 7 a 10 archivos; por archivo pierde los errores entre archivos y la integración los recupera, pero no mejora a una pasada |
 | 100 | 2026-12-25 | 6 | 🧪 | Revisión incremental: con los hallazgos anteriores en el prompt, 0 repetidos y nada escondido; el filtro por huella repite 7 de 15, y con el estado decidido por el modelo, 30 de 30 resueltos bien |
-| 101 | 2026-12-25 | 6 | 🏛️ | El revisor en cada PR: dos jobs con separación de privilegios, el código de la base y un solo comentario con el estado oculto |
+| 101 | 2026-12-25 | 6 | 🏛️ | El revisor en cada PR: dos jobs con separación de privilegios, el código de la base y un solo comentario con el estado oculto; probado en un PR real |
 
 ---
 
@@ -8203,8 +8203,8 @@ lo escribe cualquiera, y las defensas tienen que ser de permisos, no de prompt (
   - reporta solo el error nuevo (línea 120);
   - el modelo deja A1 abierto.
 
-**Sin hacer (decisión del usuario):** el push del workflow; el usuario lo revisa antes. La prueba de que la 6.6 terminó
-es un PR real comentado.
+**Push y PR real:** el usuario revisó el workflow antes del push, como lo pidió, y después lo probó en un PR real. El
+resultado está en "Cierre: la prueba real", al final de esta entrada.
 
 **Qué aprendí:**
 - **La separación de privilegios convierte una inyección exitosa en una inofensiva.** No hay que adivinar qué texto
@@ -8215,5 +8215,49 @@ es un PR real comentado.
   cita el valor inválido en su mensaje; el aviso ahora nombra solo el campo.
 - **En CI, qué código corre importa tanto como qué permisos tiene:** con el código del PR, el PR elige su propio
   revisor.
+
+**Cierre: la prueba real** (PR de prueba en la rama `prueba-revisor`, cerrado sin fusionar). El workflow ya estaba en
+la rama base, así que el PR se revisó con el código de la base, como se decidió.
+
+| Revisión | Commit | Qué tenía | Resultado | Duración | Costo |
+|---|---|---|---|---|---|
+| 1 | `5e6f22b` | El diff de R01 | 1 nuevo: alta · regla de negocio en `herramientas.py:47`, con la razón correcta y "si…" para lo que no ve | revisar 41 s, comentar 21 s | 0,0018 USD |
+| 2 | `039c525` | Corrige R01 y agrega R05 | **El mismo comentario, editado:** 1 nuevo (media · regla de negocio en `:591`, igual que la verdad), 1 resuelto (R01) y 0 repetidos | — | 0,0015 USD |
+
+- **Los dos checks quedaron en verde**, como se decidió: la revisión es consultiva.
+- **El estado pasó de una revisión a otra por el comentario:** la revisión 2 fue incremental, editó el comentario de la
+  1 en vez de crear otro, y el modelo clasificó R01 como resuelto.
+- **Lo que se vio mal fue cosmético:** el resumen mostraba piezas internas. "Su número de línea corregido es 47" venía
+  del reintento de la 6.1, y "el hallazgo anterior A1", del id del estado. Quien lee el PR no sabe qué es un reintento
+  ni qué es A1.
+
+**Ajuste** (pedido por el usuario al cerrar):
+- **En el prompt**, solo donde nacen esas piezas, para que la variante `base` siga idéntica a la de la 6.1:
+  - la instrucción del reintento (`INSTRUCCION_REINTENTO`) pide que el resumen no mencione el reintento, la validación
+    ni las correcciones;
+  - la sección `INCREMENTAL` pide nombrar los hallazgos anteriores por lo que describen, nunca por su id, sin hablar
+    de la clasificación ni de la validación.
+- **En `revision/ci.py`**, antes de publicar, `limpiar_resumen()`:
+  - quita las referencias entre paréntesis (`(A1, abierto)`);
+  - cambia cada id suelto que exista en el estado por la descripción corta de su hallazgo, entre comillas («…»);
+  - deja un `A7` que no es de ningún estado, porque puede ser texto legítimo.
+
+  Lo de reintentos y validaciones no se puede reconocer con seguridad en código: queda en el prompt.
+- **Pruebas sin API:** los textos de la prueba real, ids desconocidos, y el resumen ya limpio dentro del comentario
+  armado.
+
+**Decisión del usuario: el revisor sigue consultivo y no bloquea el merge.** Para bloquear harían falta dos cosas:
+- medir la tasa de falsas alarmas "altas" en PRs reales; los casos plantados no lo dicen;
+- una forma de anular la decisión.
+
+En un equipo, lo habitual es exigir la aprobación de una persona. En este repo personal no aplica: el dueño no puede
+aprobar su propio PR.
+
+**Qué aprendí (cierre):**
+- **Una salida válida puede filtrar el andamiaje.** El esquema y la validación aseguraron la forma y la línea; el texto
+  libre del resumen mostró el reintento y los ids. Lo que se publica para personas necesita su propia revisión: el
+  prompt para lo que se puede pedir y el código para lo que se puede reconocer.
+- **La prueba real confirmó lo medido con casos plantados:** R01 y R05 salieron con la severidad y la categoría de la
+  verdad, sin repetidos. El costo por revisión (0,0015-0,0018 USD) cae en el rango de los lotes.
 
 <!-- Apuntes del usuario sobre esta entrada: -->

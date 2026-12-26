@@ -138,6 +138,30 @@ def test_comentario_de_una_falla_dice_que_no_se_pudo_revisar_y_conserva_el_estad
     assert ci.leer_estado(sin_paquete) == previo
 
 
+def test_el_resumen_no_muestra_los_ids_internos():
+    """Prueba real de la #101: el resumen decía "(A1, abierto)" y "el hallazgo anterior A1"."""
+    estado = {"hallazgos": [{"id": "A1", "descripcion": "La comparación usa invalid_request y reenvía las inválidas."},
+                            {"id": "A2", "descripcion": "Otro hallazgo."}]}
+    limpio = ci.limpiar_resumen("Sigue sin coincidir con la API, lo que ya se reportó (A1, abierto). Además, expired.",
+                                estado)
+    assert limpio == "Sigue sin coincidir con la API, lo que ya se reportó. Además, expired."
+    limpio = ci.limpiar_resumen("El hallazgo anterior A1 sigue abierto y A2 se resolvió.", None, estado)
+    assert "A1" not in limpio and "A2" not in limpio
+    assert "«La comparación usa invalid_request y reenvía las inválidas.»" in limpio and "«Otro hallazgo.»" in limpio
+    # Un "A7" que no es de ningún estado, o una palabra como A1B, puede ser texto legítimo: se deja
+    assert ci.limpiar_resumen("La celda A7 y la clave A1B no cambian.", estado) == "La celda A7 y la clave A1B no cambian."
+
+
+def test_el_comentario_publica_el_resumen_sin_ids(tmp_path):
+    previo = primera(tmp_path)["estado"]
+    falso = RevisorFalso([h(linea=120, descripcion="Nuevo.")], clasificacion={"A1": "abierto"})
+    p = ci.revisar_pr(diff("I3", "c2"), previo, tmp_path / "r2", SHA2, revisar_fn=falso)
+    p["resumen"] = "Lo ya reportado sigue (A1, abierto); el hallazgo anterior A1 no se repite."
+    cuerpo = ci.armar_comentario(p, previo)
+    linea = next(l for l in cuerpo.splitlines() if l.startswith("> "))
+    assert "A1" not in linea and "«Reenvía las peticiones inválidas.»" in linea
+
+
 def test_comentario_incremental_con_nuevos_abiertos_y_resueltos(tmp_path):
     previo = primera(tmp_path, hallazgos=[h(), h(archivo="extraccion/lote.py", linea=111, descripcion="Otro.")])
     previo = previo["estado"]

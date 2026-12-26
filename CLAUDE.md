@@ -380,7 +380,8 @@ revision/         # Revisor de código con claude -p (Fase 6)
   ci.py           # 6.6: el revisor en un PR. Estado en el comentario del bot (marcador en base64; solo de
                   # github-actions[bot]), revisar_pr() (inicial o en_prompt, TOPE_USD), validar_paquete() (esquema y
                   # SECRETOS en todo texto; una sola fuente, también para evals), neutralizar() (HTML, @, Markdown,
-                  # enlaces), armar_comentario() (nunca "sin hallazgos" sin revisar; 60.000 caracteres) y la CLI
+                  # enlaces), limpiar_resumen() (sin ids internos), armar_comentario() (nunca "sin hallazgos" sin revisar;
+                  # 60.000 caracteres) y la CLI
   requirements-ci.txt # 6.6: dependencias exactas del revisor en CI (la CLI va por npm, versión fija en el workflow)
   casos/ejemplo.diff # 6.1: diff a mano sobre asistente/herramientas.py: el reembolso solo rechaza 'pendiente'
   casos/casos.json # 6.2: la verdad de cada caso (escrita antes que el diff): errores con archivo, rango de líneas del
@@ -559,7 +560,7 @@ en la #92.
 | 6.4a | Contexto del revisor: ¿leer el repo ayuda? Variante `con_repo` (Read, Grep y Glob en una copia limpia) e inyección por lectura (D11) | `ejemplos` frente a `con_repo` en los dos conjuntos (#98) | ✅ Terminada |
 | 6.4b | PRs grandes: una pasada por archivo y otra de integración entre archivos | Un caso con un error que solo se ve entre dos archivos (#99) | ✅ Terminada |
 | 6.5 | Revisión incremental: al volver a revisar el mismo PR, reportar solo lo nuevo | Segunda corrida sobre el mismo PR sin hallazgos repetidos (#100) | ✅ Terminada |
-| 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado | 🔄 Implementada (#101); falta el push y el PR real |
+| 6.6 | GitHub Action: corre en cada PR, comenta los hallazgos validados, con permisos mínimos | Un PR real comentado (#101) | ✅ Terminada |
 | 6.7 | Evaluación (sesión independiente frente a autorrevisión, varias corridas) y cierre | Tabla en la bitácora y Fase 6 cerrada | ⏳ Pendiente |
 
 **Decisiones de la Fase 6** (bitácora #92):
@@ -751,6 +752,17 @@ en la #92.
   60.000 caracteres sin cortar el marcador. "Sin hallazgos nuevos" **solo** si se revisó; una `FallaRevision` o un
   job caído publican "No se pudo revisar: …" y conservan el estado anterior. El check queda **verde con aviso**.
 - **Forks:** sin el secret, `revisar` termina con un aviso y sin fallar; `comentar` no corre (su token no escribe).
+- **PR real** (rama `prueba-revisor`, cerrado sin fusionar, #101). Revisión 1, con R01: 1 alta · regla de negocio en
+  `herramientas.py:47`, con la razón correcta, 0,0018 USD. Revisión 2, que corrige R01 y agrega R05: el mismo comentario
+  editado, 1 nuevo (media, en `:591`, igual que la verdad), 1 resuelto y 0 repetidos, 0,0015 USD. Los dos checks en
+  verde.
+- **El revisor es consultivo y no bloquea el merge** (decisión del usuario). Para bloquear haría falta medir las falsas
+  alarmas "altas" en PRs reales y tener una forma de anular la decisión. En un equipo se exige la aprobación de una
+  persona; en este repo personal no aplica, porque el dueño no puede aprobar su propio PR.
+- **El resumen no muestra piezas internas** (ajuste del PR real):
+  - `INSTRUCCION_REINTENTO` e `INCREMENTAL` piden no mencionar ids, reintentos ni validaciones; `base` no cambia;
+  - `limpiar_resumen()` en `revision/ci.py` quita "(A1, abierto)" y cambia un id del estado por la descripción corta
+    de su hallazgo; un id que no está en el estado se deja.
 
 ## Decisiones tomadas
 
